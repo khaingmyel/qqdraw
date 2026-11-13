@@ -704,7 +704,7 @@ so deployment/platform env always wins over the file.
 | `PLATFORM_ADMIN_PASSWORD`          | server  | unset — must be set with the username (8+ characters)  |
 | `PLATFORM_ADMIN_RESET_PASSWORD`    | server  | `0` — `1` rewrites the seeded admin's password         |
 | `PLATFORM_ADMIN_SESSION_TTL_HOURS` | server  | `12` — administrator session lifetime                  |
-| `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge; also picks diagram type     |
+| `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge; diagram kind and domain     |
 | `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned |
 | `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint |
 
@@ -746,14 +746,18 @@ settles labels that name a vocabulary word; the rest go to Jev in one request
 a handful of representative, hard and negative labels and prints the individual
 answers — it is how the thresholds get tuned against real boards.
 
-The same key has a second, smaller job: before the planner writes a diagram, Jev
+The same key has two more small jobs. Before the planner writes a diagram, Jev
 is asked which kind of diagram the request describes — a flowchart of parts, a
 sequence of messages over time, a schema of entities and their keys, or one thing
-moving between its conditions (`apps/server/src/agent/dialect.ts`). The answer is
-a hint in the request, never a field in the answer: the planner still writes the
-Mermaid, and draws without a hint when there is no key or the call fails. Both
-callers share one transport (`apps/server/src/agent/system-one.ts`), because the
-endpoint and the Bun workaround below belong to neither of them.
+moving between its conditions (`apps/server/src/agent/dialect.ts`). It is also
+asked whether the request describes deployed infrastructure, because a cloud
+architecture needs boundaries and a plain flowchart has none
+(`apps/server/src/agent/domain.ts`). Each answer is a hint in the request or a
+section in the system prompt, never a field in the answer: the planner still
+writes the Mermaid, and draws without either when there is no key or the call
+fails. All three callers share one transport
+(`apps/server/src/agent/system-one.ts`), because the endpoint and the Bun
+workaround below belong to none of them.
 
 The model and the endpoint are both configurable: `TYPESAFE_MODEL` selects the
 version (`jev-latest` follows releases, so pin a versioned id such as

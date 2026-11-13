@@ -98,16 +98,26 @@ The subset is small on purpose — this is a reader, not a renderer:
   `A -->|carries| B` or `A -- carries --> B`.
 - Shapes `A[box]`, `A(step)`, `A([step])`, `A((person))`, `A{choice}`,
   `A{{choice}}`, `A[(kept)]`, `A[[box]]`, `A[/step/]`, `A>aside]`.
+- Boundaries `subgraph vpc[VPC]` … `end`, nested as deep as four levels, drawn as
+  a labelled rectangle behind everything inside them. An arrow may cross a
+  boundary, which is the point of drawing one: two subnets are two places, and
+  the request between them is the interesting line.
 - Chains (`A --> B --> C`), `;` separators, `%%` comments, a `--- title: … ---`
   header, `accTitle:`, and the styling a model likes to add (`classDef`, `style`,
   `class`, `linkStyle`, `click`, `direction`) — read, then ignored.
 
 Shape is a hint, as `kind` was: `A[box]` and `A[[box]]` both draw as a card, and
 the label is what a reader reads. What cannot be honoured is refused by name,
-with a line number — `subgraph` (a group is a region: answer with one region per
-group), `&`, an arrow that points at nothing, a shape that is never closed, and
-any dialect other than a flowchart. Refusing beats flattening: a dropped
-`subgraph` would silently lose the split that made it a separate worker's frame.
+with a line number — `&`, an arrow that points at nothing, a shape that is never
+closed, a boundary left open, an `end` that closes nothing, and any dialect other
+than a flowchart. Refusing beats flattening: a dropped boundary would silently
+lose the containment that was the whole point of the answer.
+
+A boundary is not a region. A region is the unit of work — one frame, one cursor,
+one revert — and regions sit side by side. A boundary is drawn inside one region
+and says where something runs; it cannot be split across workers, because an
+arrow crosses it. The distinction only matters when a request is about
+deployment, which is why it is the judged domain below that asks for one.
 
 Two losses are known and deliberate. A dotted or thick arrow draws solid, and
 `<-->` draws in one direction, because `PlanEdge` has no field for either yet.
@@ -364,12 +374,63 @@ A failed judgement is not a failure to draw: the planner is asked anyway, and
 indistinguishable from a request with no hint. Without `TYPESAFE_API_KEY` there
 is no router at all and the planner chooses exactly as it did before.
 
-Every turn costs one judgement when the key is set, whichever mode the answer
-turns out to be. That is deliberate: the hint is asked before the planner, and
-asking afterwards would cost a second round trip plus a chance for the answer to
+Every turn costs a judgement when the key is set, whichever mode the answer turns
+out to be — two of them, in fact, asked together: the dialect, and the domain
+below. That is deliberate: they are asked before the planner, and asking
+afterwards would cost a second round trip plus a chance for the answer to
 disagree with itself. The call is the cheap half of the pipeline — one question
 set, no document — and the mistake it prevents is a picture of the wrong kind,
 which nothing downstream can repair.
+
+### When the request is a cloud architecture
+
+A network diagram is a flowchart by dialect, and the dialect hint alone produces
+a flowchart-shaped answer: boxes and arrows, no boundaries, and a shape for every
+box that is the same as every other shape. That is not what someone asking for
+their AWS estate means by a picture.
+
+So the same judgement is made about the _domain_, separately, in
+`apps/server/src/agent/domain.ts`: one Noul asking whether the request describes
+deployed infrastructure — what runs where, and inside which network, cluster or
+account — rather than the parts inside one program, a process people follow, or
+the data a system keeps. At 0.7 or above, code appends a section to the
+planner's **system** prompt. It goes there rather than beside the request because
+it changes the vocabulary the answer is written in, which is a standing
+instruction rather than something to weigh against one sentence.
+
+A request that names infrastructure outright — AWS, Azure, GCP, Kubernetes, a
+VPC, a subnet, Terraform — is settled in code with no call at all.
+
+What the section adds is a way of drawing rather than a list of products:
+
+- Boundaries, by `subgraph`, using the words the person used. Group by _where a
+  thing runs_, not by what it is: a subnet holds the services in it, and it is
+  not "the databases".
+- Nothing has to be grouped. A customer, a client, the internet and a
+  third-party API usually sit outside every boundary, and that is what makes a
+  boundary mean something.
+- A label on every arrow that crosses a boundary, saying what it carries —
+  `HTTPS`, `gRPC`, `SQL`, `events` — because the crossing is what a reader is
+  looking for.
+- The shape vocabulary as a statement about the thing: a box for compute, a
+  cylinder for anything that holds or buffers data, a diamond for a gateway or an
+  authorisation check, a circle for a person. The product name goes in the label.
+- Restraint: six to twelve services, no legend, no title block, no invented
+  icons and no decoration. The heading the builder draws is the title.
+
+The section ends by telling the planner to ignore all of it when the request is
+not really about deployment. A judgement can be wrong, and a section that bends a
+study plan towards subnets would be worse than no section at all.
+
+The layout then has to honour it, which is the harder half. Boxes are placed by
+descending the boundary tree rather than by walking a flat rank, so each boundary
+is given **one column range for the whole diagram**: a rank that happens to lack
+one of two sibling subnets leaves its slot empty rather than closing it up. The
+rectangles themselves are measured after their contents, deepest first, so a
+parent encloses its children by construction; padding shrinks with depth, so two
+lines never sit on top of each other. Two boundaries inside one region are drawn
+with a wider gap than two boxes, because each rectangle pushes out past what it
+holds.
 
 ### What a sketch may say
 
