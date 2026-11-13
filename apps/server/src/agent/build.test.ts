@@ -150,10 +150,10 @@ describe("buildDiagram", () => {
 
     expect(arrow.startBinding).toMatchObject({ elementId: from.id });
     expect(arrow.endBinding).toMatchObject({ elementId: to.id });
-    expect(arrow.points).toEqual([
-      [0, 0],
-      [expect.any(Number), expect.any(Number)],
-    ] as unknown);
+    // A routed arrow is a polyline; it still begins at its own origin, which is
+    // what the binding attaches to.
+    expect((arrow.points as [number, number][])[0]).toEqual([0, 0]);
+    expect((arrow.points as [number, number][]).length).toBeGreaterThanOrEqual(2);
 
     // The other half of a binding: the shapes have to know the arrow exists.
     expect(from.boundElements).toContainEqual({ id: arrow.id, type: "arrow" });

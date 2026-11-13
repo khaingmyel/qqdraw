@@ -1,6 +1,6 @@
 import { generateNKeysBetween } from "fractional-indexing";
 import type { SceneElement } from "@qqdraw/shared";
-import type { LaidOutNode, LaidOutPlan } from "./layout.ts";
+import type { LaidOutPlan, RoutePoint } from "./layout.ts";
 import { isMarkerKind, type PlanNodeKind } from "./plan.ts";
 import type { LaidOutSequence } from "./sequence.ts";
 
@@ -257,31 +257,28 @@ function roundedOrNull(style: NodeStyle): { type: number } | null {
   return style.rounded ? { type: 3 } : null;
 }
 
-function centreOf(node: LaidOutNode): { x: number; y: number } {
-  return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
-}
-
 /**
- * Where a line between two boxes leaves one of them.
+ * Where an arrow's words sit: the middle of its longest segment.
  *
- * Clipped to the box rather than drawn centre to centre, so an arrow touches a
- * border instead of disappearing under the shape.
+ * The middle of the whole path can land on a corner, where a label reads as if
+ * it belongs to neither line. The longest segment is the one that carries the
+ * edge, so its midpoint is where a reader looks.
  */
-function edgePoint(from: LaidOutNode, toward: LaidOutNode): { x: number; y: number } {
-  const start = centreOf(from);
-  const end = centreOf(toward);
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  if (dx === 0 && dy === 0) return start;
+function labelAnchor(route: readonly RoutePoint[]): RoutePoint {
+  let anchor: RoutePoint = route[0] ?? { x: 0, y: 0 };
+  let longest = -1;
 
-  const scale =
-    1 /
-    Math.max(
-      Math.abs(dx) / (from.width / 2),
-      Math.abs(dy) / (from.height / 2),
-    );
+  for (let index = 0; index + 1 < route.length; index++) {
+    const from = route[index]!;
+    const to = route[index + 1]!;
+    const length = Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+    if (length > longest) {
+      longest = length;
+      anchor = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    }
+  }
 
-  return { x: start.x + dx * scale, y: start.y + dy * scale };
+  return anchor;
 }
 
 function wrappedLines(label: string, width: number): number {
@@ -535,20 +532,23 @@ export function buildDiagram(
     bind(shapeId, { id: textId, type: "text" });
   }
 
-  const byNodeId = new Map(layout.nodes.map((node) => [node.id, node]));
-
   for (const edge of layout.edges) {
-    const from = byNodeId.get(edge.from);
-    const to = byNodeId.get(edge.to);
     const fromShape = shapes.get(edge.from);
     const toShape = shapes.get(edge.to);
-    if (!from || !to || !fromShape || !toShape) continue;
+    // The route is empty only when an end was not laid out, which the shape
+    // lookup above already rules out.
+    if (!fromShape || !toShape || edge.points.length < 2) continue;
 
-    const start = edgePoint(from, to);
-    const end = edgePoint(to, from);
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
+    const route = edge.points;
+    const start = route[0]!;
     const arrowId = `${prefix}-e-${edge.from}-${edge.to}`;
+
+    const points: [number, number][] = route.map((point) => [
+      point.x - start.x,
+      point.y - start.y,
+    ]);
+    const xs = route.map((point) => point.x);
+    const ys = route.map((point) => point.y);
 
     elements.push({
       ...element({
@@ -556,18 +556,15 @@ export function buildDiagram(
         type: "arrow",
         x: originX + start.x,
         y: originY + start.y,
-        width: Math.abs(dx),
-        height: Math.abs(dy),
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
         strokeColor: EDGE_STROKE,
         strokeStyle: edge.dashed ? "dashed" : "solid",
         frameId,
         customData,
         now,
       }),
-      points: [
-        [0, 0],
-        [dx, dy],
-      ],
+      points,
       lastCommittedPoint: null,
       startBinding: {
         elementId: fromShape.id,
@@ -577,6 +574,8 @@ export function buildDiagram(
       endBinding: { elementId: toShape.id, focus: 0, gap: BINDING_GAP },
       startArrowhead: null,
       endArrowhead: "arrow",
+      // The path is already an elbow: letting the editor re-elbow it would move
+      // the corners the layout chose for it.
       elbowed: false,
     });
 
@@ -585,13 +584,16 @@ export function buildDiagram(
 
     if (edge.label) {
       const labelId = `${arrowId}-label`;
+      const anchor = labelAnchor(route);
+      const width = Math.max(40, edge.label.length * EDGE_FONT_SIZE * 0.55);
+
       elements.push({
         ...element({
           id: labelId,
           type: "text",
-          x: originX + start.x + dx / 2,
-          y: originY + start.y + dy / 2 - EDGE_FONT_SIZE,
-          width: Math.max(40, edge.label.length * EDGE_FONT_SIZE * 0.55),
+          x: originX + anchor.x - width / 2,
+          y: originY + anchor.y - EDGE_FONT_SIZE,
+          width,
           height: EDGE_FONT_SIZE * LINE_HEIGHT,
           strokeColor: EDGE_STROKE,
           frameId,
@@ -612,26 +614,37 @@ export function buildDiagram(
       bind(arrowId, { id: labelId, type: "text" });
     }
 
-    // Cardinality sits beside the end it counts: just outside the box it belongs
-    // to, and to the side of a vertical arrow so it never sits on the line.
-    const vertical = Math.abs(dy) >= Math.abs(dx);
-
+    // Cardinality sits just outside the box it counts, on the side the line
+    // leaves or arrives from, so it never covers the box's own words.
     const cardinality = (text: string | undefined, side: "from" | "to"): void => {
       if (!text) return;
 
-      const point = side === "from" ? start : end;
+      const point = side === "from" ? route[0]! : route[route.length - 1]!;
+      const next = side === "from" ? route[1]! : route[route.length - 2]!;
+      const vertical = Math.abs(next.x - point.x) <= 1;
       const width = Math.max(
         20,
         Math.round(text.length * EDGE_FONT_SIZE * 0.55),
       );
-      const below = side === "from" ? vertical : !vertical;
+
+      // A vertical segment is placed beside the line; a horizontal one above it.
+      // `down` is the direction the line runs at this end, which is also the way
+      // out of the box at the start and back towards it at the end — so `down`
+      // puts the words outside the border in both cases.
+      const down = next.y >= point.y;
+      const x = vertical
+        ? originX + point.x + 8
+        : originX + point.x - width / 2;
+      const y = vertical
+        ? originY + point.y + (down ? 6 : -EDGE_FONT_SIZE - 6)
+        : originY + point.y - EDGE_FONT_SIZE - 6;
 
       elements.push(
         textElement(
           {
             id: `${arrowId}-${side}`,
-            x: vertical ? originX + point.x + 8 : originX + point.x - width / 2,
-            y: originY + point.y + (below ? 6 : -EDGE_FONT_SIZE - 6),
+            x,
+            y,
             width,
             height: EDGE_FONT_SIZE * LINE_HEIGHT,
             text,

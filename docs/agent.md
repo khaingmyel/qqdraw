@@ -27,7 +27,9 @@ The planner answers in one of three modes, and the choice is the interesting par
 A **diagram** is a system, a process or an outline: parts and the relationships
 between them. It comes back as regions of nodes and edges, and code lays it out.
 That is why the boxes do not overlap and the arrows leave a border instead of
-disappearing under a shape.
+disappearing under a shape. The arrows are routed at right angles: each one
+turns inside the empty band between ranks, and a back-edge or a rank-skipping
+edge travels down a channel outside the boxes rather than cutting across them.
 
 A diagram is drawn one of four ways, and the difference is what the picture is
 about. A **flowchart** is parts that exist together and connect: an architecture,
