@@ -89,9 +89,20 @@ type Painted = {
 };
 
 type WireReport = {
-  sent: { presence: number; total: number };
-  received: { presence: number; welcome: number; total: number };
+  sent: {
+    presence: number;
+    elements: number;
+    liveElements: number;
+    total: number;
+  };
+  received: {
+    presence: number;
+    elements: number;
+    welcome: number;
+    total: number;
+  };
   lastSentPresence: Record<string, unknown> | null;
+  lastSentElements: unknown[];
   lastReceivedPresence: Record<string, unknown> | null;
 };
 
@@ -305,6 +316,277 @@ class Tab {
   }
 }
 
+/**
+ * A bare protocol client. Driving presence over a raw socket instead of a second
+ * browser tab means each cadence is exact, and the watcher tab can stay focused
+ * (input only reaches the focused tab, but reception does not care).
+ */
+class WirePeer {
+  private readonly socket: WebSocket;
+
+  private constructor(socket: WebSocket) {
+    this.socket = socket;
+  }
+
+  static async join(
+    boardId: string,
+    userId: string,
+    name: string,
+  ): Promise<WirePeer> {
+    const socket = new WebSocket(`ws://localhost:${API_PORT}/ws`);
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener("open", () => resolve(), { once: true });
+      socket.addEventListener(
+        "error",
+        () => reject(new Error("presence probe socket failed")),
+        { once: true },
+      );
+    });
+
+    const peer = new WirePeer(socket);
+    socket.send(
+      JSON.stringify({ t: "hello", boardId, user: { userId, name } }),
+    );
+    await peer.welcomed();
+    return peer;
+  }
+
+  private welcomed(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("presence probe was never welcomed")),
+        5_000,
+      );
+      this.socket.addEventListener("message", (event) => {
+        const message = JSON.parse(String(event.data)) as { t?: string };
+        if (message.t !== "welcome") return;
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  presence(x: number, y: number): void {
+    this.socket.send(
+      JSON.stringify({
+        t: "presence",
+        pointer: { x, y },
+        button: "up",
+        selectedElementIds: [],
+      }),
+    );
+  }
+
+  sendElements(elements: unknown[]): void {
+    this.socket.send(JSON.stringify({ t: "elements", elements }));
+  }
+
+  close(): void {
+    this.socket.close();
+  }
+}
+
+/** A rectangle whose stroke is easy to find in the rendered pixels. */
+const PROBE_STROKE = { r: 255, g: 0, b: 0 };
+
+function probeRect(
+  id: string,
+  x: number,
+  y: number,
+  version: number,
+  isDeleted = false,
+): Record<string, unknown> {
+  return {
+    id,
+    type: "rectangle",
+    x,
+    y,
+    width: 180,
+    height: 120,
+    angle: 0,
+    strokeColor: "#ff0000",
+    backgroundColor: "transparent",
+    fillStyle: "solid",
+    strokeWidth: 4,
+    strokeStyle: "solid",
+    roughness: 0,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: null,
+    seed: 1,
+    version,
+    versionNonce: version * 7919,
+    isDeleted,
+    boundElements: null,
+    updated: Date.now(),
+    link: null,
+    locked: false,
+    index: "a0",
+  };
+}
+
+/**
+ * Records the probe rectangle's drawn position every animation frame, in CSS
+ * pixels. Reading the *static* canvas means this measures elements, not cursors.
+ */
+function sampleElement(ms: number): string {
+  const { r, g, b } = PROBE_STROKE;
+  return `new Promise((resolve) => {
+    const canvas = document.querySelector("canvas.excalidraw__canvas.static");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const ratio = canvas.width / canvas.getBoundingClientRect().width;
+    const samples = [];
+    const start = performance.now();
+    const tick = () => {
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let sumX = 0;
+      let sumY = 0;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < ${r - 60} || data[i + 1] > ${g + 90} || data[i + 2] > ${b + 90}) continue;
+        const pixel = i / 4;
+        sumX += pixel % canvas.width;
+        sumY += Math.floor(pixel / canvas.width);
+        count++;
+      }
+      samples.push({
+        t: Math.round(performance.now() - start),
+        x: count ? sumX / count / ratio : 0,
+        y: count ? sumY / count / ratio : 0,
+        n: count,
+      });
+      if (performance.now() - start < ${ms}) requestAnimationFrame(tick);
+      else resolve(samples);
+    };
+    requestAnimationFrame(tick);
+  })`;
+}
+
+/** Each scenario gets its own element: the server compares versions per id, so
+ * reusing one id with a counter that restarts makes it reject the updates. */
+let probeSequence = 0;
+
+/**
+ * Moves an element, then delivers a packet about a *different* element halfway
+ * through the settle. Peers only send what changed, so this is what happens when
+ * two people drag at once; the settled element must keep walking to its target
+ * instead of freezing where it happened to be.
+ */
+async function measureInterference(
+  tab: Tab,
+  peer: WirePeer,
+): Promise<{ travelledAfterInterference: number; maxStep: number }> {
+  const id = `probe-settle-${++probeSequence}`;
+  const other = `probe-noise-${probeSequence}`;
+  const from = { x: 240, y: 200 };
+  peer.sendElements([probeRect(id, from.x, from.y, 1)]);
+  await sleep(350);
+
+  const sampling = tab.evaluate<CursorSample[]>(sampleElement(900));
+
+  await sleep(20);
+  peer.sendElements([probeRect(id, from.x + 150, from.y, 2)]);
+  await sleep(40);
+  peer.sendElements([probeRect(id, from.x + 300, from.y, 3)]);
+  await sleep(40);
+  // A deleted element, so it is a packet about something else that paints nothing.
+  peer.sendElements([probeRect(other, 0, 0, 1, true)]);
+
+  const samples = (await sampling).filter((sample) => sample.n > 0);
+  const atInterference =
+    samples.find((sample) => sample.t >= 110) ?? samples[0]!;
+  const tail = samples.slice(-3);
+  const final =
+    tail.reduce((sum, sample) => sum + sample.x, 0) / Math.max(1, tail.length);
+
+  // Remove it, so the next scenario measures only its own element.
+  peer.sendElements([probeRect(id, from.x + 300, from.y, 4, true)]);
+  await sleep(250);
+
+  return {
+    travelledAfterInterference: Number(
+      Math.abs(final - atInterference.x).toFixed(1),
+    ),
+    maxStep: summarize(samples).maxStep,
+  };
+}
+
+/** Drags the probe element across the board at a given cadence. */
+async function measureElementMotion(
+  tab: Tab,
+  peer: WirePeer,
+  spec: { label: string; interval: number; stepPx: number; steps: number },
+): Promise<ReturnType<typeof summarize>> {
+  const id = `probe-rect-${++probeSequence}`;
+  const from = { x: 240, y: 200 };
+  peer.sendElements([probeRect(id, from.x, from.y, 1)]);
+  await sleep(400);
+
+  const total = spec.steps * spec.interval;
+  const sampling = tab.evaluate<CursorSample[]>(sampleElement(total + 300));
+
+  let version = 1;
+  let x = from.x;
+  for (let index = 0; index < spec.steps; index++) {
+    version += 1;
+    x = from.x + spec.stepPx * (index + 1);
+    peer.sendElements([probeRect(id, x, from.y, version)]);
+    await sleep(spec.interval);
+  }
+
+  const samples = await sampling;
+
+  // Remove it, so the next scenario measures only its own element.
+  version += 1;
+  peer.sendElements([probeRect(id, x, from.y, version, true)]);
+  await sleep(250);
+
+  return summarize(samples.filter((sample) => sample.t <= total + 200));
+}
+
+type MotionSpec = {
+  label: string;
+  steps: number;
+  /** Delay before the next packet, in ms. A function makes it jittery. */
+  interval: number | (() => number);
+  /** Scene px travelled between packets. */
+  stepPx: number;
+};
+
+/** Drives a peer along a line at a fixed cadence and reports how it rendered. */
+async function measureMotion(
+  tab: Tab,
+  peer: WirePeer,
+  spec: MotionSpec,
+): Promise<ReturnType<typeof summarize>> {
+  // Park the cursor at the start and let the easing settle, so the measurement
+  // covers only steady motion.
+  const from = { x: 260, y: 220 };
+  peer.presence(from.x, from.y);
+  await sleep(350);
+
+  const delays = Array.from({ length: spec.steps }, () =>
+    typeof spec.interval === "number" ? spec.interval : spec.interval(),
+  );
+  const total = delays.reduce((sum, delay) => sum + delay, 0);
+
+  const sampling = tab.evaluate<CursorSample[]>(sampleCursor(total + 300));
+
+  let x = from.x;
+  let y = from.y;
+  for (let index = 0; index < spec.steps; index++) {
+    x += spec.stepPx;
+    y += spec.stepPx * 0.6;
+    peer.presence(x, y);
+    await sleep(delays[index]!);
+  }
+
+  const samples = await sampling;
+  // Drop the tail after the last packet: it is the easing settling, not motion.
+  return summarize(samples.filter((sample) => sample.t <= total + 200));
+}
+
 const CANVAS = "canvas.excalidraw__canvas.interactive";
 
 /** Non-transparent pixels on the interactive layer = remote cursors. */
@@ -336,19 +618,126 @@ const WIRE = `(() => {
   const sent = link.sent.map(parse).filter(Boolean);
   const received = link.received.map(parse).filter(Boolean);
   const count = (list, type) => list.filter((message) => message.t === type).length;
+  const elementsSent = sent
+    .filter((message) => message.t === "elements")
+    .flatMap((message) => message.elements || []);
   return {
-    sent: { presence: count(sent, "presence"), total: sent.length },
+    sent: {
+      presence: count(sent, "presence"),
+      elements: count(sent, "elements"),
+      liveElements: elementsSent.filter((element) => element.isDeleted !== true)
+        .length,
+      total: sent.length,
+    },
     received: {
       presence: count(received, "presence"),
+      elements: count(received, "elements"),
       welcome: count(received, "welcome"),
       total: received.length,
     },
     lastSentPresence: sent.filter((message) => message.t === "presence").pop() ?? null,
+    lastSentElements:
+      sent
+        .filter((message) => message.t === "elements")
+        .map((message) =>
+          (message.elements || []).map((element) => ({
+            id: element.id,
+            x: element.x,
+            y: element.y,
+            version: element.version,
+            isDeleted: element.isDeleted,
+          })),
+        )
+        .slice(-2),
     lastReceivedPresence: received
       .filter((message) => message.t === "presence")
       .pop() ?? null,
   };
 })()`;
+
+type CursorSample = { t: number; x: number; y: number; n: number };
+
+/**
+ * Records the drawn cursor's position on every animation frame, so the test can
+ * tell a cursor that glides from one that advances in visible steps.
+ */
+function sampleCursor(ms: number): string {
+  return `new Promise((resolve) => {
+    const canvas = document.querySelector("canvas.excalidraw__canvas.interactive");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const samples = [];
+    const start = performance.now();
+    const tick = () => {
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      let sumX = 0;
+      let sumY = 0;
+      let count = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] === 0) continue;
+        const pixel = (i - 3) / 4;
+        sumX += pixel % canvas.width;
+        sumY += Math.floor(pixel / canvas.width);
+        count++;
+      }
+      samples.push({
+        t: Math.round(performance.now() - start),
+        x: count ? sumX / count : 0,
+        y: count ? sumY / count : 0,
+        n: count,
+      });
+      if (performance.now() - start < ${ms}) requestAnimationFrame(tick);
+      else resolve(samples);
+    };
+    requestAnimationFrame(tick);
+  })`;
+}
+
+function summarize(samples: CursorSample[]): {
+  frames: number;
+  distinct: number;
+  medianStep: number;
+  maxStep: number;
+  stalled: number;
+  speedSpread: number;
+} {
+  const seen = samples.filter((sample) => sample.n > 0);
+  const positions = new Set(
+    seen.map(
+      (sample) => `${Math.round(sample.x * 2)}:${Math.round(sample.y * 2)}`,
+    ),
+  );
+
+  const steps: number[] = [];
+  for (let index = 1; index < seen.length; index++) {
+    const a = seen[index - 1]!;
+    const b = seen[index]!;
+    steps.push(Math.hypot(b.x - a.x, b.y - a.y));
+  }
+
+  const sorted = [...steps].sort((left, right) => left - right);
+  const moving = steps.filter((step) => step > 0.05);
+  const mean = moving.length
+    ? moving.reduce((total, step) => total + step, 0) / moving.length
+    : 0;
+  const variance = moving.length
+    ? moving.reduce((total, step) => total + (step - mean) ** 2, 0) /
+      moving.length
+    : 0;
+
+  return {
+    frames: seen.length,
+    distinct: positions.size,
+    medianStep: sorted.length
+      ? Number(sorted[Math.floor(sorted.length / 2)]!.toFixed(2))
+      : 0,
+    maxStep: sorted.length ? Number(sorted[sorted.length - 1]!.toFixed(2)) : 0,
+    // Frames where nothing moved. High means the cursor sits still and then
+    // jumps, which is what "steppy" looks like.
+    stalled: Number((1 - moving.length / Math.max(1, steps.length)).toFixed(2)),
+    // Coefficient of variation of per-frame speed: 0 is constant speed.
+    speedSpread: mean ? Number((Math.sqrt(variance) / mean).toFixed(2)) : 0,
+  };
+}
 
 const IDENTITY = `(() => {
   const raw = window.sessionStorage.getItem("qqdraw:identity:v2");
@@ -578,6 +967,71 @@ async function main(): Promise<void> {
       `• remote cursor pixels in tab B: ${beforeB.count} → ${afterB.count}`,
     );
     assert(afterB.count > beforeB.count, "tab B did not paint tab A's cursor");
+
+    // 4. motion smoothness across packet cadences
+    // Close the second tab so only the probe peer is on the canvas, then drive
+    // the same path at different rates. `stalled` frames and `speedSpread` are
+    // what "steppy" looks like numerically.
+    tabB.close();
+    await tabA.bringToFront();
+    await sleep(700);
+
+    const scenarios: MotionSpec[] = [
+      { label: "slow   45ms/6px", steps: 24, interval: 45, stepPx: 6 },
+      { label: "steady 40ms/24px", steps: 28, interval: 40, stepPx: 24 },
+      { label: "fast   40ms/60px", steps: 24, interval: 40, stepPx: 60 },
+      {
+        label: "jittery 15-90ms/24px",
+        steps: 26,
+        interval: () => 15 + Math.random() * 75,
+        stepPx: 24,
+      },
+    ];
+
+    const probe = await WirePeer.join(boardId, `probe-${Date.now()}`, "Probe");
+    try {
+      for (const spec of scenarios) {
+        const stats = await measureMotion(tabA, probe, spec);
+        console.log(`• ${spec.label}: ${JSON.stringify(stats)}`);
+      }
+
+      // 5. moving an element, not a cursor
+      console.log("• element motion:");
+      for (const spec of [
+        { label: "as sent 40ms/24px", interval: 40, stepPx: 24, steps: 24 },
+        { label: "reference 16ms/10px", interval: 16, stepPx: 10, steps: 40 },
+      ]) {
+        const stats = await measureElementMotion(tabA, probe, spec);
+        console.log(`  ${spec.label}: ${JSON.stringify(stats)}`);
+      }
+
+      // Easing writes geometry back into the scene every frame. If that leaked
+      // into the sync diff, the watcher would re-broadcast it: it must never send
+      // a *live* element. (Tombstones are different: Excalidraw bumps a deleted
+      // element's version itself so an older peer copy cannot resurrect it.)
+      const interference = await measureInterference(tabA, probe);
+      console.log(
+        `• element keeps moving when another peer's packet lands: ${interference.travelledAfterInterference}px travelled after it (max step ${interference.maxStep})`,
+      );
+      assert(
+        interference.travelledAfterInterference > 50,
+        "an unrelated packet froze an element mid-ease; it never reached its target",
+      );
+
+      const wireAfter = await tabA.evaluate<WireReport | null>(WIRE);
+      console.log(
+        `• watcher re-sent elements: ${wireAfter?.sent.elements ?? "?"} frame(s), ${wireAfter?.sent.liveElements ?? "?"} of them live (live must be 0)`,
+      );
+      console.log(
+        `• last re-sent payload: ${JSON.stringify(wireAfter?.lastSentElements)}`,
+      );
+      assert(
+        wireAfter?.sent.liveElements === 0,
+        "eased geometry was re-broadcast; the frame loop is leaking into the sync diff",
+      );
+    } finally {
+      probe.close();
+    }
 
     console.log("\n✓ Presence verified in a real browser");
   } finally {

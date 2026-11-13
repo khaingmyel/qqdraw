@@ -25,6 +25,11 @@ import {
 } from "@qqdraw/shared";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTheme } from "@/components/theme/theme-provider";
+import {
+  boxSpread,
+  ElementMotion,
+  type ElementBox,
+} from "@/lib/collab/element-motion";
 
 /**
  * Canvas surface and default ink, authored for a *light* canvas in both modes:
@@ -77,6 +82,11 @@ const SEND_COALESCE_MS = 40;
  * long a collaborator update may wait for a frame before it is applied anyway.
  */
 const FLUSH_FALLBACK_MS = 120;
+
+/** A jump this far is a teleport (or a drag we lost track of), not motion. */
+const GEOMETRY_SNAP_PX = 240;
+/** Close enough that the element counts as arrived. */
+const GEOMETRY_SETTLE_PX = 0.5;
 
 /**
  * The only module that imports `@excalidraw/excalidraw`. It owns the bridge
@@ -190,36 +200,171 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     [queueElements, sendMissingFiles],
   );
 
-  const applyRemoteElements = useCallback((incoming: SceneElement[]) => {
-    if (incoming.length === 0) return;
-
+  /**
+   * Writes animated geometry into the scene. Element identity and version are
+   * untouched, so this is invisible to the sync diff and can never be mistaken
+   * for a local edit.
+   */
+  const paintEased = useCallback((eased: Map<string, ElementBox>) => {
     const api = apiRef.current;
-    if (!api) {
-      pendingRemoteElementsRef.current.push(...incoming);
-      return;
-    }
+    if (!api) return;
 
-    const local = api.getSceneElementsIncludingDeleted();
-    const remote = incoming as unknown as RemoteExcalidrawElement[];
-    const next = reconcileElements(local, remote, api.getAppState());
+    let changed = false;
+    const next = api.getSceneElementsIncludingDeleted().map((element) => {
+      const box = eased.get(element.id);
+      if (!box) return element;
 
-    // Record the winners so the echo from `updateScene` isn't re-broadcast.
-    const remoteById = new Map(remote.map((element) => [element.id, element]));
-    for (const element of next) {
-      const remoteElement = remoteById.get(element.id);
       if (
-        remoteElement &&
-        elementSignature(element) === elementSignature(remoteElement)
+        element.x === box.x &&
+        element.y === box.y &&
+        element.width === box.width &&
+        element.height === box.height
       ) {
-        syncedRef.current.set(element.id, elementSignature(remoteElement));
+        return element;
       }
-    }
+
+      changed = true;
+      return {
+        ...element,
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+      } as typeof element;
+    });
+
+    if (!changed) return;
 
     api.updateScene({
       elements: next,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
   }, []);
+
+  const motionRef = useRef<ElementMotion | null>(null);
+
+  /**
+   * Element smoothing lives outside React: it mutates per-frame state only, so
+   * it is created on first use rather than during render.
+   */
+  const getMotion = useCallback((): ElementMotion => {
+    if (!motionRef.current) motionRef.current = new ElementMotion(paintEased);
+    return motionRef.current;
+  }, [paintEased]);
+
+  const applyRemoteElements = useCallback(
+    (incoming: SceneElement[]) => {
+      if (incoming.length === 0) return;
+
+      const api = apiRef.current;
+      if (!api) {
+        pendingRemoteElementsRef.current.push(...incoming);
+        return;
+      }
+
+      const motion = getMotion();
+
+      const local = api.getSceneElementsIncludingDeleted();
+      const remote = incoming as unknown as RemoteExcalidrawElement[];
+      const next = reconcileElements(local, remote, api.getAppState());
+
+      // Record the winners so the echo from `updateScene` isn't re-broadcast.
+      const remoteById = new Map(remote.map((element) => [element.id, element]));
+      /** The elements this packet actually replaced locally. */
+      const won = new Set<string>();
+      for (const element of next) {
+        const remoteElement = remoteById.get(element.id);
+        if (
+          remoteElement &&
+          elementSignature(element) === elementSignature(remoteElement)
+        ) {
+          syncedRef.current.set(element.id, elementSignature(remoteElement));
+          won.add(element.id);
+        }
+      }
+
+      const appState = api.getAppState();
+      const zoom = appState.zoom.value;
+      // Do not animate geometry while we are dragging something ourselves: the
+      // remote copy would fight the local gesture.
+      const canEase = appState.cursorButton !== "down" && !appState.newElement;
+      const localById = new Map(local.map((element) => [element.id, element]));
+
+      const applied = next.map((element) => {
+        // A deletion ends any animation.
+        if (element.isDeleted) {
+          motion.drop(element.id);
+          return element;
+        }
+
+        const remoteElement = remoteById.get(element.id);
+
+        // Peers send only what changed, so an element missing from this packet is
+        // one that is still where we drew it. If it is mid-ease, leave it alone:
+        // dropping the motion here would freeze it at an intermediate position.
+        if (!remoteElement) return element;
+
+        // The local copy won the reconcile (it is newer), so there is nothing to
+        // animate toward — animating would briefly undo the local edit on screen.
+        if (!won.has(element.id)) {
+          motion.drop(element.id);
+          return element;
+        }
+
+        // While we are dragging something ourselves the remote copy would fight
+        // the local gesture, so apply the packet as it stands.
+        if (!canEase) {
+          motion.drop(element.id);
+          return element;
+        }
+
+        const target: ElementBox = {
+          x: element.x,
+          y: element.y,
+          width: element.width,
+          height: element.height,
+        };
+
+        const localElement = localById.get(element.id);
+        const current =
+          motion.currentOf(element.id) ??
+          (localElement
+            ? {
+                x: localElement.x,
+                y: localElement.y,
+                width: localElement.width,
+                height: localElement.height,
+              }
+            : target);
+
+        const spread = boxSpread(current, target) * zoom;
+        if (spread > GEOMETRY_SNAP_PX || spread <= GEOMETRY_SETTLE_PX) {
+          motion.drop(element.id);
+          return element;
+        }
+
+        motion.track(element.id, current, target);
+
+        // Publish what has been drawn so far; the frame loop walks it to the
+        // target, so the element never teleports on a packet boundary.
+        return {
+          ...element,
+          x: current.x,
+          y: current.y,
+          width: current.width,
+          height: current.height,
+        } as typeof element;
+      });
+
+      api.updateScene({
+        elements: applied,
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+
+      motion.start();
+    },
+    [getMotion],
+  );
 
   const applyRemoteFiles = useCallback((incoming: SceneFile[]) => {
     if (incoming.length === 0) return;
@@ -476,6 +621,7 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       if (sendTimerRef.current !== null) {
         window.clearTimeout(sendTimerRef.current);
       }
+      motionRef.current?.clear();
       clearPendingFlush();
     };
   }, [clearPendingFlush]);
