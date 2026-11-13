@@ -22,6 +22,7 @@ type Section = {
 
 const SECTIONS: Section[] = [
   { href: "/admin/overview", label: "Overview" },
+  { href: "/admin/analytics", label: "Analytics" },
   { href: "/admin/accounts", label: "Accounts", count: "users" },
   { href: "/admin/boards", label: "Boards", count: "boards" },
   { href: "/admin/admins", label: "Administrators", count: "admins" },

@@ -1,6 +1,7 @@
 import type {
   AccountUser,
   AddMemberResult,
+  AdminAnalytics,
   AdminBoardListItem,
   AdminMeResponse,
   AdminPage,
@@ -274,6 +275,19 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
 
     async adminStats(): Promise<AdminStats> {
       return call<AdminStats>("/api/admin/stats");
+    },
+
+    async adminAnalytics(
+      options: { from?: string; to?: string } = {},
+    ): Promise<AdminAnalytics> {
+      const params = new URLSearchParams();
+      if (options.from) params.set("from", options.from);
+      if (options.to) params.set("to", options.to);
+
+      const query = params.toString();
+      return call<AdminAnalytics>(
+        `/api/admin/analytics${query ? `?${query}` : ""}`,
+      );
     },
 
     async listAdminUsers(options: {

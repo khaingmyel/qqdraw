@@ -89,3 +89,79 @@ export type CreateAdminInput = {
   username: string;
   password: string;
 };
+
+/** An inclusive UTC day range. `days` is derived and always at least 1. */
+export type AdminAnalyticsWindow = {
+  /** `YYYY-MM-DD`, inclusive. */
+  from: string;
+  /** `YYYY-MM-DD`, inclusive. */
+  to: string;
+  days: number;
+};
+
+/** One UTC day of activity. */
+export type AdminDailyActivity = {
+  /** `YYYY-MM-DD`, UTC. */
+  date: string;
+  accounts: number;
+  boards: number;
+  signIns: number;
+};
+
+/**
+ * A figure for the selected window and the same figure for the window of equal
+ * length immediately before it. The API returns both so the page can say "up 42%"
+ * without a second request and without a timezone opinion of its own.
+ */
+export type AdminTrend = {
+  current: number;
+  previous: number;
+};
+
+export type AdminTopOwner = {
+  id: string;
+  name: string;
+  email: string;
+  boardCount: number;
+};
+
+export type AdminLargestBoard = {
+  id: string;
+  title: string;
+  elementCount: number;
+  updatedAt: string;
+};
+
+/**
+ * The analytics section: activity over the selected window, a snapshot of
+ * engagement that has no timestamp of its own, and the two leaderboards an
+ * operator usually wants next. Every figure is derived from the rows the product
+ * already writes — no separate analytics store, no client beacons.
+ */
+export type AdminAnalytics = {
+  range: AdminAnalyticsWindow;
+  /** One entry per day, oldest first, with no gaps. */
+  series: AdminDailyActivity[];
+  trends: {
+    accountsCreated: AdminTrend;
+    boardsCreated: AdminTrend;
+    signIns: AdminTrend;
+    uniqueSignIns: AdminTrend;
+    membersAdded: AdminTrend;
+    invitesSent: AdminTrend;
+    filesUploaded: AdminTrend;
+  };
+  engagement: {
+    /** Boards with at least one element. */
+    populatedBoards: number;
+    emptyBoards: number;
+    averageElementsPerBoard: number;
+    averageBoardsPerAccount: number;
+    pendingInvites: number;
+    liveSessions: number;
+  };
+  topOwners: AdminTopOwner[];
+  largestBoards: AdminLargestBoard[];
+  /** When the numbers were read, so "as of" is honest. */
+  generatedAt: string;
+};
