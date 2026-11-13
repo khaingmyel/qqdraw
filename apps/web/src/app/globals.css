@@ -153,6 +153,139 @@
   --ui-font: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
+/*
+ * The bottom-right corner belongs to the app: Excalidraw's help island is
+ * replaced by `board-help-button.tsx`, which stacks under the minimap toggle.
+ * The fork's button stays in the DOM because it is what opens the shortcut
+ * sheet, so it is hidden rather than removed and our control forwards a click
+ * to it. The welcome hint that pointed at it would now point at nothing.
+ */
+.excalidraw .help-icon,
+.excalidraw .welcome-screen-decor-hint--help {
+  display: none;
+}
+
+/* ==========================================================================
+ * Help dialog (canvas chrome)
+ *
+ * The shortcut sheet is the fork's, but it is the product's only modal, so it
+ * is drawn with the same system as everything else: a floating panel (8px,
+ * hairline, shadowFloating), mono instrumentation for labels and keycaps, and
+ * hairline rows instead of boxes nested in a box. Every selector is scoped to
+ * `.HelpDialog` and outranks upstream by one class, so the fork stays
+ * untouched.
+ * ========================================================================== */
+
+/* The canvas steps back by tone, not behind a coloured scrim. */
+.excalidraw .HelpDialog .Modal__background {
+  background-color: rgb(17 17 17 / 0.24);
+}
+
+:root[data-theme="dark"] .excalidraw .HelpDialog .Modal__background {
+  background-color: rgb(0 0 0 / 0.55);
+}
+
+.excalidraw .HelpDialog .Modal__content {
+  max-width: 960px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-floating);
+}
+
+/* Padding belongs to the panel, not to the upstream 2.5rem island. The
+   island paints nothing: the panel behind it is already the surface. */
+.excalidraw .Modal.HelpDialog .Island {
+  padding: 24px;
+  border: 0;
+  background-color: transparent;
+}
+
+/* Title row: a small heading on the left, the way out on the right. */
+.excalidraw .HelpDialog .Dialog__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 16px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--ds-border);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .HelpDialog .Dialog__title::after {
+  content: "esc to close";
+  flex: none;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--ds-text-muted);
+  pointer-events: none;
+}
+
+/* "Keyboard shortcuts" labels the sheet; the group captions carry the rest. */
+.excalidraw .HelpDialog h3 {
+  margin: 0 0 14px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+/* Each group is a table: caption over hairline rows, no nested card. */
+.excalidraw .HelpDialog__island-content {
+  border: 0;
+  border-radius: 0;
+}
+
+.excalidraw .HelpDialog__island h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ds-text-secondary);
+}
+
+.excalidraw .HelpDialog__shortcut {
+  padding: 5px 0;
+  border-top: 1px solid var(--ds-border);
+  border-bottom: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ds-text-secondary);
+}
+
+/* Keycap, per §5: mono 10px, surfaceSubtle, 1px hairline, 3px. */
+.excalidraw .HelpDialog__key-container {
+  gap: 4px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--ds-text-muted);
+}
+
+.excalidraw .HelpDialog__key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 1px 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 3px;
+  background-color: var(--ds-surface-subtle);
+  color: var(--ds-text-primary);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
 /* ==========================================================================
  * Landing page
  *

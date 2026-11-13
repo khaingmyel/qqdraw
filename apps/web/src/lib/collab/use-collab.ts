@@ -3,6 +3,7 @@
 import type {
   AgentTurn,
   FollowAction,
+  JoinRequest,
   Peer,
   PresenceState,
   SceneElement,
@@ -68,6 +69,18 @@ export function useCollab(options: {
   );
   /** The close code behind a fatal stop, so the chrome can explain it. */
   const [closedCode, setClosedCode] = useState<number | null>(null);
+  /**
+   * Set while the server is holding this guest at the door.
+   *
+   * Not a status: the socket is open and healthy, the board just has not let
+   * them in. It carries the name the request was made with, which is what the
+   * waiting screen shows.
+   */
+  const [pending, setPending] = useState<
+    Extract<ServerMessage, { t: "join-pending" }> | null
+  >(null);
+  /** Guests knocking on this board. Only the owner is ever sent these. */
+  const [requests, setRequests] = useState<JoinRequest[]>([]);
 
   const connectionRef = useRef<CollabConnection | null>(null);
   const handlersRef = useRef(handlers);
@@ -104,6 +117,8 @@ export function useCollab(options: {
           setSelfUserId(message.self.userId);
           setAgentTurn(message.agent ?? null);
           setClosedCode(null);
+          setPending(null);
+          setRequests(message.requests ?? []);
           handlersRef.current.onWelcome(message);
         },
         onElements: (elements, from, agent) =>
@@ -140,7 +155,27 @@ export function useCollab(options: {
         onViewport: (message) => handlersRef.current.onViewport(message),
         onAgent: (turn) => setAgentTurn(turn),
         onError: (message) => setNotice(message),
-        onClosed: (code) => setClosedCode(code),
+        onClosed: (code) => {
+          setClosedCode(code);
+          // A stopped socket is no longer at the door: the waiting panel would
+          // otherwise outlive the connection that made the request.
+          setPending(null);
+          // ...and it is no longer in the room either. A kicked tab that kept its
+          // roster would show people it can no longer see or be seen by; the next
+          // welcome is what fills it again.
+          setPeers([]);
+          socketsRef.current.clear();
+        },
+        onJoinPending: (message) => setPending(message),
+        onJoinRequest: (request) =>
+          setRequests((current) => [
+            ...current.filter((entry) => entry.socketId !== request.socketId),
+            request,
+          ]),
+        onJoinRequestGone: (socketId) =>
+          setRequests((current) =>
+            current.filter((entry) => entry.socketId !== socketId),
+          ),
       },
     });
 
@@ -162,6 +197,8 @@ export function useCollab(options: {
     closedCode,
     agentTurn,
     notice,
+    pending,
+    requests,
     dismissNotice: () => setNotice(null),
     /**
      * The connection id behind a person, for actions that are per connection
@@ -187,5 +224,9 @@ export function useCollab(options: {
       connectionRef.current?.sendAsk(prompt, viewport),
     sendRevert: (requestId: string) =>
       connectionRef.current?.sendRevert(requestId),
+    approveGuest: (socketId: string) =>
+      connectionRef.current?.approveGuest(socketId),
+    denyGuest: (socketId: string) =>
+      connectionRef.current?.denyGuest(socketId),
   };
 }

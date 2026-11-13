@@ -1,6 +1,6 @@
 "use client";
 
-import type { BoardVisibility, Peer } from "@qqdraw/shared";
+import type { BoardVisibility, JoinRequest, Peer } from "@qqdraw/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
@@ -88,6 +88,10 @@ export function BoardHeader({
   canManage,
   visibilityPending,
   onToggleVisibility,
+  waiting,
+  requests,
+  onApproveGuest,
+  onDenyGuest,
 }: {
   boardId: string;
   ownerId: string | null;
@@ -108,9 +112,17 @@ export function BoardHeader({
   canManage: boolean;
   visibilityPending: boolean;
   onToggleVisibility: () => void;
+  /** This guest is at the door, waiting on the host. */
+  waiting: boolean;
+  /** Guests knocking, newest last. Only the owner is ever sent any. */
+  requests: JoinRequest[];
+  onApproveGuest: (socketId: string) => void;
+  onDenyGuest: (socketId: string) => void;
 }) {
   const [shareState, setShareState] = useState<"idle" | "copied">("idle");
-  const statusCopy = STATUS_COPY[status];
+  const statusCopy = waiting
+    ? { label: "Waiting", live: false }
+    : STATUS_COPY[status];
   const visibilityCopy = VISIBILITY_COPY[visibility];
   const isPrivate = visibility === "private";
 
@@ -196,6 +208,9 @@ export function BoardHeader({
           onFollowUser={onFollowUser}
           onRenameSelf={onRenameSelf}
           selfName={selfName}
+          requests={requests}
+          onApproveGuest={onApproveGuest}
+          onDenyGuest={onDenyGuest}
         />
 
         {canManage ? (

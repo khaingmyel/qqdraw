@@ -3,11 +3,12 @@ import {
   parseClientMessage,
   type AccountUser,
   type ClientMessage,
+  type JoinRequest,
   type PresenceState,
   type ServerMessage,
 } from "@qqdraw/shared";
 import { sessionUser } from "../auth/session.ts";
-import { boardForViewer } from "../boards/service.ts";
+import { boardForViewer, boardHostName } from "../boards/service.ts";
 import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { revertTurn } from "../agent/revert.ts";
@@ -38,7 +39,13 @@ type SocketTransport = {
 type Session = {
   socketId: string;
   raw: SocketTransport;
-  joined: boolean;
+  /**
+   * Where this connection is: before `hello`, waiting at the door, or inside.
+   *
+   * A guest is `pending` until the host admits them, so `boardId` can be set
+   * while there is still no room membership to clean up.
+   */
+  state: "hello" | "pending" | "joined";
   boardId: string | null;
   userId: string | null;
   /**
@@ -48,6 +55,8 @@ type Session = {
    * chose — and the two must not be confused by anything that costs money.
    */
   accountId: string | null;
+  /** Whether that account owns the board, so it may admit or refuse guests. */
+  isOwner: boolean;
   /**
    * The account behind this upgrade, resolved once from the session cookie and
    * kept as a promise: `open` may return before the lookup does, and `hello`
@@ -56,6 +65,51 @@ type Session = {
   account: Promise<AccountUser | null>;
   helloTimeout: ReturnType<typeof setTimeout> | null;
 };
+
+type PendingJoin = JoinRequest & { boardId: string };
+
+/**
+ * Guests waiting at the door, keyed by the connection that knocked.
+ *
+ * Deliberately not room state: the host may arrive long after the knock, and the
+ * room is evicted as soon as nobody is inside it. A request belongs to an open
+ * socket, so this map is what makes "waiting for the host" survive an idle room.
+ */
+const pendingJoins = new Map<string, PendingJoin>();
+
+/**
+ * Bound on the queue, so an unattended board cannot be used to grow server
+ * memory one connection at a time. Well above any real crowd at a door.
+ */
+const MAX_PENDING_PER_BOARD = 32;
+
+function pendingFor(boardId: string): JoinRequest[] {
+  const waiting: JoinRequest[] = [];
+  for (const join of pendingJoins.values()) {
+    if (join.boardId !== boardId) continue;
+    waiting.push({
+      socketId: join.socketId,
+      userId: join.userId,
+      name: join.name,
+      requestedAt: join.requestedAt,
+    });
+  }
+  return waiting.sort((a, b) => a.requestedAt - b.requestedAt);
+}
+
+/**
+ * Tells the board's owner, in every tab they have open, and nobody else.
+ *
+ * Not a room broadcast: the queue is the owner's to act on, and the names of
+ * people waiting at a door are not something the rest of the room needs.
+ */
+function tellOwner(boardId: string, message: ServerMessage): void {
+  for (const session of sessions.values()) {
+    if (session.state !== "joined" || !session.isOwner) continue;
+    if (session.boardId !== boardId) continue;
+    send(session, message);
+  }
+}
 
 const sessions = new Map<string, Session>();
 
@@ -99,17 +153,18 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
     sessions.set(socketId, {
       socketId,
       raw: toTransport(ws.raw),
-      joined: false,
+      state: "hello",
       boardId: null,
       userId: null,
       accountId: null,
+      isOwner: false,
       // The browser sends the session cookie with the upgrade, so the server
       // can decide who this is without asking the client. A failed lookup is a
       // guest, not a broken socket.
       account: sessionUser(ws.data.request).catch(() => null),
       helloTimeout: setTimeout(() => {
         const session = sessions.get(socketId);
-        if (session && !session.joined) {
+        if (session && session.state === "hello") {
           closeQuietly(session, 4001, "Expected hello");
         }
       }, HELLO_TIMEOUT_MS),
@@ -131,7 +186,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
 
     const message = parsed.value;
 
-    if (!session.joined) {
+    if (session.state === "hello") {
       if (message.t !== "hello") {
         send(session, {
           t: "error",
@@ -140,6 +195,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         });
         return;
       }
+
       await handleHello(session, message);
       return;
     }
@@ -150,6 +206,13 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         code: "already-joined",
         message: "This socket has already joined a board",
       });
+      return;
+    }
+
+    if (session.state === "pending") {
+      // At the door there is nothing to say yet. Heartbeats still answer, so a
+      // waiting tab does not look dead, but nothing else may touch the board.
+      if (message.t === "ping") send(session, { t: "pong" });
       return;
     }
 
@@ -388,6 +451,59 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         break;
       }
 
+      case "approve":
+      case "deny": {
+        // Admitting is the owner's call, exactly like inviting or kicking. The
+        // check is here because the button is only a client convenience.
+        if (!session.isOwner) {
+          send(session, {
+            t: "error",
+            code: "not-owner",
+            message: "Only the board's owner can admit guests",
+          });
+          break;
+        }
+
+        const waiting = pendingJoins.get(message.socketId);
+        if (!waiting || waiting.boardId !== session.boardId) {
+          // Admitted from another tab, withdrawn, or naming another board. Tell
+          // the list to drop the row instead of offering a dead action.
+          send(session, { t: "join-request-gone", socketId: message.socketId });
+          break;
+        }
+
+        pendingJoins.delete(waiting.socketId);
+
+        const guest = sessions.get(waiting.socketId);
+        if (guest) {
+          if (message.t === "deny") {
+            send(guest, {
+              t: "error",
+              code: "join-denied",
+              message: "The host did not let you in",
+            });
+            // Fatal on the client: retrying would only knock again.
+            closeQuietly(guest, 4403, "Join request denied");
+          } else {
+            guest.state = "joined";
+            guest.isOwner = false;
+            await seat(guest, {
+              userId: waiting.userId,
+              name: waiting.name,
+              joinedAt: Date.now(),
+            });
+          }
+        }
+
+        // One notice either way, so the owner's list drops the row however this
+        // ended — and including the tab that acted.
+        tellOwner(session.boardId, {
+          t: "join-request-gone",
+          socketId: waiting.socketId,
+        });
+        break;
+      }
+
       case "ping": {
         send(session, { t: "pong" });
         break;
@@ -410,7 +526,17 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       turns.delete(ws.id);
     }
 
-    if (!session.joined || !session.boardId) return;
+    if (session.state === "pending") {
+      // A knock belongs to the socket. Nobody inside needs to act, but the host's
+      // list must stop offering an admission that can no longer happen.
+      const boardId = session.boardId;
+      if (pendingJoins.delete(ws.id) && boardId) {
+        tellOwner(boardId, { t: "join-request-gone", socketId: ws.id });
+      }
+      return;
+    }
+
+    if (session.state !== "joined" || !session.boardId) return;
 
     const boardId = session.boardId;
     void (async () => {
@@ -458,16 +584,9 @@ async function handleHello(
     return;
   }
 
-  const room = await roomRegistry.join(message.boardId);
-
-  if (!room) {
-    send(session, {
-      t: "error",
-      code: "not-found",
-      message: "Board not found",
-    });
-    closeQuietly(session, 4404, "Board not found");
-    return;
+  if (session.helloTimeout) {
+    clearTimeout(session.helloTimeout);
+    session.helloTimeout = null;
   }
 
   // Signed in: the account decides, and `hello.user` is ignored. Guests keep the
@@ -476,17 +595,84 @@ async function handleHello(
   const userId = account?.id ?? message.user.userId;
   const name = account?.name ?? message.user.name;
 
-  if (session.helloTimeout) {
-    clearTimeout(session.helloTimeout);
-    session.helloTimeout = null;
-  }
-
-  session.joined = true;
   session.boardId = message.boardId;
   session.userId = userId;
   session.accountId = account?.id ?? null;
+  session.isOwner = account !== null && board.ownerId === account.id;
 
-  const joinedAt = Date.now();
+  // A guest is a knock, not a seat. The link still reaches a public board — that
+  // is what makes it public — but who comes in is the host's call, and the
+  // request carries the name this tab would join under.
+  if (account === null) {
+    if (pendingFor(message.boardId).length >= MAX_PENDING_PER_BOARD) {
+      send(session, {
+        t: "error",
+        code: "too-many-requests",
+        message: "Too many guests are already waiting to join",
+      });
+      closeQuietly(session, 4429, "Too many join requests");
+      return;
+    }
+
+    const request: PendingJoin = {
+      socketId: session.socketId,
+      userId,
+      name,
+      requestedAt: Date.now(),
+      boardId: message.boardId,
+    };
+    pendingJoins.set(request.socketId, request);
+    session.state = "pending";
+
+    tellOwner(message.boardId, {
+      t: "join-request",
+      request: {
+        socketId: request.socketId,
+        userId: request.userId,
+        name: request.name,
+        requestedAt: request.requestedAt,
+      },
+    });
+
+    send(session, {
+      t: "join-pending",
+      board: { id: board.id, title: board.title },
+      self: { socketId: session.socketId, userId, name },
+      host: await boardHostName(board.ownerId),
+    });
+    return;
+  }
+
+  session.state = "joined";
+  await seat(session, { userId, name, joinedAt: Date.now() });
+}
+
+/**
+ * Puts this connection in the room and hands it the snapshot.
+ *
+ * Shared by the two ways in — a signed-in account's hello, and the host
+ * admitting a guest — so an admitted guest is an ordinary member from that point
+ * on, presence and cursor included. Access has already been resolved.
+ */
+async function seat(
+  session: Session,
+  who: { userId: string; name: string; joinedAt: number },
+): Promise<boolean> {
+  const boardId = session.boardId;
+  if (!boardId) return false;
+
+  const room = await roomRegistry.join(boardId);
+  if (!room) {
+    send(session, {
+      t: "error",
+      code: "not-found",
+      message: "Board not found",
+    });
+    closeQuietly(session, 4404, "Board not found");
+    return false;
+  }
+
+  const { userId, name, joinedAt } = who;
 
   room.addMember({
     socketId: session.socketId,
@@ -531,12 +717,17 @@ async function handleHello(
     peers: room.peers(),
     presence: room.presenceSnapshot(),
     agent: room.agentTurn,
+    // The queue is the host's to act on; handing it to everyone else would share
+    // names of people they cannot admit.
+    ...(session.isOwner ? { requests: pendingFor(boardId) } : {}),
   });
 
   room.broadcast(
     { t: "peer-joined", peer: self, socketId: session.socketId },
     session.socketId,
   );
+
+  return true;
 }
 
 /**

@@ -261,6 +261,23 @@ export const MAX_AGENT_PROMPT_LENGTH = 400;
 /** Whether a follow message starts a subscription or ends one. */
 export type FollowAction = "follow" | "unfollow";
 
+/**
+ * A guest waiting at the door of a public board.
+ *
+ * Guests are connection-scoped people whose name the client picked, so a request
+ * is identified by the connection asking (`socketId`) and carries the name it
+ * would join under — that is what the host reads before letting them in.
+ *
+ * Live only: a request belongs to an open socket, so a restart drops the queue
+ * rather than admitting someone long after they asked.
+ */
+export type JoinRequest = {
+  socketId: string;
+  userId: string;
+  name: string;
+  requestedAt: number;
+};
+
 /* -------------------------------------------------------------------------- */
 /*                                 client → server                            */
 /* -------------------------------------------------------------------------- */
@@ -300,6 +317,15 @@ export type ClientMessage =
    * this can only name work that exists.
    */
   | { t: "revert"; requestId: string }
+  /**
+   * The host admitting a guest whose request they were shown.
+   *
+   * Names the connection, not the guest's user id: two tabs of one browser are
+   * two people, and only one of them asked. The server checks that this socket
+   * is the owner of the board before it seats anyone.
+   */
+  | { t: "approve"; socketId: string }
+  | { t: "deny"; socketId: string }
   | { t: "ping" };
 
 /* -------------------------------------------------------------------------- */
@@ -318,7 +344,29 @@ export type ServerMessage =
       presence: Record<string, PresenceEntry>;
       /** A turn already in flight, so a late join sees "drawing 3 of 5". */
       agent?: AgentTurn | null;
+      /**
+       * Guests waiting at the door. Sent to the owner, so a host who arrives
+       * after the knock still finds the request instead of an empty board.
+       */
+      requests?: JoinRequest[];
     }
+  /**
+   * This guest is not in the room: the board is waiting on its host.
+   *
+   * A distinct message rather than an error, because nothing went wrong — the
+   * client should say who it is waiting for, and keep the socket open.
+   */
+  | {
+      t: "join-pending";
+      board: { id: string; title: string };
+      self: { socketId: string; userId: string; name: string };
+      /** The owner's name, so the guest knows who has to let them in. */
+      host: string | null;
+    }
+  /** A guest knocked. Only the owner can act on it. */
+  | { t: "join-request"; request: JoinRequest }
+  /** The guest gave up, was denied, or was admitted elsewhere. */
+  | { t: "join-request-gone"; socketId: string }
   /**
    * A batch of elements, and whether an agent authored it.
    *
@@ -613,6 +661,19 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
           target: payload.target,
           action: payload.action,
         },
+      };
+    }
+
+    case "approve":
+    case "deny": {
+      // The server re-checks that the sender is this board's owner; the parser
+      // only guarantees it named something that could be a connection.
+      if (!isShortString(payload.socketId, 128)) {
+        return { ok: false, error: "Invalid socket id" };
+      }
+      return {
+        ok: true,
+        value: { t: payload.t as "approve" | "deny", socketId: payload.socketId },
       };
     }
 
