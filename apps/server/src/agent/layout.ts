@@ -1,4 +1,10 @@
-import type { DiagramPlan, PlanEdge, PlanNode } from "./plan.ts";
+import {
+  isMarkerKind,
+  type DiagramPlan,
+  type PlanEdge,
+  type PlanNode,
+  type PlanNodeKind,
+} from "./plan.ts";
 
 /**
  * Layered layout for a diagram: ranks top to bottom, nodes side by side.
@@ -42,6 +48,9 @@ export const RANK_GAP = 88;
 export const NODE_GAP = 48;
 export const ARTIFACT_PADDING = 24;
 
+/** The square a start or end mark occupies. A dot, not a box. */
+export const MARKER_SIZE = 32;
+
 /**
  * Room above the first rank for the region's heading.
  *
@@ -65,13 +74,32 @@ const LINE_HEIGHT = 20;
 
 /** The box a label needs. Deliberately generous: text that overflows a box
  *  looks like a bug, text with room looks deliberate. */
-export function measureNode(label: string): { width: number; height: number } {
-  const textWidth = label.length * FONT_SIZE * CHAR_WIDTH;
+export function measureNode(
+  label: string,
+  kind?: PlanNodeKind,
+): { width: number; height: number } {
+  // A start or an end is a dot with no words in it, so no label is measured.
+  if (kind !== undefined && isMarkerKind(kind)) {
+    return { width: MARKER_SIZE, height: MARKER_SIZE };
+  }
+
+  // A label may be several lines — an entity lists its attributes — so the box is
+  // sized by its longest line and its total line count, not by its character
+  // count: twelve attributes make a tall box, not a wide one.
+  const segments = label.split("\n");
+  const textWidth =
+    Math.max(...segments.map((line) => line.length)) * FONT_SIZE * CHAR_WIDTH;
+
   const width = Math.round(
     Math.min(NODE_MAX_WIDTH, Math.max(NODE_MIN_WIDTH, textWidth + NODE_PADDING * 2)),
   );
   const inner = Math.max(1, width - NODE_PADDING * 2);
-  const lines = Math.max(1, Math.ceil(textWidth / inner));
+  // A line that does not fit wraps, so a long attribute can still take two rows.
+  const lines = segments.reduce(
+    (total, line) =>
+      total + Math.max(1, Math.ceil((line.length * FONT_SIZE * CHAR_WIDTH) / inner)),
+    0,
+  );
   const height = Math.max(
     NODE_MIN_HEIGHT,
     NODE_PADDING * 2 + lines * LINE_HEIGHT,
@@ -206,7 +234,7 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   const columns = orderColumns(ids, plan.edges, rank);
 
   const sizes = new Map(
-    plan.nodes.map((node) => [node.id, measureNode(node.label)]),
+    plan.nodes.map((node) => [node.id, measureNode(node.label, node.kind)]),
   );
 
   const rankWidths = new Map<number, number>();
@@ -256,15 +284,18 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   };
 }
 
-export type PlacedArtifact = {
-  layout: LaidOutPlan;
+/** Anything a frame can be built around: a diagram or a sequence layout. */
+export type Sized = { width: number; height: number };
+
+export type PlacedArtifact<T extends Sized = LaidOutPlan> = {
+  layout: T;
   /** Top-left, relative to the packed area rather than the scene. */
   x: number;
   y: number;
 };
 
-export type PackedArtifacts = {
-  artifacts: PlacedArtifact[];
+export type PackedArtifacts<T extends Sized = LaidOutPlan> = {
+  artifacts: PlacedArtifact<T>[];
   width: number;
   height: number;
 };
@@ -277,16 +308,18 @@ export type PackedArtifacts = {
  * shelf is enough for that, and deterministic, which a force layout is not.
  *
  * `layoutPlan` already includes its own padding, so a frame's reported size is
- * exactly the rectangle this has to keep clear.
+ * exactly the rectangle this has to keep clear. That is the only thing packing
+ * asks of a layout: a sequence diagram is placed by the same shelf as a
+ * flowchart, because a region's frame is a rectangle either way.
  */
-export function packArtifacts(
-  layouts: readonly LaidOutPlan[],
+export function packArtifacts<T extends Sized>(
+  layouts: readonly T[],
   options: { maxWidth?: number; gap?: number } = {},
-): PackedArtifacts {
+): PackedArtifacts<T> {
   const maxWidth = Math.max(1, options.maxWidth ?? PACK_MAX_WIDTH);
   const gap = Math.max(0, options.gap ?? FRAME_GAP);
 
-  const artifacts: PlacedArtifact[] = [];
+  const artifacts: PlacedArtifact<T>[] = [];
   let x = 0;
   let y = 0;
   let shelfHeight = 0;
