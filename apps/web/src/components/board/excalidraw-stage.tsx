@@ -18,7 +18,9 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import {
   elementSignature,
+  POINTER_TOOLS,
   presenceColorForId,
+  type PointerTool,
   type PresenceState,
   type SceneElement,
   type SceneFile,
@@ -89,6 +91,16 @@ const GEOMETRY_SNAP_PX = 240;
 const GEOMETRY_SETTLE_PX = 0.5;
 
 /**
+ * Presence can only carry a tool the other side knows how to draw. Anything
+ * else (a newer tool than the peer's build) degrades to plain pointing.
+ */
+function pointerToolFor(type: string): PointerTool {
+  return (POINTER_TOOLS as readonly string[]).includes(type)
+    ? (type as PointerTool)
+    : "selection";
+}
+
+/**
  * The only module that imports `@excalidraw/excalidraw`. It owns the bridge
  * between the editor's imperative API and the collaboration protocol, so the
  * rest of the app never has to know about Excalidraw internals.
@@ -111,8 +123,11 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   const collaboratorsFrameRef = useRef<number | null>(null);
   const collaboratorsTimerRef = useRef<number | null>(null);
   const loggedCursorsRef = useRef("");
-  const lastPointerRef = useRef<PresenceState["pointer"]>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIdsRef = useRef<string[]>([]);
+  /** Mirrored so a presence send always describes the whole pointer. */
+  const activeToolRef = useRef<PointerTool>("selection");
+  const buttonRef = useRef<PresenceState["button"]>("up");
 
   const transportRef = useRef(transport);
   const onReadyRef = useRef(onReady);
@@ -425,7 +440,9 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
           ? {
               x: view.pointer.x,
               y: view.pointer.y,
-              tool: "pointer",
+              // The fork draws the peer's tool as its cursor; a peer that does
+              // not say gets upstream's arrow.
+              tool: view.pointer.tool ?? "pointer",
             }
           : undefined,
         button: view.button,
@@ -501,6 +518,22 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     [applyRemoteElements, applyRemoteFiles, setCollaborators],
   );
 
+  /**
+   * One presence message describing the whole pointer. Every sender goes through
+   * here so a tool change and a pointer move can never disagree about what the
+   * other person is holding.
+   */
+  const sendPresenceNow = useCallback(() => {
+    const pointer = lastPointerRef.current;
+    transportRef.current.sendPresence({
+      pointer: pointer
+        ? { x: pointer.x, y: pointer.y, tool: activeToolRef.current }
+        : null,
+      button: buttonRef.current,
+      selectedElementIds: selectedIdsRef.current,
+    });
+  }, []);
+
   const handleChange = useCallback(
     (
       elements: readonly OrderedExcalidrawElement[],
@@ -511,37 +544,39 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
 
       scanLocalChanges(elements, files);
 
+      // The armed tool travels with presence so remote cursors can wear it. It
+      // changes without the pointer moving, so it needs its own send.
+      const tool = pointerToolFor(appState.activeTool.type);
+      const toolChanged = tool !== activeToolRef.current;
+      activeToolRef.current = tool;
+      buttonRef.current = appState.cursorButton;
+
       // Selection changes also travel with presence.
       const selectedIds = Object.keys(appState.selectedElementIds);
       const selectionChanged =
         selectedIds.length !== selectedIdsRef.current.length ||
         selectedIds.some((id, index) => id !== selectedIdsRef.current[index]);
 
-      if (selectionChanged) {
+      if (toolChanged || selectionChanged) {
         selectedIdsRef.current = selectedIds;
-        transportRef.current.sendPresence({
-          pointer: lastPointerRef.current,
-          button: appState.cursorButton,
-          selectedElementIds: selectedIds,
-        });
+        sendPresenceNow();
       }
     },
-    [scanLocalChanges],
+    [scanLocalChanges, sendPresenceNow],
   );
 
   const handlePointerUpdate = useCallback(
     (payload: {
-      pointer: { x: number; y: number; tool: "pointer" | "laser" };
+      // `CollaboratorPointerTool` on the canvas side; ignored here because the
+      // armed tool comes from `appState.activeTool`, which is the real one.
+      pointer: { x: number; y: number; tool: string };
       button: "down" | "up";
     }) => {
       lastPointerRef.current = { x: payload.pointer.x, y: payload.pointer.y };
-      transportRef.current.sendPresence({
-        pointer: lastPointerRef.current,
-        button: payload.button,
-        selectedElementIds: selectedIdsRef.current,
-      });
+      buttonRef.current = payload.button;
+      sendPresenceNow();
     },
-    [],
+    [sendPresenceNow],
   );
 
   const handle = useMemo<StageHandle>(

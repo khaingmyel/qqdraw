@@ -82,6 +82,35 @@ describe("parseClientMessage", () => {
     }
   });
 
+  test("keeps the peer's active tool on its pointer", () => {
+    const result = parseClientMessage({
+      t: "presence",
+      pointer: { x: 12, y: 34, tool: "rectangle" },
+      button: "up",
+      selectedElementIds: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "presence") {
+      expect(result.value.pointer).toEqual({ x: 12, y: 34, tool: "rectangle" });
+    }
+  });
+
+  test("drops a tool the canvas cannot draw", () => {
+    const result = parseClientMessage({
+      t: "presence",
+      pointer: { x: 12, y: 34, tool: "death-ray" },
+      button: "up",
+      selectedElementIds: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "presence") {
+      // Unknown tools fall back to plain pointing rather than being forwarded.
+      expect(result.value.pointer).toEqual({ x: 12, y: 34 });
+    }
+  });
+
   test("rejects files that are not data URLs", () => {
     const result = parseClientMessage({
       t: "files",
