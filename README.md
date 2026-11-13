@@ -91,6 +91,7 @@ scripts/
 docs/
   design-system.md      tokens, typography, components, implementation map
   fork.md               fork operations, decisions, merge runbook
+  saas.md               accounts, ownership and the plan seam (the SaaS plan)
 vendor/
   excalidraw/           our fork (its own git repo and yarn toolchain)
 ```
@@ -455,10 +456,11 @@ production put both behind one origin with nginx/Caddy (`/ → :3000`,
 
 These are the obvious next steps, none of them blocked by the current design:
 
-- **Authentication.** Identity is an anonymous browser id plus a display name,
-  stored in localStorage. Boards are unlisted but public. To add accounts, put a
-  user id in the `hello` message (verify a session cookie during the upgrade)
-  and add an owner/members table.
+- **Authentication and accounts.** Planned, not built: identity is still an
+  anonymous per-tab id plus a display name (not even localStorage any more),
+  and boards are unlisted but public. [`docs/saas.md`](./docs/saas.md) is the
+  plan — sessions, Google sign-in, `boards.owner_id`, and the plan seam — in the
+  order it has to be built.
 - **Horizontal scaling.** Rooms are in-process. To run more than one replica,
   relay room messages through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) and
   keep the same merge logic per room.
