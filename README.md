@@ -162,6 +162,18 @@ last chose remembered in `localStorage` and seeded into new tabs. So two tabs ar
 two people, and a reload is not. Real auth can replace `identity.ts` without
 touching the wire protocol.
 
+**Painting.** Presence is coalesced onto a frame so a burst of pointer moves
+costs one `updateScene`. A frame alone is not enough: a hidden tab never gets
+one, and a frame callback requested while hidden can be dropped for good, which
+used to leave the coalescing guard set and freeze remote cursors until a reload
+(the natural two-tab test — opening the second tab hides the first). Each update
+therefore also arms a short timer fallback, and `visibilitychange` re-applies the
+current collaborators on return, so a tab that is looked at again is never stale.
+
+`bun run presence:check` proves all of this in a real browser: it drives two
+Chromium tabs against a running board and asserts distinct identities, presence
+in the header, and pixels actually painted on the interactive canvas.
+
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files
 the server is not known to have.
@@ -174,23 +186,24 @@ memory while someone is connected and are rebuilt from Postgres afterwards.
 
 ## Scripts
 
-| Command                  | What it does                                        |
-| ------------------------ | --------------------------------------------------- |
-| `bun run dev`            | API (:3001) and web (:3000) together                |
-| `bun run dev:web`        | just Next.js                                        |
-| `bun run dev:server`     | just Elysia (`bun --watch`, restarts on change)     |
-| `bun run build`          | production build of the web app                     |
-| `bun run typecheck`      | `tsc --noEmit` in every workspace                   |
-| `bun run lint`           | ESLint (Next config)                                |
-| `bun test`               | unit tests for merge rules and protocol validation  |
-| `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
-| `bun run db:generate`    | generate a migration after editing the schema       |
-| `bun run db:migrate`     | apply pending migrations                            |
-| `bun run db:studio`      | Drizzle Studio                                      |
-| `bun run db:up/down`     | start/stop the Postgres container                   |
-| `bun run canvas:install` | install the fork's deps (its own yarn lockfile)     |
-| `bun run canvas:build`   | build the fork and sync it into `packages/canvas`   |
-| `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)      |
+| Command                  | What it does                                          |
+| ------------------------ | ----------------------------------------------------- |
+| `bun run dev`            | API (:3001) and web (:3000) together                  |
+| `bun run dev:web`        | just Next.js                                          |
+| `bun run dev:server`     | just Elysia (`bun --watch`, restarts on change)       |
+| `bun run build`          | production build of the web app                       |
+| `bun run typecheck`      | `tsc --noEmit` in every workspace                     |
+| `bun run lint`           | ESLint (Next config)                                  |
+| `bun test`               | unit tests for merge rules and protocol validation    |
+| `bun run smoke`          | boots a scratch API and drives 3 sockets end to end   |
+| `bun run presence:check` | two real browser tabs, asserts cursors actually paint |
+| `bun run db:generate`    | generate a migration after editing the schema         |
+| `bun run db:migrate`     | apply pending migrations                              |
+| `bun run db:studio`      | Drizzle Studio                                        |
+| `bun run db:up/down`     | start/stop the Postgres container                     |
+| `bun run canvas:install` | install the fork's deps (its own yarn lockfile)       |
+| `bun run canvas:build`   | build the fork and sync it into `packages/canvas`     |
+| `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)        |
 
 `bun run smoke` is the useful one: it verifies REST, the full WebSocket
 protocol, conflict handling, tombstones, presence, files, late joiners,
