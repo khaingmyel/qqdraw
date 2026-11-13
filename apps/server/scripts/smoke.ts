@@ -1,0 +1,363 @@
+/**
+ * End-to-end smoke test: boots the API on a scratch port, drives two
+ * WebSocket clients through a collaborative session, and checks that the
+ * snapshot reaches Postgres.
+ *
+ *   bun run smoke
+ */
+import postgres from "postgres";
+import type {
+  ClientMessage,
+  SceneElement,
+  SceneFile,
+  ServerMessage,
+} from "@qqdraw/shared";
+
+const PORT = Number(process.env.SMOKE_PORT ?? 3987);
+const BASE = `http://127.0.0.1:${PORT}`;
+const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
+const DATABASE_URL =
+  process.env.DATABASE_URL ?? "postgres://qqdraw:qqdraw@localhost:5432/qqdraw";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`Assertion failed: ${message}`);
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type Waiter = {
+  label: string;
+  predicate: (message: ServerMessage) => boolean;
+  resolve: (message: ServerMessage) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+class TestSocket {
+  readonly messages: ServerMessage[] = [];
+  private readonly waiters: Waiter[] = [];
+  readonly ws: WebSocket;
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.onmessage = (event) => {
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      this.messages.push(message);
+
+      for (const waiter of [...this.waiters]) {
+        if (!waiter.predicate(message)) continue;
+        clearTimeout(waiter.timer);
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        waiter.resolve(message);
+      }
+    };
+  }
+
+  static async connect(): Promise<TestSocket> {
+    const ws = new WebSocket(WS_URL);
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("WebSocket failed to open"));
+    });
+    return new TestSocket(ws);
+  }
+
+  send(message: ClientMessage): void {
+    this.ws.send(JSON.stringify(message));
+  }
+
+  waitFor(
+    label: string,
+    predicate: (message: ServerMessage) => boolean,
+    timeoutMs = 3000,
+  ): Promise<ServerMessage> {
+    const existing = this.messages.find(predicate);
+    if (existing) return Promise.resolve(existing);
+
+    return new Promise<ServerMessage>((resolve, reject) => {
+      const waiter: Waiter = {
+        label,
+        predicate,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          this.waiters.splice(this.waiters.indexOf(waiter), 1);
+          reject(new Error(`Timed out waiting for "${label}"`));
+        }, timeoutMs),
+      };
+      this.waiters.push(waiter);
+    });
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+function element(
+  id: string,
+  version: number,
+  versionNonce: number,
+  extra: Record<string, unknown> = {},
+): SceneElement {
+  return {
+    id,
+    type: "rectangle",
+    version,
+    versionNonce,
+    index: "a0",
+    isDeleted: false,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    ...extra,
+  };
+}
+
+async function waitForServer(): Promise<void> {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const response = await fetch(`${BASE}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // not up yet
+    }
+    await sleep(200);
+  }
+  throw new Error("API did not become healthy in time");
+}
+
+async function main() {
+  const server = Bun.spawn(["bun", "src/index.ts"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: { ...process.env, PORT: String(PORT) },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const sql = postgres(DATABASE_URL, { max: 2, onnotice: () => {} });
+  const sockets: TestSocket[] = [];
+  let boardId: string | null = null;
+
+  try {
+    await waitForServer();
+    console.log("• API is up");
+
+    // --- HTTP -------------------------------------------------------------
+    const created = await fetch(`${BASE}/api/boards`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Smoke test board" }),
+    });
+    assert(created.status === 201, `POST /api/boards returned ${created.status}`);
+    const board = (await created.json()) as { id: string; title: string };
+    boardId = board.id;
+    assert(board.title === "Smoke test board", "Board title round-trips");
+
+    const listed = await fetch(`${BASE}/api/boards`);
+    const boards = (await listed.json()) as { id: string }[];
+    assert(
+      boards.some((entry) => entry.id === boardId),
+      "New board appears in the list",
+    );
+
+    const renamed = await fetch(`${BASE}/api/boards/${boardId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Renamed board" }),
+    });
+    assert(renamed.status === 200, "PATCH renames the board");
+
+    // An empty title is a valid submission from the create form; the API must
+    // fall back to "Untitled board" rather than reject it.
+    const blank = await fetch(`${BASE}/api/boards`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "" }),
+    });
+    assert(blank.status === 201, `empty title returned ${blank.status}`);
+    const blankBoard = (await blank.json()) as { id: string; title: string };
+    assert(
+      blankBoard.title === "Untitled board",
+      "empty title falls back to the default",
+    );
+    await fetch(`${BASE}/api/boards/${blankBoard.id}`, { method: "DELETE" });
+
+    console.log("• HTTP routes OK");
+
+    // --- WebSocket --------------------------------------------------------
+    const alice = await TestSocket.connect();
+    sockets.push(alice);
+    alice.send({
+      t: "hello",
+      boardId,
+      user: { userId: "alice", name: "Alice" },
+    });
+    const welcomeA = (await alice.waitFor(
+      "alice welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(welcomeA.board.title === "Renamed board", "Welcome carries the title");
+
+    const bob = await TestSocket.connect();
+    sockets.push(bob);
+    bob.send({
+      t: "hello",
+      boardId,
+      user: { userId: "bob", name: "Bob" },
+    });
+    await bob.waitFor("bob welcome", (message) => message.t === "welcome");
+
+    await alice.waitFor(
+      "alice sees bob join",
+      (message) => message.t === "peer-joined" && message.peer.userId === "bob",
+    );
+    console.log("• Two peers joined");
+
+    // Element accepted and relayed to the other peer.
+    alice.send({ t: "elements", elements: [element("rect-1", 1, 100)] });
+    const relayed = (await bob.waitFor(
+      "bob receives element",
+      (message) =>
+        message.t === "elements" &&
+        message.elements.some((entry) => entry.id === "rect-1"),
+    )) as Extract<ServerMessage, { t: "elements" }>;
+    assert(relayed.from === "alice", "Relay attributes the sender");
+
+    // Stale patch (same version, higher nonce) must lose, and the author is
+    // told the authoritative version so their local copy converges.
+    bob.send({ t: "elements", elements: [element("rect-1", 1, 200, { x: 999 })] });
+    const correction = (await bob.waitFor(
+      "bob receives correction",
+      (message) =>
+        message.t === "elements" &&
+        message.from === "server" &&
+        message.elements.some((entry) => entry.id === "rect-1"),
+    )) as Extract<ServerMessage, { t: "elements" }>;
+    assert(correction.elements[0]!.x === 0, "Rejected edits echo back a winner");
+    // Newer patch must win and be relayed back to Alice.
+    bob.send({ t: "elements", elements: [element("rect-1", 2, 50, { x: 42 })] });
+    const conflict = (await alice.waitFor(
+      "alice receives winning patch",
+      (message) =>
+        message.t === "elements" &&
+        message.elements.some((entry) => entry.id === "rect-1"),
+    )) as Extract<ServerMessage, { t: "elements" }>;
+    assert(conflict.elements[0]!.x === 42, "Last write wins with the newest version");
+
+    // Deletions travel as tombstones.
+    bob.send({
+      t: "elements",
+      elements: [element("rect-1", 3, 10, { isDeleted: true })],
+    });
+    const tombstone = (await alice.waitFor(
+      "alice receives tombstone",
+      (message) =>
+        message.t === "elements" &&
+        message.elements.some((entry) => entry.id === "rect-1" && entry.isDeleted),
+    )) as Extract<ServerMessage, { t: "elements" }>;
+    assert(tombstone.elements[0]!.isDeleted === true, "Deletion is broadcast");
+
+    // Presence.
+    alice.send({
+      t: "presence",
+      pointer: { x: 12, y: 34 },
+      button: "down",
+      selectedElementIds: ["rect-1"],
+    });
+    const presence = (await bob.waitFor(
+      "bob receives presence",
+      (message) => message.t === "presence" && message.userId === "alice",
+    )) as Extract<ServerMessage, { t: "presence" }>;
+    assert(presence.pointer?.x === 12, "Pointer coordinates are relayed");
+
+    // Files.
+    const file: SceneFile = {
+      id: "file-1",
+      mimeType: "image/png",
+      dataURL: "data:image/png;base64,iVBORw0KGgo=",
+      created: Date.now(),
+    };
+    bob.send({ t: "files", files: [file] });
+    const files = (await alice.waitFor(
+      "alice receives file",
+      (message) => message.t === "files" && message.files.length > 0,
+    )) as Extract<ServerMessage, { t: "files" }>;
+    assert(files.files[0]!.id === "file-1", "File bytes are relayed");
+
+    // Protocol errors don't kill the socket.
+    bob.ws.send("not json");
+    await bob.waitFor(
+      "protocol error",
+      (message) => message.t === "error" && message.code === "bad-message",
+    );
+
+    // Late joiner gets the scene + files + presence from the room.
+    const carol = await TestSocket.connect();
+    sockets.push(carol);
+    carol.send({
+      t: "hello",
+      boardId,
+      user: { userId: "carol", name: "Carol" },
+    });
+    const welcomeC = (await carol.waitFor(
+      "carol welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      welcomeC.elements.some((entry) => entry.id === "rect-1"),
+      "Late joiner receives the scene",
+    );
+    assert(
+      welcomeC.files.some((entry) => entry.id === "file-1"),
+      "Late joiner receives image bytes",
+    );
+    assert(welcomeC.peers.length === 3, "Welcome lists every peer");
+
+    // Departure broadcast.
+    bob.close();
+    await alice.waitFor(
+      "alice sees bob leave",
+      (message) => message.t === "peer-left" && message.userId === "bob",
+    );
+    console.log("• Realtime protocol OK");
+
+    // --- Persistence ------------------------------------------------------
+    await sleep(2_000);
+    const rows = await sql<{ elements: SceneElement[] }[]>`
+      select elements from boards where id = ${boardId}
+    `;
+    assert(rows.length === 1, "Board row exists");
+    assert(
+      rows[0]!.elements.some((entry) => entry.id === "rect-1" && entry.isDeleted),
+      "Snapshot was flushed to Postgres",
+    );
+    console.log("• Snapshot persisted");
+
+    // --- Delete -----------------------------------------------------------
+    const deleted = await fetch(`${BASE}/api/boards/${boardId}`, {
+      method: "DELETE",
+    });
+    assert(deleted.status === 200, "DELETE removes the board");
+    const afterDelete = await fetch(`${BASE}/api/boards/${boardId}`);
+    assert(afterDelete.status === 404, "Deleted board returns 404");
+    boardId = null;
+    console.log("• Delete OK");
+
+    console.log("\n✓ All smoke checks passed");
+  } finally {
+    for (const socket of sockets) socket.close();
+    if (boardId) {
+      await fetch(`${BASE}/api/boards/${boardId}`, { method: "DELETE" }).catch(
+        () => {},
+      );
+    }
+    await sql.end({ timeout: 3 });
+    server.kill();
+  }
+}
+
+await main();

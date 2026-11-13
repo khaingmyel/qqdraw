@@ -1,0 +1,297 @@
+import { Elysia } from "elysia";
+import {
+  parseClientMessage,
+  type ClientMessage,
+  type PresenceState,
+  type ServerMessage,
+} from "@qqdraw/shared";
+import { roomRegistry } from "./rooms.ts";
+
+const HELLO_TIMEOUT_MS = 10_000;
+const HEARTBEAT_MS = 30_000;
+
+const EMPTY_PRESENCE: PresenceState = {
+  pointer: null,
+  button: "up",
+  selectedElementIds: [],
+};
+
+/**
+ * The subset of Bun's `ServerWebSocket` we depend on. Keeping this structural
+ * means the room layer never leaks Bun/Elysia types.
+ */
+type SocketTransport = {
+  send(data: string): unknown;
+  close(code?: number, reason?: string): void;
+  ping(): unknown;
+};
+
+type Session = {
+  socketId: string;
+  raw: SocketTransport;
+  joined: boolean;
+  boardId: string | null;
+  userId: string | null;
+  helloTimeout: ReturnType<typeof setTimeout> | null;
+};
+
+const sessions = new Map<string, Session>();
+
+function toTransport(raw: unknown): SocketTransport {
+  return raw as SocketTransport;
+}
+
+function send(session: Pick<Session, "raw">, message: ServerMessage): void {
+  try {
+    session.raw.send(JSON.stringify(message));
+  } catch {
+    // Socket already closing; nothing useful to do.
+  }
+}
+
+function closeQuietly(
+  session: Pick<Session, "raw">,
+  code: number,
+  reason: string,
+): void {
+  try {
+    session.raw.close(code, reason);
+  } catch {
+    // ignore
+  }
+}
+
+export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
+  open(ws) {
+    const socketId = ws.id;
+
+    sessions.set(socketId, {
+      socketId,
+      raw: toTransport(ws.raw),
+      joined: false,
+      boardId: null,
+      userId: null,
+      helloTimeout: setTimeout(() => {
+        const session = sessions.get(socketId);
+        if (session && !session.joined) {
+          closeQuietly(session, 4001, "Expected hello");
+        }
+      }, HELLO_TIMEOUT_MS),
+    });
+  },
+
+  async message(ws, raw) {
+    const session = sessions.get(ws.id);
+    if (!session) {
+      closeQuietly({ raw: toTransport(ws.raw) }, 4002, "Unknown session");
+      return;
+    }
+
+    const parsed = parseClientMessage(raw);
+    if (!parsed.ok) {
+      send(session, { t: "error", code: "bad-message", message: parsed.error });
+      return;
+    }
+
+    const message = parsed.value;
+
+    if (!session.joined) {
+      if (message.t !== "hello") {
+        send(session, {
+          t: "error",
+          code: "expected-hello",
+          message: "First message must be hello",
+        });
+        return;
+      }
+      await handleHello(session, message);
+      return;
+    }
+
+    if (message.t === "hello") {
+      send(session, {
+        t: "error",
+        code: "already-joined",
+        message: "This socket has already joined a board",
+      });
+      return;
+    }
+
+    if (!session.boardId || !session.userId) return;
+
+    const room = await roomRegistry.join(session.boardId);
+    if (!room) {
+      send(session, {
+        t: "error",
+        code: "not-found",
+        message: "Board is no longer available",
+      });
+      return;
+    }
+
+    switch (message.t) {
+      case "elements": {
+        const { accepted, rejected } = room.applyElements(message.elements);
+
+        if (accepted.length > 0) {
+          room.broadcast(
+            { t: "elements", elements: accepted, from: session.userId },
+            session.socketId,
+          );
+        }
+
+        // Tell the author which of their edits lost, so their optimistic local
+        // state converges with the room instead of drifting.
+        if (rejected.length > 0) {
+          send(session, { t: "elements", elements: rejected, from: "server" });
+        }
+        break;
+      }
+
+      case "files": {
+        const fresh = room.registerFiles(message.files);
+        if (fresh.length > 0) {
+          room.broadcast(
+            { t: "files", files: fresh, from: session.userId },
+            session.socketId,
+          );
+        }
+        break;
+      }
+
+      case "presence": {
+        const presence: PresenceState = {
+          pointer: message.pointer,
+          button: message.button,
+          selectedElementIds: message.selectedElementIds,
+        };
+        const member = room.updatePresence(session.socketId, presence);
+        if (member) {
+          room.broadcast(
+            { t: "presence", userId: member.userId, ...presence },
+            session.socketId,
+          );
+        }
+        break;
+      }
+
+      case "ping": {
+        send(session, { t: "pong" });
+        break;
+      }
+    }
+  },
+
+  close(ws) {
+    const session = sessions.get(ws.id);
+    if (!session) return;
+
+    sessions.delete(ws.id);
+    if (session.helloTimeout) clearTimeout(session.helloTimeout);
+
+    if (!session.joined || !session.boardId) return;
+
+    const boardId = session.boardId;
+    void (async () => {
+      const room = await roomRegistry.join(boardId);
+      if (!room) return;
+
+      const left = room.removeMember(session.socketId);
+      if (!left) return;
+
+      if (!left.stillPresent) {
+        room.broadcast({ t: "peer-left", userId: left.userId });
+      }
+
+      if (room.isEmpty) {
+        roomRegistry.markEmpty(boardId);
+      }
+    })();
+  },
+});
+
+type HelloMessage = Extract<ClientMessage, { t: "hello" }>;
+
+async function handleHello(
+  session: Session,
+  message: HelloMessage,
+): Promise<void> {
+  const room = await roomRegistry.join(message.boardId);
+
+  if (!room) {
+    send(session, {
+      t: "error",
+      code: "not-found",
+      message: "Board not found",
+    });
+    closeQuietly(session, 4404, "Board not found");
+    return;
+  }
+
+  if (session.helloTimeout) {
+    clearTimeout(session.helloTimeout);
+    session.helloTimeout = null;
+  }
+
+  session.joined = true;
+  session.boardId = message.boardId;
+  session.userId = message.user.userId;
+
+  const joinedAt = Date.now();
+
+  room.addMember({
+    socketId: session.socketId,
+    userId: message.user.userId,
+    name: message.user.name,
+    joinedAt,
+    presence: EMPTY_PRESENCE,
+    send: (payload) => {
+      try {
+        session.raw.send(payload);
+      } catch {
+        // ignore
+      }
+    },
+    close: (code, reason) => {
+      try {
+        session.raw.close(code, reason);
+      } catch {
+        // ignore
+      }
+    },
+  });
+
+  const self = {
+    userId: message.user.userId,
+    name: message.user.name,
+    joinedAt,
+  };
+
+  send(session, {
+    t: "welcome",
+    board: { id: room.boardId, title: room.title },
+    self,
+    elements: room.elementList,
+    files: room.fileList,
+    peers: room.peers(),
+    presence: room.presenceSnapshot(),
+  });
+
+  room.broadcast({ t: "peer-joined", peer: self }, session.socketId);
+}
+
+/**
+ * Bun does not expose a per-socket idle timeout through Elysia's config, so we
+ * keep connections warm and let dead peers get reaped by `close`.
+ */
+export function startHeartbeat(): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    for (const session of sessions.values()) {
+      try {
+        session.raw.ping();
+      } catch {
+        // Socket is gone; `close` will clean up the session.
+      }
+    }
+  }, HEARTBEAT_MS);
+}

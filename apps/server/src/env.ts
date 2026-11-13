@@ -1,0 +1,60 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Env lives once, at the repo root (`<repo>/.env`). Bun only auto-loads `.env`
+ * from the current working directory, so pull the root file in before anything
+ * reads `process.env`. `loadEnvFile` never overwrites variables that are
+ * already set, so real process env wins in production.
+ */
+function loadRootEnv(): void {
+  const candidates = [
+    // apps/server/src/env.ts → <repo>/.env
+    fileURLToPath(new URL("../../../.env", import.meta.url)),
+    resolve(process.cwd(), "../../.env"),
+    resolve(process.cwd(), ".env"),
+  ];
+
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    try {
+      process.loadEnvFile(candidate);
+    } catch {
+      // A malformed .env shouldn't stop the server from booting; the required
+      // vars are validated below.
+    }
+    return;
+  }
+}
+
+loadRootEnv();
+
+const rawPort = process.env.PORT ?? "3001";
+const port = Number(rawPort);
+
+if (!Number.isInteger(port) || port <= 0) {
+  throw new Error(`Invalid PORT: ${rawPort}`);
+}
+
+export const env = {
+  port,
+  databaseUrl:
+    process.env.DATABASE_URL ?? "postgres://qqdraw:qqdraw@localhost:5432/qqdraw",
+  /**
+   * Comma separated list of browser origins allowed to call the API.
+   */
+  allowedOrigins: (
+    process.env.WEB_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000"
+  )
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  isProduction: process.env.NODE_ENV === "production",
+  /**
+   * How long a room may sit in memory without clients before it is flushed and
+   * dropped. Rooms are rebuilt from Postgres on the next join.
+   */
+  roomIdleMs: Number(process.env.ROOM_IDLE_MS ?? 60_000),
+  sceneFlushMs: Number(process.env.SCENE_FLUSH_MS ?? 1_500),
+};

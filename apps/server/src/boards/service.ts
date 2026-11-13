@@ -1,0 +1,162 @@
+import type {
+  BoardListItem,
+  BoardMeta,
+  SceneElement,
+  SceneFile,
+} from "@qqdraw/shared";
+import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
+import { desc, eq, sql } from "drizzle-orm";
+import { db } from "../db/index.ts";
+import { boardFiles, boards, type BoardRow } from "../db/schema.ts";
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+function toMeta(
+  row: Pick<BoardRow, "id" | "title" | "createdAt" | "updatedAt">,
+): BoardMeta {
+  return {
+    id: row.id,
+    title: row.title,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function normalizeTitle(title: string | undefined): string {
+  const trimmed = (title ?? "").trim().slice(0, MAX_BOARD_TITLE_LENGTH);
+  return trimmed.length > 0 ? trimmed : "Untitled board";
+}
+
+export async function listBoards(): Promise<BoardListItem[]> {
+  const rows = await db
+    .select({
+      id: boards.id,
+      title: boards.title,
+      createdAt: boards.createdAt,
+      updatedAt: boards.updatedAt,
+      elementCount: sql<number>`coalesce(jsonb_array_length(${boards.elements}), 0)`,
+    })
+    .from(boards)
+    .orderBy(desc(boards.updatedAt));
+
+  return rows.map((row) => ({
+    ...toMeta(row),
+    elementCount: Number(row.elementCount),
+  }));
+}
+
+export async function createBoard(title?: string): Promise<BoardMeta> {
+  const [row] = await db
+    .insert(boards)
+    .values({ title: normalizeTitle(title) })
+    .returning();
+
+  return toMeta(row!);
+}
+
+export async function getBoard(id: string): Promise<BoardMeta | null> {
+  if (!isUuid(id)) return null;
+
+  const [row] = await db.select().from(boards).where(eq(boards.id, id));
+  return row ? toMeta(row) : null;
+}
+
+export async function renameBoard(
+  id: string,
+  title: string,
+): Promise<BoardMeta | null> {
+  if (!isUuid(id)) return null;
+
+  const [row] = await db
+    .update(boards)
+    .set({ title: normalizeTitle(title), updatedAt: new Date() })
+    .where(eq(boards.id, id))
+    .returning();
+
+  return row ? toMeta(row) : null;
+}
+
+export async function deleteBoard(id: string): Promise<boolean> {
+  if (!isUuid(id)) return false;
+
+  const rows = await db
+    .delete(boards)
+    .where(eq(boards.id, id))
+    .returning({ id: boards.id });
+
+  return rows.length > 0;
+}
+
+export async function loadScene(boardId: string): Promise<{
+  elements: SceneElement[];
+  files: SceneFile[];
+} | null> {
+  if (!isUuid(boardId)) return null;
+
+  const [board] = await db
+    .select({ elements: boards.elements })
+    .from(boards)
+    .where(eq(boards.id, boardId));
+
+  if (!board) return null;
+
+  const fileRows = await db
+    .select()
+    .from(boardFiles)
+    .where(eq(boardFiles.boardId, boardId));
+
+  return {
+    elements: board.elements,
+    files: fileRows.map((file) => ({
+      id: file.id,
+      mimeType: file.mimeType,
+      dataURL: file.dataUrl,
+      created: file.createdAt.getTime(),
+      version: file.version === null ? undefined : Number(file.version),
+    })),
+  };
+}
+
+export async function saveScene(
+  boardId: string,
+  elements: readonly SceneElement[],
+): Promise<void> {
+  await db
+    .update(boards)
+    .set({ elements: [...elements], updatedAt: new Date() })
+    .where(eq(boards.id, boardId));
+}
+
+export async function saveFiles(
+  boardId: string,
+  files: readonly SceneFile[],
+): Promise<void> {
+  if (files.length === 0) return;
+
+  await db
+    .insert(boardFiles)
+    .values(
+      files.map((file) => ({
+        id: file.id,
+        boardId,
+        mimeType: file.mimeType,
+        dataUrl: file.dataURL,
+        version: file.version === undefined ? null : String(file.version),
+      })),
+    )
+    .onConflictDoNothing();
+}
+
+export async function listFileIds(boardId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: boardFiles.id })
+    .from(boardFiles)
+    .where(eq(boardFiles.boardId, boardId));
+
+  return rows.map((row) => row.id);
+}
