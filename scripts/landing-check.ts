@@ -596,6 +596,99 @@ async function main(): Promise<void> {
       "• /boards still renders, and the landing page cleans up after itself",
     );
 
+    // --- The auth wall ----------------------------------------------------
+    const wallShape = `(() => {
+      const google = [...document.querySelectorAll("a")].find((anchor) =>
+        (anchor.textContent || "").includes("Continue with Google"),
+      );
+      return {
+        overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        heading: document.querySelector("h1")?.textContent ?? "",
+        googleHref: google ? google.getAttribute("href") : null,
+        devForm: !!document.querySelector('input[name="email"]'),
+      };
+    })()`;
+
+    const wall = await tab.evaluate<{
+      overflowX: number;
+      heading: string;
+      googleHref: string | null;
+      devForm: boolean;
+    }>(wallShape);
+
+    assert(
+      wall.heading.includes("Your boards live with your account"),
+      `the wall heading is missing: ${wall.heading}`,
+    );
+    assert(
+      wall.googleHref !== null || wall.devForm,
+      "the wall offers no way to sign in",
+    );
+    if (wall.googleHref) {
+      assert(
+        wall.googleHref.endsWith("/api/auth/google"),
+        `the Google button points at ${wall.googleHref}`,
+      );
+    }
+    assert(
+      wall.overflowX <= 1,
+      `the wall scrolls sideways by ${wall.overflowX}px`,
+    );
+
+    const wallOffered = [
+      wall.googleHref ? "Google" : null,
+      wall.devForm ? "development form" : null,
+    ].filter(Boolean);
+    console.log(`• auth wall: ${wallOffered.join(" + ")}`);
+
+    await tab.size(390, 844);
+    await tab.goto(`${WEB}/boards`);
+    await tab.waitFor(
+      "document.body.innerText.includes('Your boards live with your account')",
+      "the wall on a phone",
+    );
+    const phoneWall = await tab.evaluate<{ overflowX: number }>(
+      `({ overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth })`,
+    );
+    assert(
+      phoneWall.overflowX <= 1,
+      `the wall scrolls sideways at 390 by ${phoneWall.overflowX}px`,
+    );
+    console.log("• auth wall holds at 390");
+
+    // A failed sign-in comes back as `?auth=`, is rendered server-side, and is
+    // then removed from the URL so a reload does not replay it.
+    await tab.size(1440, 900);
+    await tab.goto(`${WEB}/boards?auth=denied`);
+
+    let denial = { text: "", search: "" };
+    for (let attempt = 0; attempt < 80; attempt++) {
+      try {
+        denial = await tab.evaluate<{ text: string; search: string }>(
+          "({ text: document.body.innerText, search: location.search })",
+        );
+      } catch {
+        // Navigation in flight; retry.
+      }
+      if (
+        denial.text.includes("Sign-in was cancelled") &&
+        denial.search === ""
+      ) {
+        break;
+      }
+      await sleep(150);
+    }
+
+    assert(
+      denial.text.includes("Sign-in was cancelled"),
+      "a failed sign-in did not explain itself on the wall",
+    );
+    assert(
+      denial.search === "",
+      `the failure reason stayed in the URL: ${denial.search}`,
+    );
+    console.log("• a failed sign-in explains itself, once");
+
     assert(
       tab.logs.length === 0,
       `the browser reported problems:\n  ${tab.logs.join("\n  ")}`,

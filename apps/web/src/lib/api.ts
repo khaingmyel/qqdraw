@@ -140,3 +140,15 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
 }
 
 export const clientApi = createClient(publicApiBase);
+
+/**
+ * Where the browser goes to start Google sign-in.
+ *
+ * A top-level navigation, not a fetch: the API answers with a redirect to
+ * Google, Google redirects back to the API, and the API finally sends the
+ * browser to the gallery with a session cookie. Nothing about that flow can be
+ * done from script, which is the point.
+ */
+export function googleSignInUrl(base: string = publicApiBase): string {
+  return `${base}/api/auth/google`;
+}

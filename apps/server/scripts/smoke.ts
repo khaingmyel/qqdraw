@@ -172,8 +172,17 @@ async function main() {
   const server = Bun.spawn(["bun", "src/index.ts"], {
     cwd: new URL("..", import.meta.url).pathname,
     // The dev sign-in must not depend on the developer's `.env`: set it here so
-    // `bun run smoke` behaves the same on a fresh checkout and in CI.
-    env: { ...process.env, PORT: String(PORT), AUTH_DEV_BYPASS: "1" },
+    // `bun run smoke` behaves the same on a fresh checkout and in CI. The Google
+    // credentials are deliberately fake: everything up to the code exchange is
+    // testable without a Google account, and that is the security-critical half.
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      AUTH_DEV_BYPASS: "1",
+      GOOGLE_CLIENT_ID: "smoke-client-id",
+      GOOGLE_CLIENT_SECRET: "smoke-client-secret",
+      WEB_URL: "http://localhost:3000",
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -200,6 +209,104 @@ async function main() {
       "each email signs in as its own account",
     );
     console.log("• Dev sign-in issues sessions");
+
+    // --- Google OAuth surface ---------------------------------------------
+    const me = await fetch(`${BASE}/api/auth/me`);
+    const meBody = (await me.json()) as {
+      user: unknown;
+      methods: { dev: boolean; google: boolean };
+    };
+    assert(meBody.user === null, "nobody is signed in yet");
+    assert(meBody.methods.dev === true, "dev sign-in should be offered here");
+    assert(
+      meBody.methods.google === true,
+      "google sign-in should be offered when the client is configured",
+    );
+
+    const authorize = await fetch(`${BASE}/api/auth/google`, {
+      redirect: "manual",
+    });
+    assert(
+      authorize.status === 302,
+      `GET /api/auth/google returned ${authorize.status}`,
+    );
+
+    const pending = authorize.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith("qqdraw_oauth="));
+    assert(pending, "the authorize step does not set the pending OAuth cookie");
+    assert(
+      /HttpOnly/i.test(pending),
+      "the pending OAuth cookie must be HttpOnly",
+    );
+
+    const authorizeUrl = new URL(authorize.headers.get("location") ?? "");
+    const state = authorizeUrl.searchParams.get("state") ?? "";
+
+    assert(
+      authorizeUrl.origin === "https://accounts.google.com",
+      `authorize redirected to ${authorizeUrl.origin}`,
+    );
+    assert(
+      authorizeUrl.searchParams.get("client_id") === "smoke-client-id",
+      "authorize does not carry the client id",
+    );
+    assert(
+      authorizeUrl.searchParams.get("response_type") === "code",
+      "authorize is not an authorization-code flow",
+    );
+    assert(
+      authorizeUrl.searchParams.get("code_challenge_method") === "S256",
+      "authorize does not use PKCE S256",
+    );
+    assert(
+      (authorizeUrl.searchParams.get("code_challenge") ?? "").length >= 43,
+      "the PKCE challenge is too short to be real",
+    );
+    assert(
+      (authorizeUrl.searchParams.get("scope") ?? "").includes("openid"),
+      "authorize does not ask for an OpenID scope",
+    );
+    assert(state.length > 0, "authorize sent no state");
+    assert(
+      (authorizeUrl.searchParams.get("redirect_uri") ?? "").endsWith(
+        "/api/auth/google/callback",
+      ),
+      "authorize points at the wrong callback",
+    );
+
+    // A callback carrying someone else's state must not sign anybody in, and
+    // must not leave the pending cookie behind.
+    const tampered = await fetch(
+      `${BASE}/api/auth/google/callback?code=abc&state=tampered`,
+      {
+        redirect: "manual",
+        headers: { cookie: pending.split(";")[0]! },
+      },
+    );
+    assert(tampered.status === 302, `callback returned ${tampered.status}`);
+
+    const treatedLocation = tampered.headers.get("location") ?? "";
+    assert(
+      treatedLocation.includes("auth=state"),
+      `a tampered state was not rejected: ${treatedLocation}`,
+    );
+
+    const tamperedCookies = tampered.headers.getSetCookie();
+    assert(
+      !tamperedCookies.some((cookie) =>
+        cookie.startsWith("qqdraw_session="),
+      ),
+      "a tampered callback issued a session",
+    );
+    assert(
+      tamperedCookies.some(
+        (cookie) =>
+          cookie.startsWith("qqdraw_oauth=") && /Max-Age=0/i.test(cookie),
+      ),
+      "a tampered callback did not clear the pending cookie",
+    );
+    console.log("• OAuth surface: authorize redirect, PKCE, state rejection");
 
     // --- HTTP -------------------------------------------------------------
     const created = await fetch(`${BASE}/api/boards`, {

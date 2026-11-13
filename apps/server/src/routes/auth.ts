@@ -2,36 +2,165 @@ import { Elysia, t } from "elysia";
 import type { MeResponse } from "@qqdraw/shared";
 import {
   SESSION_COOKIE,
+  EmailInUseError,
+  UnverifiedEmailError,
+  clearCookieHeader,
   clearSessionCookie,
   createSession,
   findOrCreateDevUser,
+  findOrCreateGoogleUser,
   readCookie,
   revokeSession,
+  serializeCookie,
   sessionUser,
   setSessionCookie,
 } from "../auth/session.ts";
+import {
+  OAUTH_COOKIE,
+  OAUTH_TTL_SECONDS,
+  createPkce,
+  authorizeUrl,
+  exchangeCode,
+  fetchProfile,
+  redirectUri,
+  sameSecret,
+} from "../auth/google.ts";
 import { env } from "../env.ts";
 
 /**
  * Sign-in, sign-out, and "who am I".
  *
- * Phase 0 ships the dev form only: it exists so the product can be used and
- * tested before a Google OAuth client exists, and it is refused in production
- * whatever the env file says. Phase 1 adds `/auth/google` beside it, returning
- * the same `{ user }` and setting the same cookie, so the web app only learns
- * that a new method appeared.
+ * Two providers, one session. The dev form exists so the product can be used and
+ * tested before an OAuth client exists; it is refused in production whatever the
+ * env file says, and it reports itself in `methods` so no surface renders a door
+ * that cannot open. Google fills `users.google_sub` and then calls
+ * `createSession` exactly like the dev route does — the provider stays at the
+ * edge, and everything downstream is provider-agnostic.
  */
+
+/** A redirect that carries its own `Set-Cookie` headers, without a serializer. */
+function redirectTo(location: string, cookies: string[] = []): Response {
+  const headers = new Headers({ location });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  // `no-store`: a callback response must never be replayed from a cache.
+  headers.set("cache-control", "no-store");
+  return new Response(null, { status: 302, headers });
+}
+
+const sessionCookie = (token: string, maxAge: number): string =>
+  serializeCookie(SESSION_COOKIE, token, { maxAge });
+
 export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
   .get(
     "/auth/me",
     async ({ request }): Promise<MeResponse> => {
       const user = await sessionUser(request);
-      // The gallery renders whichever buttons this reports, so a disabled dev
-      // sign-in is invisible rather than a 404 behind a form that looks real.
-      return { user, methods: { dev: env.authDevEnabled } };
+      // The surfaces render whichever buttons this reports, so a provider that
+      // is not configured is invisible rather than a 404 behind a real-looking
+      // form.
+      return {
+        user,
+        methods: { dev: env.authDevEnabled, google: env.googleEnabled },
+      };
     },
     {
       detail: { summary: "Current account, and the available sign-in methods" },
+    },
+  )
+
+  .get(
+    "/auth/google",
+    ({ request, status }) => {
+      // Not 403: without credentials this route should not appear to exist.
+      if (!env.googleEnabled) return status(404, { error: "Not found" });
+
+      const pkce = createPkce();
+      const callback = redirectUri(request);
+
+      // The verifier and the state ride in one short-lived cookie. It is
+      // HttpOnly and same-site, so a script cannot read it and another origin
+      // cannot cause it to be sent.
+      const pending = serializeCookie(
+        OAUTH_COOKIE,
+        `${pkce.state}.${pkce.verifier}`,
+        { maxAge: OAUTH_TTL_SECONDS },
+      );
+
+      return redirectTo(
+        authorizeUrl({
+          challenge: pkce.challenge,
+          state: pkce.state,
+          redirectUri: callback,
+        }),
+        [pending],
+      );
+    },
+    {
+      detail: { summary: "Start Google sign-in (Authorization Code + PKCE)" },
+    },
+  )
+
+  .get(
+    "/auth/google/callback",
+    async ({ request, status }) => {
+      if (!env.googleEnabled) return status(404, { error: "Not found" });
+
+      const url = new URL(request.url);
+
+      /** Back to the gallery with a reason, and never with a live OAuth cookie. */
+      const fail = (reason: string) =>
+        redirectTo(`${env.webUrl}/boards?auth=${reason}`, [
+          clearCookieHeader(OAUTH_COOKIE),
+        ]);
+
+      if (url.searchParams.get("error")) return fail("denied");
+
+      const returnedState = url.searchParams.get("state") ?? "";
+      const stored = readCookie(request, OAUTH_COOKIE) ?? "";
+      const separator = stored.indexOf(".");
+      const expectedState = separator > 0 ? stored.slice(0, separator) : "";
+      const verifier = separator > 0 ? stored.slice(separator + 1) : "";
+
+      if (
+        expectedState === "" ||
+        verifier === "" ||
+        returnedState === "" ||
+        !sameSecret(expectedState, returnedState)
+      ) {
+        return fail("state");
+      }
+
+      const code = url.searchParams.get("code") ?? "";
+      if (code === "") return fail("code");
+
+      try {
+        const accessToken = await exchangeCode({
+          code,
+          verifier,
+          redirectUri: redirectUri(request),
+        });
+
+        const profile = await fetchProfile(accessToken);
+        if (!profile) return fail("profile");
+
+        const user = await findOrCreateGoogleUser(profile);
+        const session = await createSession(
+          user.id,
+          request.headers.get("user-agent"),
+        );
+
+        return redirectTo(`${env.webUrl}/boards`, [
+          sessionCookie(session.token, session.maxAge),
+          clearCookieHeader(OAUTH_COOKIE),
+        ]);
+      } catch (error) {
+        if (error instanceof UnverifiedEmailError) return fail("unverified");
+        if (error instanceof EmailInUseError) return fail("email-in-use");
+        return fail("google");
+      }
+    },
+    {
+      detail: { summary: "Google's redirect target: exchange the code, sign in" },
     },
   )
 

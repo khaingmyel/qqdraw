@@ -37,6 +37,20 @@ if (!Number.isInteger(port) || port <= 0) {
   throw new Error(`Invalid PORT: ${rawPort}`);
 }
 
+const allowedOrigins = (
+  process.env.WEB_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000"
+)
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+/**
+ * Both halves of the OAuth client, or nothing. A half-configured client is
+ * worse than none: it would render a button that cannot work.
+ */
+const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+
 export const env = {
   port,
   databaseUrl:
@@ -44,12 +58,13 @@ export const env = {
   /**
    * Comma separated list of browser origins allowed to call the API.
    */
-  allowedOrigins: (
-    process.env.WEB_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000"
-  )
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  allowedOrigins,
+  /**
+   * Where the browser goes after signing in or failing to. The web app owns the
+   * gallery, the API only owns the cookie, so the callback hands the browser
+   * back to the first allowed origin.
+   */
+  webUrl: process.env.WEB_URL ?? allowedOrigins[0] ?? "http://localhost:3000",
   isProduction: process.env.NODE_ENV === "production",
   /**
    * The dev-only sign-in (Phase 0) exists so the app can be used and tested
@@ -62,6 +77,20 @@ export const env = {
     process.env.NODE_ENV !== "production",
   /** How long a session lives. Fixed, not sliding: see docs/saas.md. */
   sessionTtlDays: Number(process.env.SESSION_TTL_DAYS ?? 30),
+
+  /**
+   * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:
+   * the routes and the button both disappear when it is false.
+   */
+  googleClientId,
+  googleClientSecret,
+  googleEnabled: googleClientId !== "" && googleClientSecret !== "",
+  /**
+   * Normally derived from the incoming request, so the value matches the host
+   * the browser actually used (which is what Google compares). Set this only
+   * when the API sits behind something that rewrites `Host`.
+   */
+  googleRedirectUri: process.env.GOOGLE_REDIRECT_URI?.trim() ?? "",
   /**
    * How long a room may sit in memory without clients before it is flushed and
    * dropped. Rooms are rebuilt from Postgres on the next join.

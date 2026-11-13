@@ -17,11 +17,13 @@ export type AccountUser = {
 
 /**
  * Which sign-in methods the server currently offers. The gallery renders the
- * button(s) it is told about, so adding Google in Phase 1 is a server change
- * with no matching `NEXT_PUBLIC_*` flag to keep in sync.
+ * button(s) it is told about, so adding Google is a server change with no
+ * matching `NEXT_PUBLIC_*` flag to keep in sync — and a server without Google
+ * credentials renders no Google button at all, rather than one that 404s.
  */
 export type AuthMethods = {
   dev: boolean;
+  google: boolean;
 };
 
 export type MeResponse = {

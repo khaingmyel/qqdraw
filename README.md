@@ -69,7 +69,7 @@ The web app has three routes, and they exist because a board is shareable:
 | Route     | Who it is for | What it is                                                      |
 | --------- | ------------- | --------------------------------------------------------------- |
 | `/`       | anyone        | the landing page — public, static, no account needed to read it |
-| `/boards` | you           | your gallery; signed out it is the sign-in page                 |
+| `/boards` | you           | your gallery; signed out, the auth wall                         |
 | `/b/<id>` | anyone        | the board itself; a link is the invitation, account or not      |
 
 ### The landing page
@@ -120,7 +120,7 @@ apps/
     src/components/
       board/            canvas stage, header, presence bar
       gallery/          board grid, create form
-      auth/             sign-in panel, account menu, sign-out
+      auth/             auth wall, account menu, sign-out
       landing/          Lenis driver, board mock, the two scroll scenes
     src/lib/
       api.ts            typed client for the Elysia API
@@ -131,7 +131,7 @@ apps/
       collab/           WebSocket connection + React hook
   server/               Elysia API + realtime
     src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
-    src/auth/           session cookie, hashing, account lookup
+    src/auth/           session cookie, hashing, Google OAuth (PKCE)
     src/boards/         Drizzle queries
     src/realtime/       rooms (in-memory authority) + `/ws` handler
     src/db/             Drizzle schema and client
@@ -492,32 +492,44 @@ explicitly — `apps/web/next.config.ts`, `apps/server/src/env.ts` and
 Variables already present in the real process environment are never overwritten,
 so deployment/platform env always wins over the file.
 
-| Variable              | Used by | Default / purpose                                    |
-| --------------------- | ------- | ---------------------------------------------------- |
-| `DATABASE_URL`        | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`     |
-| `PORT`                | server  | `3001`                                               |
-| `WEB_ORIGINS`         | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS) |
-| `ROOM_IDLE_MS`        | server  | `60000` — idle time before a room is evicted         |
-| `SCENE_FLUSH_MS`      | server  | `1500` — snapshot debounce                           |
-| `API_URL`             | web     | API base for Server Components / Actions             |
-| `NEXT_PUBLIC_API_URL` | web     | API base for the browser (inlined at build time)     |
-| `NEXT_PUBLIC_WS_URL`  | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`      |
-| `AUTH_DEV_BYPASS`     | server  | `0` — `1` enables the dev sign-in (never in prod)    |
-| `SESSION_TTL_DAYS`    | server  | `30` — fixed session lifetime in days                |
+| Variable               | Used by | Default / purpose                                      |
+| ---------------------- | ------- | ------------------------------------------------------ |
+| `DATABASE_URL`         | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
+| `PORT`                 | server  | `3001`                                                 |
+| `WEB_ORIGINS`          | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
+| `ROOM_IDLE_MS`         | server  | `60000` — idle time before a room is evicted           |
+| `SCENE_FLUSH_MS`       | server  | `1500` — snapshot debounce                             |
+| `API_URL`              | web     | API base for Server Components / Actions               |
+| `NEXT_PUBLIC_API_URL`  | web     | API base for the browser (inlined at build time)       |
+| `NEXT_PUBLIC_WS_URL`   | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
+| `AUTH_DEV_BYPASS`      | server  | `0` — `1` enables the dev sign-in (never in prod)      |
+| `SESSION_TTL_DAYS`     | server  | `30` — fixed session lifetime in days                  |
+| `GOOGLE_CLIENT_ID`     | server  | unset — Google OAuth client; hides the button if empty |
+| `GOOGLE_CLIENT_SECRET` | server  | unset — must be set with the id, or neither is used    |
+| `GOOGLE_REDIRECT_URI`  | server  | unset — derived from the request; only for proxies     |
+| `WEB_URL`              | server  | first `WEB_ORIGINS` — where sign-in returns to         |
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In
 production put both behind one origin with nginx/Caddy (`/ → :3000`,
 `/api → :3001`, `/ws → :3001` with upgrade headers) and use `wss://`.
 
-**Accounts.** Boards belong to an account; the gallery lists yours. Signing in
-needs Google (Phase 1, in progress), so `.env.example` sets
-`AUTH_DEV_BYPASS=1` for development, which enables `POST /api/auth/dev` with
-just an email. That route returns **404** when `NODE_ENV=production`, whatever
-the variable says, so it cannot become a password-free door on a real
-deployment. `bun run smoke` and `bun run presence:check` sign themselves in
-this way; the browsers they drive stay signed out, because the guest per-tab
-identity is what the presence assertions are about.
+**Accounts.** Boards belong to an account; the gallery lists yours. Two ways
+in:
+
+- **Google** — Authorization Code + PKCE, exchanged server-side. Set
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the root `.env` and register
+  `http://localhost:3001/api/auth/google/callback` as an authorised redirect URI
+  (the web origin + `/api/auth/google/callback` in production). With either value
+  missing the API reports `methods.google: false`, renders no Google button, and
+  the two routes return 404 — so there is never a button that cannot work.
+- **Development** — `AUTH_DEV_BYPASS=1` enables `POST /api/auth/dev` with just
+  an email. That route returns **404** when `NODE_ENV=production`, whatever the
+  variable says, so it cannot become a password-free door on a real deployment.
+
+`bun run smoke` and `bun run presence:check` sign themselves in this way; the
+browsers they drive stay signed out, because the guest per-tab identity is what
+the presence assertions are about.
 
 Sessions are an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
 holding only a SHA-256 of itself in the `sessions` table. A board **link** still
@@ -530,12 +542,10 @@ while the gallery, creation, rename and delete are scoped to the owner.
 
 These are the obvious next steps, none of them blocked by the current design:
 
-- **Google sign-in.** Phase 0 shipped accounts and sessions
-  (`users`, `sessions`, `boards.owner_id`, a dev sign-in, owner-only metadata
-  writes); Phase 1 adds the OAuth client. Identity is no longer only a per-tab
-  id: signed-in sockets take their id and name from the session, guests keep
-  `identity.ts`. [`docs/saas.md`](./docs/saas.md) is the plan and the reasoning;
-  billing sits behind the same `plan` field when it comes.
+- **Billing.** `users.plan` exists and is `'free'`; `assertCanCreateBoard`
+  (Phase 3 of [`docs/saas.md`](./docs/saas.md)) is the one seam to write when
+  plans arrive, so pricing stays a config change rather than a schema change.
+  Accounts, sessions, Google sign-in and the auth wall are shipped.
 - **Horizontal scaling.** Rooms are in-process. To run more than one replica,
   relay room messages through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) and
   keep the same merge logic per room.

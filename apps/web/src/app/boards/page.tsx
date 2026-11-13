@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountMenu } from "@/components/auth/account-menu";
-import { SignInPanel } from "@/components/auth/sign-in-panel";
+import { AuthWall } from "@/components/auth/auth-wall";
 import { BoardGrid } from "@/components/gallery/board-grid";
 import { CreateBoardForm } from "@/components/gallery/create-board-form";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -16,20 +16,22 @@ export const metadata: Metadata = {
 
 /**
  * Everything on this page depends on who is asking, so it lives behind one
- * Suspense boundary: the shell is static, the workspace streams.
+ * Suspense boundary: the shell is static, the workspace streams. `searchParams`
+ * is a promise for the same reason — awaiting it here keeps the shell static.
  */
-async function Workspace() {
+async function Workspace({
+  searchParams,
+}: {
+  searchParams: PageProps<"/boards">["searchParams"];
+}) {
   const { user, methods } = await currentSession();
 
   if (!user) {
+    // The whole page is the wall: one door, and the reasoning beside it. A
+    // failed sign-in arrives as `?auth=<reason>` and is rendered, not stored.
+    const { auth } = await searchParams;
     return (
-      <>
-        <Intro
-          title="Sign in to keep your boards"
-          body="Your gallery lives with your account. A board someone sends you opens without one."
-        />
-        <SignInPanel methods={methods} />
-      </>
+      <AuthWall methods={methods} reason={typeof auth === "string" ? auth : null} />
     );
   }
 
@@ -83,7 +85,7 @@ function WorkspaceSkeleton() {
   );
 }
 
-export default function BoardsPage() {
+export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
   return (
     <div className="grid-surface min-h-dvh bg-canvas">
       <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-10 sm:px-8">
@@ -125,7 +127,7 @@ export default function BoardsPage() {
         </header>
 
         <Suspense fallback={<WorkspaceSkeleton />}>
-          <Workspace />
+          <Workspace searchParams={searchParams} />
         </Suspense>
 
         <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
