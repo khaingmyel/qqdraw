@@ -2,6 +2,7 @@ export * from "./scene";
 export * from "./protocol";
 export * from "./auth";
 export * from "./labels";
+export * from "./agent";
 
 import type { PeerKind } from "./protocol";
 
