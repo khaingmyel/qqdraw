@@ -74,6 +74,7 @@ apps/
     src/lib/
       api.ts            typed client for the Elysia API
       identity.ts       per-tab identity (sessionStorage) + remembered name
+      library-storage.ts  the library palette, remembered per browser
       collab/           WebSocket connection + React hook
   server/               Elysia API + realtime
     src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
@@ -209,8 +210,9 @@ Measured in a real browser at the real cadence (40 ms / 24 px per packet):
 Chromium tabs against a running board and asserts distinct identities, presence
 in the header, pixels actually painted on the interactive canvas, that the
 cursor and a dragged element move in small per-frame steps rather than jumping
-between packets, that picking a tool in one tab reaches the other, and that the
-watcher re-broadcasts nothing.
+between packets, that picking a tool in one tab reaches the other, that a
+library item inserted in one tab is drawn by a tab that has no library, and that
+the watcher re-broadcasts nothing.
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files
@@ -252,6 +254,52 @@ survives a reload.
 
 ---
 
+## Libraries
+
+A library is a set of reusable stamps — arrows, icons, whole diagrams — exported
+as a `.excalidrawlib` file. Excalidraw's own library panel is available as-is:
+the **Library** button (a book icon) in the top-right of the canvas, then **Open**
+in the panel's `⋯` menu to pick a file. The import merges into your sidebar and
+is remembered per browser (`localStorage` key `qqdraw-library-v1`).
+
+Upstream leaves library persistence to the host app (`useHandleLibrary` in
+`data/library.ts`), so before this the palette only lived until the next reload.
+`apps/web/src/lib/library-storage.ts` is handed to the canvas as
+`initialData.libraryItems` and `onLibraryChange`, and the library UI itself is
+untouched — no fork change.
+
+**The library is yours alone; what you insert is everybody's.** That is the whole
+answer to "how does it show up for people who don't have the file":
+
+- The `.excalidrawlib` never reaches the server. It is not in Postgres, not in a
+  wire message and not in the board row — it only fills the importing browser's
+  palette.
+- Clicking an item **copies** its elements into the scene under fresh ids
+  (`duplicateElements(…, { randomizeSeed: true })` in the fork's
+  `LibraryMenuItems.tsx`, then again inside `addElementsFromPasteOrLibrary`), so
+  what leaves your canvas is an ordinary `elements` packet.
+- Everyone else reconciles and draws it exactly like anything else you drew.
+  They never need the library, and deleting the palette later changes nothing on
+  the board.
+
+Images cannot be in a library at all — upstream's `LIBRARY_DISABLED_TYPES` covers
+`image`, `iframe` and `embeddable`, and `serializeLibraryAsJSON` writes no `files`
+map — so there is no binary payload that could be missing on another person's
+screen, and nothing in the library path touches the file pipeline
+(`sendMissingFiles` / `board_files`).
+
+`bun run presence:check` covers it end to end: it seeds a palette in one tab,
+asserts the item shows up there and is migrated and written back in the v2 shape,
+asserts the _other_ tab still has no library, inserts the item, and then asserts
+that the tab without the library draws the result.
+
+A **shared** library per board — import once, everyone gets the palette — is a
+different feature with a different home: a server table plus a message type in
+`packages/shared`. Nothing above needs it, and it would change the model from
+"my stamps" to "this board's stamps", so it is deliberately not included.
+
+---
+
 ## Scripts
 
 | Command                  | What it does                                        |
@@ -264,7 +312,7 @@ survives a reload.
 | `bun run lint`           | ESLint (Next config)                                |
 | `bun test`               | unit tests for merge rules and protocol validation  |
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
-| `bun run presence:check` | real browser: cursors, motion, minimap, no echo     |
+| `bun run presence:check` | real browser: cursors, motion, minimap, library     |
 | `bun run db:generate`    | generate a migration after editing the schema       |
 | `bun run db:migrate`     | apply pending migrations                            |
 | `bun run db:studio`      | Drizzle Studio                                      |

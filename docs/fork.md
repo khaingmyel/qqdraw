@@ -125,6 +125,7 @@ bun run dev            # terminal 2: app (Turbopack HMR)
 | Canvas internals (rendering, elements, tools, editor UI) | `vendor/excalidraw`                                  |
 | How the app applies/sends scene data, presence, files    | `apps/web/src/components/board/excalidraw-stage.tsx` |
 | Remote element motion (easing between packets)           | `apps/web/src/lib/collab/element-motion.ts`          |
+| Library palette persistence (per browser)                | `apps/web/src/lib/library-storage.ts`                |
 | Wire format, validation, merge rules                     | `packages/shared`                                    |
 | Board shell, gallery, presence UI                        | `apps/web/src/*`                                     |
 
@@ -144,6 +145,14 @@ and one `updateScene` to pan cover all of it, so it lives in
 `apps/web/src/components/board/board-minimap.tsx`. Before adding a canvas overlay
 to the fork, check whether the imperative API already answers the question —
 keeping it out of the fork is one less thing a merge has to preserve.
+
+The library is the same story in a different direction. Upstream ships the
+import/insert UI but leaves persistence to the host app, so the whole feature is
+`initialData.libraryItems` plus `onLibraryChange` wired to
+`apps/web/src/lib/library-storage.ts` — public props and one app module, no fork
+edit. Anything
+you insert is copied into the scene as ordinary elements, so collaboration never
+sees a library; see the [README](../README.md) § Libraries.
 
 ### The brand layer
 

@@ -32,6 +32,7 @@ import {
   ElementMotion,
   type ElementBox,
 } from "@/lib/collab/element-motion";
+import { readStoredLibrary, writeStoredLibrary } from "@/lib/library-storage";
 import {
   unionBox,
   type BoardBox,
@@ -811,22 +812,31 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     };
   }, [clearPendingFlush]);
 
+  const initialData = useMemo(
+    () => ({
+      appState: {
+        viewBackgroundColor: sceneBackground,
+        currentItemStrokeColor: SCENE_INK,
+      },
+      // Only read when the canvas mounts, so an import sticks across reloads
+      // without the board ever knowing about it.
+      libraryItems: readStoredLibrary(),
+    }),
+    [sceneBackground],
+  );
+
   return (
     <div className="h-full w-full">
       <Excalidraw
         excalidrawAPI={attachApi}
         isCollaborating
         theme={mode}
-        initialData={{
-          appState: {
-            viewBackgroundColor: sceneBackground,
-            currentItemStrokeColor: SCENE_INK,
-          },
-        }}
+        initialData={initialData}
         onChange={handleChange}
         onPointerUpdate={handlePointerUpdate}
         // Panning and zooming do not fire `onChange`, and the minimap needs both.
         onScrollChange={scheduleOverview}
+        onLibraryChange={writeStoredLibrary}
       />
     </div>
   );

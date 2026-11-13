@@ -508,6 +508,12 @@ function sampleElement(ms: number): string {
   })`;
 }
 
+/** Probe-coloured pixels on the static layer right now: what elements are drawn. */
+async function redPixels(tab: Tab): Promise<number> {
+  const samples = await tab.evaluate<CursorSample[]>(sampleElement(160));
+  return samples.reduce((most, sample) => Math.max(most, sample.n), 0);
+}
+
 /** Each scenario gets its own element: the server compares versions per id, so
  * reusing one id with a counter that restarts makes it reject the updates. */
 let probeSequence = 0;
@@ -1386,6 +1392,117 @@ async function main(): Promise<void> {
         "the toggle did not reopen the minimap",
       );
       console.log("  toggle hides, reopens, and remembers the choice");
+
+      // 8. a library item travels as ordinary elements
+      //
+      // A library is a personal palette: importing a `.excalidrawlib` fills your
+      // sidebar and nothing else. What makes it collaborative is that inserting
+      // an item *copies* it into the scene with fresh ids, so it reaches the
+      // other people as plain elements and they need no library at all. This
+      // tab A has been open since before the palette existed, so it is exactly
+      // that: a user without the library.
+      console.log("• library import:");
+
+      const libraryKey = "qqdraw-library-v1";
+      // Seeded in the legacy v1 shape (a bare list of element arrays) on
+      // purpose: the canvas migrates it, which also proves the host app wrote
+      // the palette back out after reading it.
+      const seeded = JSON.stringify({
+        libraryItems: [[probeRect("lib-box", 0, 0, 1)]],
+      });
+      await tabA.evaluate(
+        `window.localStorage.setItem(${JSON.stringify(libraryKey)}, ${JSON.stringify(seeded)})`,
+      );
+
+      const tabLib = await Tab.open(debugPort, url);
+      tabs.push(tabLib);
+      await waitForCanvas(tabLib);
+      await waitForLive(tabLib, "library tab");
+
+      const openLibrary = `(() => {
+        const trigger = document.querySelector(".default-sidebar-trigger");
+        const label = trigger?.closest("label");
+        if (!label) return "no trigger";
+        label.click();
+        return "clicked";
+      })()`;
+      const countUnits = `document.querySelectorAll(".library-unit__dragger").length`;
+
+      const triggerState = await tabLib.evaluate<string>(openLibrary);
+      assert(
+        triggerState === "clicked",
+        `the library trigger was not found in the canvas UI: ${triggerState}`,
+      );
+
+      let units = 0;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        units = await tabLib.evaluate<number>(countUnits);
+        if (units > 0) break;
+        await sleep(150);
+      }
+      assert(
+        units === 1,
+        `the imported library did not show up in the sidebar (${units} items)`,
+      );
+
+      const stored = await tabLib.evaluate<string | null>(
+        `window.localStorage.getItem(${JSON.stringify(libraryKey)})`,
+      );
+      const storedItems = stored
+        ? (JSON.parse(stored) as { libraryItems: { id?: string }[] })
+            .libraryItems
+        : [];
+      assert(
+        typeof storedItems[0]?.id === "string",
+        `the palette was not written back in its v2 shape: ${stored?.slice(0, 120)}`,
+      );
+      console.log("  imported, migrated, and remembered");
+
+      const beforeInsert = await redPixels(tabA);
+
+      await tabLib.bringToFront();
+      const inserted = await tabLib.evaluate<string | null>(
+        `(() => {
+          const unit = document.querySelector(".library-unit__dragger");
+          if (!unit) return "no item";
+          unit.click();
+          return "inserted";
+        })()`,
+      );
+      assert(inserted === "inserted", `clicking the library item: ${inserted}`);
+      await sleep(700);
+
+      const wireLib = await tabLib.evaluate<WireReport | null>(WIRE);
+      console.log(
+        `  inserting sent ${wireLib?.sent.liveElements ?? "?"} live element(s)`,
+      );
+      assert(
+        (wireLib?.sent.liveElements ?? 0) > 0,
+        "inserting a library item sent nothing to the other people; the palette is local but the insert is not",
+      );
+
+      await tabA.bringToFront();
+      await sleep(700);
+      const afterInsert = await redPixels(tabA);
+      console.log(`  tab A pixels: ${beforeInsert} → ${afterInsert}`);
+      assert(
+        afterInsert > beforeInsert,
+        "tab A never drew the library item: it is the user *without* the library, so it must arrive as plain elements",
+      );
+      console.log("  the tab without the library drew it anyway");
+
+      // ...and it stays that way: a palette is the reader's own. Checked last,
+      // because opening this tab's sidebar would narrow the canvas above.
+      await tabA.evaluate(openLibrary);
+      await sleep(500);
+      const otherUnits = await tabA.evaluate<number>(countUnits);
+      assert(
+        otherUnits === 0,
+        `tab A should not have the other person's library, it shows ${otherUnits} items`,
+      );
+      console.log("  the other tab still has no library, by design");
+
+      tabLib.close();
     } finally {
       probe.close();
     }
