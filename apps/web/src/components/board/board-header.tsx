@@ -1,6 +1,6 @@
 "use client";
 
-import type { Peer } from "@qqdraw/shared";
+import type { BoardVisibility, Peer } from "@qqdraw/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
@@ -19,6 +19,58 @@ const STATUS_COPY: Record<CollabStatus, { label: string; live: boolean }> = {
   closed: { label: "Offline", live: false },
 };
 
+const VISIBILITY_COPY: Record<
+  BoardVisibility,
+  { label: string; hint: string }
+> = {
+  public: {
+    label: "Public",
+    hint: "Public — anyone with the link can open this board, no account needed",
+  },
+  private: {
+    label: "Private",
+    hint: "Private — only you and invited members can open this board",
+  },
+};
+
+function LockGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5" y="11" width="14" height="9" rx="1.5" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </svg>
+  );
+}
+
+function GlobeGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="8" />
+      <path d="M4 12h16M12 4c2.2 2.4 3.3 5.1 3.3 8s-1.1 5.6-3.3 8c-2.2-2.4-3.3-5.1-3.3-8S9.8 6.4 12 4z" />
+    </svg>
+  );
+}
+
 export function BoardHeader({
   boardId,
   title,
@@ -30,6 +82,10 @@ export function BoardHeader({
   onRenameSelf,
   followingUserId,
   onFollowUser,
+  visibility,
+  canManage,
+  visibilityPending,
+  onToggleVisibility,
 }: {
   boardId: string;
   title: string;
@@ -41,9 +97,16 @@ export function BoardHeader({
   onRenameSelf: (name: string) => void;
   followingUserId: string | null;
   onFollowUser: (userId: string) => void;
+  visibility: BoardVisibility;
+  /** The owner, and only the owner, may change title and visibility. */
+  canManage: boolean;
+  visibilityPending: boolean;
+  onToggleVisibility: () => void;
 }) {
   const [shareState, setShareState] = useState<"idle" | "copied">("idle");
   const statusCopy = STATUS_COPY[status];
+  const visibilityCopy = VISIBILITY_COPY[visibility];
+  const isPrivate = visibility === "private";
 
   useEffect(() => {
     if (shareState !== "copied") return;
@@ -94,9 +157,10 @@ export function BoardHeader({
               event.currentTarget.blur();
             }
           }}
+          readOnly={!canManage}
           aria-label="Board title"
           maxLength={120}
-          className="min-w-0 flex-1 truncate rounded-control bg-transparent px-1.5 py-1 text-sm font-medium outline-none transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle"
+          className="min-w-0 flex-1 truncate rounded-control bg-transparent px-1.5 py-1 text-sm font-medium outline-none transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle read-only:hover:bg-transparent"
         />
 
         <span
@@ -121,10 +185,41 @@ export function BoardHeader({
           followingUserId={followingUserId}
           onFollowUser={onFollowUser}
         />
+
+        {canManage ? (
+          <button
+            type="button"
+            onClick={onToggleVisibility}
+            disabled={visibilityPending}
+            aria-pressed={isPrivate}
+            title={`${visibilityCopy.hint}. Click to make this board ${
+              isPrivate ? "public" : "private"
+            }.`}
+            className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50"
+          >
+            {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
+            <span className="hidden sm:inline">{visibilityCopy.label}</span>
+          </button>
+        ) : (
+          <span
+            className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 font-mono text-[11px] text-secondary"
+            title={visibilityCopy.hint}
+          >
+            {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
+            <span className="hidden sm:inline">{visibilityCopy.label}</span>
+          </span>
+        )}
+
         <button
           type="button"
           onClick={() => void copyShareLink()}
-          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
+          disabled={isPrivate}
+          title={
+            isPrivate
+              ? "This board is private — the link only opens for you and invited members"
+              : "Copy a link anyone can open"
+          }
+          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50 disabled:hover:bg-transparent"
         >
           {shareState === "copied" ? "Copied" : "Share"}
         </button>

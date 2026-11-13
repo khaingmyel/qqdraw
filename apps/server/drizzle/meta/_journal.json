@@ -15,6 +15,13 @@
       "when": 1794559051504,
       "tag": "0001_accounts_and_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794561651164,
+      "tag": "0002_shocking_kate_bishop",
+      "breakpoints": true
     }
   ]
 }

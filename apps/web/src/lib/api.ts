@@ -2,6 +2,7 @@ import type {
   AccountUser,
   BoardListItem,
   BoardMeta,
+  BoardVisibility,
   MeResponse,
 } from "@qqdraw/shared";
 
@@ -119,17 +120,23 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
       }
     },
 
-    async createBoard(title?: string): Promise<BoardMeta> {
+    async createBoard(
+      title?: string,
+      visibility?: BoardVisibility,
+    ): Promise<BoardMeta> {
       return call<BoardMeta>("/api/boards", {
         method: "POST",
-        body: JSON.stringify({ title }),
+        body: JSON.stringify({ title, visibility }),
       });
     },
 
-    async renameBoard(id: string, title: string): Promise<BoardMeta> {
+    async updateBoard(
+      id: string,
+      patch: { title?: string; visibility?: BoardVisibility },
+    ): Promise<BoardMeta> {
       return call<BoardMeta>(`/api/boards/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ title }),
+        body: JSON.stringify(patch),
       });
     },
 

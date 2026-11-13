@@ -15,10 +15,34 @@ function BoardCard({ board }: { board: BoardListItem }) {
         </h3>
 
         <div className="flex items-center justify-between gap-3 font-mono text-[11px] tabular-nums text-muted">
-          <span>
-            {board.elementCount === 0
-              ? "empty"
-              : `${board.elementCount} ${board.elementCount === 1 ? "item" : "items"}`}
+          <span className="flex items-center gap-1.5">
+            {board.visibility === "private" ? (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] tracking-[0.04em] uppercase"
+                title="Only you and invited members can open this board"
+              >
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="5" y="11" width="14" height="9" rx="1.5" />
+                  <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+                </svg>
+                Private
+              </span>
+            ) : null}
+            <span>
+              {board.elementCount === 0
+                ? "empty"
+                : `${board.elementCount} ${board.elementCount === 1 ? "item" : "items"}`}
+            </span>
           </span>
           <span>{formatRelativeTime(board.updatedAt)}</span>
         </div>
@@ -53,7 +77,7 @@ export function BoardGrid({ boards }: { boards: BoardListItem[] }) {
         <p className="text-sm font-medium">Nothing pinned yet</p>
         <p className="mx-auto mt-2 max-w-sm text-xs leading-relaxed text-secondary">
           Create a board above, then drop in screenshots, swatches and scribbles.
-          Invite someone with the share link.
+          A public board opens for anyone with the link.
         </p>
       </div>
     );

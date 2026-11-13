@@ -150,7 +150,7 @@ export default function LandingPage() {
                   </div>
                   <div className="bg-canvas p-3">
                     <dt className="font-mono text-[10px] text-muted">
-                      accounts to join
+                      accounts to join a public board
                     </dt>
                     <dd className="mt-1 font-mono text-base tabular-nums">0</dd>
                   </div>
@@ -345,22 +345,22 @@ export default function LandingPage() {
                 <Stagger className="lg:col-span-7">
                   <RevealItem>
                     <h2 className="text-[clamp(1.6rem,2.6vw,2.25rem)] leading-[1.08] font-semibold tracking-[-0.025em]">
-                      Send a link. Anyone can draw.
+                      Send a link. You choose who draws.
                     </h2>
                   </RevealItem>
 
                   <RevealItem>
                     <p className="mt-5 max-w-[52ch] text-[14px] leading-relaxed text-secondary">
-                      A board link is the invitation. Guests open it, get a name
-                      and a colour, and draw immediately: no account, no email,
-                      no waiting for someone to accept.
+                      A public board is the invitation. Guests open the link, get
+                      a name and a colour, and draw immediately: no account, no
+                      email, no waiting for someone to accept.
                     </p>
                   </RevealItem>
                   <RevealItem>
                     <p className="mt-4 max-w-[52ch] text-[14px] leading-relaxed text-secondary">
-                      Signing in is for keeping a gallery of your own boards and
-                      for the day plans arrive. Joining someone else&rsquo;s
-                      board stays free.
+                      Switch a board to private and the link stops being enough:
+                      only you and the people you invite can open it, and the
+                      board answers &ldquo;not found&rdquo; to everyone else.
                     </p>
                   </RevealItem>
                 </Stagger>
@@ -368,9 +368,9 @@ export default function LandingPage() {
                 <Stagger gap={0.08} delay={0.15} className="lg:col-span-5">
                   <dl className="border-t border-line">
                     {[
-                      ["Guests", "no account, per-tab identity"],
-                      ["Signed in", "your boards, your gallery"],
-                      ["Board access", "anyone with the link"],
+                      ["Public", "anyone with the link"],
+                      ["Private", "owner and invited members"],
+                      ["Guests", "no account on public boards"],
                     ].map(([term, detail]) => (
                       <RevealItem
                         key={term}

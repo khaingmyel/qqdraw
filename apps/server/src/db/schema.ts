@@ -1,5 +1,7 @@
 import type { SceneElement } from "@qqdraw/shared";
+import { sql } from "drizzle-orm";
 import {
+  check,
   index,
   jsonb,
   pgTable,
@@ -69,6 +71,13 @@ export const boards = pgTable(
       onDelete: "cascade",
     }),
     /**
+     * `public` keeps the original rule — the link is the invitation, guests
+     * included. `private` narrows that to the owner and invited members.
+     */
+    visibility: text("visibility", { enum: ["public", "private"] })
+      .notNull()
+      .default("public"),
+    /**
      * Full element list, tombstones included. Excalidraw needs the tombstones to
      * converge with clients that still hold a stale copy of a deleted element.
      */
@@ -80,7 +89,41 @@ export const boards = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("boards_owner_idx").on(table.ownerId)],
+  (table) => [
+    index("boards_owner_idx").on(table.ownerId),
+    // The application validates this too; the database is the last word.
+    check(
+      "boards_visibility_check",
+      sql`${table.visibility} in ('public', 'private')`,
+    ),
+  ],
+);
+
+/**
+ * Invited members of a private board.
+ *
+ * An invitation is an account, not a link: a guest has no id to grant. The
+ * invite *flow* (an emailed token that creates one of these rows) is still to
+ * come; the table exists so the access rule has a single definition and the
+ * flow is a route away rather than a migration away.
+ */
+export const boardMembers = pgTable(
+  "board_members",
+  {
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.boardId, table.userId] }),
+    index("board_members_user_idx").on(table.userId),
+  ],
 );
 
 export const boardFiles = pgTable(
@@ -107,3 +150,4 @@ export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type BoardFileRow = typeof boardFiles.$inferSelect;
+export type BoardMemberRow = typeof boardMembers.$inferSelect;

@@ -119,6 +119,37 @@ export class Room {
     }
   }
 
+  /**
+   * Removes every member matching `predicate` and tells the room they left.
+   *
+   * Collecting matches before mutating matters: each `close` can synchronously
+   * re-enter the ws close handler, and iterating a Map while it shrinks skips
+   * entries. Because the members are already gone from `this.members`, the
+   * close handler's `removeMember` returns null and does not broadcast twice.
+   */
+  evict(
+    predicate: (member: Member) => boolean,
+    code: number,
+    reason: string,
+  ): number {
+    const doomed = [...this.members.values()].filter(predicate);
+
+    for (const member of doomed) {
+      this.members.delete(member.socketId);
+      this.broadcast(
+        {
+          t: "peer-left",
+          userId: member.userId,
+          socketId: member.socketId,
+        },
+        member.socketId,
+      );
+      member.close(code, reason);
+    }
+
+    return doomed.length;
+  }
+
   applyElements(
     incoming: readonly SceneElement[],
   ): { accepted: SceneElement[]; rejected: SceneElement[] } {
@@ -268,6 +299,27 @@ export class RoomRegistry {
 
     this.rooms.delete(boardId);
     room.dispose();
+  }
+
+  /**
+   * Disconnects everyone in the live room who is no longer allowed to be there.
+   *
+   * A room caches its own membership, so a board that just turned private has to
+   * be trimmed here too — otherwise a guest who joined while it was public would
+   * keep writing until they happened to reconnect. Unknown boards are a no-op:
+   * nobody is connected to a room that was never loaded.
+   */
+  evictExcept(boardId: string, allowed: ReadonlySet<string>): void {
+    const room = this.rooms.get(boardId);
+    if (!room) return;
+
+    room.evict(
+      (member) => !allowed.has(member.userId),
+      4403,
+      "This board is now private",
+    );
+
+    if (room.isEmpty) this.markEmpty(boardId);
   }
 
   async flushAll(): Promise<void> {

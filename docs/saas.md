@@ -41,10 +41,13 @@ Three rules, and everything else follows:
 
 1. **An account owns boards. The gallery lists yours.**
    `boards.owner_id` + a session are enough. No teams, no orgs, no invitations.
-2. **A link still lets people in.** The product's whole point is "send this board
-   to someone". Opening `/b/<id>` stays open to signed-out visitors, who appear
-   as `Guest a1b2` exactly as today. What requires sign-in is the _gallery_ and
-   _creating_ boards.
+2. **A link lets people in — unless the board is private.** The product's whole
+   point is "send this board to someone", so a board is **public** by default:
+   opening `/b/<id>` stays open to signed-out visitors, who appear as `Guest
+a1b2` exactly as today. A board can be switched to **private**, and then only
+   its owner and the accounts in `board_members` can open it. What always
+   requires sign-in is the _gallery_, _creating_ boards, and _changing_ a board's
+   title or visibility.
 3. **Identity comes from the session, never from the wire.** For signed-in
    users the server decides `userId` and `name` at the WebSocket handshake
    (cookie is sent with the upgrade). `hello.user` stays in the protocol for
@@ -105,10 +108,12 @@ remembering:
   are one roster entry but still two cursors (presence is keyed by socket).
   Guests keep `identity.ts` untouched — that is what makes two anonymous tabs two
   people, and the smoke test asserts both behaviours.
-- **Board reads stay open by link** (`GET /api/boards/:id`, and the scene writes
-  over `/ws`), while the gallery, creation, rename and delete require a session
-  and the owner. This is §2.2, and it is the one place a reviewer will ask
-  "shouldn't this be private?" — the answer is no, a link is the invitation.
+- **Board reads follow visibility.** `GET /api/boards/:id` and the scene writes
+  over `/ws` are open for a **public** board — that is §2.2, and it is the one
+  place a reviewer will ask "shouldn't this be private?" — while a **private**
+  board answers the same uniform `404` to anyone who is not the owner or a
+  member. The gallery, creation, rename and delete require a session and the
+  owner regardless.
 - **Server Components forward the cookie.** `serverApi()` in the web app reads
   the incoming `cookie` header; without it the gallery is empty server-side and
   full in the browser, which is a confusing bug to chase. It is the §5 caveat
@@ -167,13 +172,39 @@ callback", request.url)`. Google compares it byte for byte, and the browser's
 
 - The gallery lives at `/boards` (the marketing page took `/`): scoped to the
   signed-in user, and signed out it is an auth wall — one door, with the
-  "a link works without an account" route stated next to it.
-- Board creation requires a session; opening an existing board does not.
+  "a public link works without an account" route stated next to it.
+- Board creation requires a session; opening a **public** existing board does
+  not, and opening a **private** one requires being its owner or a member.
 - Presence uses the account name (and avatar in the chip) when signed in, and the
   per-tab guest identity otherwise. Keep `identity.ts` — it is what makes two
   tabs two cursors, and guests still need it.
 - Board metadata routes (`PATCH`, `DELETE`) become owner-only. Scene writes stay
-  open by link, which is the product decision in §2.2, not an oversight.
+  open by link for public boards, which is the product decision in §2.2, not an
+  oversight.
+
+### Phase 2.1 — Public and private boards — shipped
+
+A board carries a `visibility` of `public` (default) or `private`, and the rule is
+implemented once, in `boardForViewer` in the server's board service:
+
+- **public** — anyone with the link, guests included. Unchanged behaviour.
+- **private** — the owner, plus any account with a row in `board_members`. Every
+  other viewer gets the same `404` as a board that does not exist, so the endpoint
+  cannot be used to discover private boards.
+- **Enforced at both doors.** The HTTP read and the WebSocket `hello` call the
+  same function, and the client treats close codes `4401`, `4403` and `4404` as
+  fatal instead of reconnecting forever.
+- **Closing a board evicts the room.** A live room caches its own membership, so
+  flipping a board to private also calls `roomRegistry.evictExcept`, which closes
+  the sockets that are no longer allowed (`4403`). Guests who joined while the
+  board was public cannot keep drawing until they happen to reconnect.
+- **The invite flow is the deferred piece.** An invitation is a membership row,
+  and creating one currently means inserting it directly; the emailed token that
+  creates it is the next fit on this seam, not a new model.
+
+On the board screen the owner gets a Public/Private toggle in the header (the
+share-link button is disabled while the board is private), the gallery shows a
+`private` chip, and members see the state as a static label rather than a control.
 
 ### Phase 3 — The plan seam (no billing)
 
@@ -189,8 +220,6 @@ callback", request.url)`. Google compares it byte for byte, and the browser's
   mutations; session revocation list (it is a table, so "log out everywhere" is a
   delete).
 - Account deletion: cascade boards, files, sessions, and drop live rooms.
-- Private boards (`board_members`) if "only people I invite" is wanted; today
-  every board is link-accessible by design.
 - Backups and a restore drill — the whole product is one JSONB column.
 
 ---
@@ -221,6 +250,19 @@ create index sessions_user_id_idx on sessions (user_id);
 
 alter table boards add column owner_id uuid references users(id) on delete cascade;
 create index boards_owner_idx on boards (owner_id);
+
+alter table boards add column visibility text not null default 'public'
+  check (visibility in ('public', 'private'));
+
+-- An invitation is an account, not a link: a guest has no id to grant.
+create table board_members (
+  board_id    uuid not null references boards(id) on delete cascade,
+  user_id     uuid not null references users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (board_id, user_id)
+);
+
+create index board_members_user_idx on board_members (user_id);
 ```
 
 Two details that are easy to get wrong and expensive to fix later:
@@ -264,9 +306,13 @@ between "the gallery works" and "the gallery is always empty in production".
 At upgrade time, on the same origin as the cookie:
 
 1. Read `qqdraw_session` from the upgrade request; no session → guest.
-2. Signed in → `session.userId` is the **account** id and the display name is
+2. Resolve access before joining the room: `boardForViewer(boardId, session
+?.userId ?? null)`. No board → `error { code: "not-found" }` and close
+   `4404`. A guest therefore cannot reach a private room even though the protocol
+   still lets them say hello.
+3. Signed in → `session.userId` is the **account** id and the display name is
    the account's; ignore `hello.user`.
-3. Guest → behave exactly as today (`hello.user`, per-tab id).
+4. Guest → behave exactly as today (`hello.user`, per-tab id) on a public board.
 
 Nothing changes in `packages/shared`: `hello.user` still carries a name, which is
 all presence needs. That keeps the protocol tests and the merge rules untouched.
@@ -284,6 +330,6 @@ all presence needs. That keeps the protocol tests and the merge rules untouched.
 
 ## 8. Explicitly not now
 
-Teams and roles UI, invitations, Stripe, usage metering, email/password,
-avatars upload, private boards, SSO. Each has a natural home in the phases above
+Teams and roles UI, the emailed invitation flow, Stripe, usage metering,
+email/password, avatars upload, SSO. Each has a natural home in the phases above
 and none of them needs to exist to start charging later.

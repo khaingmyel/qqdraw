@@ -402,6 +402,207 @@ async function main() {
 
     console.log("• HTTP routes OK");
 
+    // --- Visibility: public vs private -------------------------------------
+    // A dedicated board, so the presence/merge assertions below keep the
+    // original board public for the whole run.
+    const scope = await fetch(`${BASE}/api/boards`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ title: "Visibility board" }),
+    });
+    assert(scope.status === 201, `visibility board POST ${scope.status}`);
+    const scopeBoard = (await scope.json()) as {
+      id: string;
+      visibility: string;
+      ownerId: string | null;
+    };
+    const scopeId = scopeBoard.id;
+    assert(
+      scopeBoard.visibility === "public",
+      `new boards default to public, got ${scopeBoard.visibility}`,
+    );
+    assert(
+      scopeBoard.ownerId === aliceAccount.user.id,
+      "created board carries its owner",
+    );
+
+    const publicGet = await fetch(`${BASE}/api/boards/${scopeId}`);
+    assert(publicGet.status === 200, "a public board answers anyone");
+
+    // A guest with no account can hold a live connection to it.
+    const publicGuest = await TestSocket.connect();
+    sockets.push(publicGuest);
+    const publicGuestClosed = new Promise<number>((resolve) => {
+      publicGuest.ws.addEventListener("close", (event) => {
+        resolve((event as CloseEvent).code);
+      });
+    });
+    publicGuest.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "scope-guest", name: "Scope Guest" },
+    });
+    await publicGuest.waitFor(
+      "guest welcome",
+      (message) => message.t === "welcome",
+    );
+
+    const toPrivate = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ visibility: "private" }),
+    });
+    assert(toPrivate.status === 200, `close board PATCH ${toPrivate.status}`);
+    const privateBoard = (await toPrivate.json()) as { visibility: string };
+    assert(
+      privateBoard.visibility === "private",
+      "the visibility change round-trips",
+    );
+
+    // The guest who was already inside must be evicted, not merely refused on
+    // the next reconnect: a cached room would otherwise keep letting them write.
+    const evictCode = await Promise.race([
+      publicGuestClosed,
+      sleep(3_000).then(() => -1),
+    ]);
+    assert(
+      evictCode === 4403,
+      `an evicted guest closed with ${evictCode}, expected 4403`,
+    );
+
+    const hiddenFromGuests = await fetch(`${BASE}/api/boards/${scopeId}`);
+    assert(
+      hiddenFromGuests.status === 404,
+      `a private board is hidden from guests (${hiddenFromGuests.status})`,
+    );
+    const hiddenFromBob = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      hiddenFromBob.status === 404,
+      `a private board is hidden from non-members (${hiddenFromBob.status})`,
+    );
+    const visibleToOwner = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    assert(
+      visibleToOwner.status === 200,
+      "the owner always sees their own board",
+    );
+
+    // An invitation is a membership row. The emailed invite flow that creates
+    // it is still to come, so this test writes the row the way that flow would.
+    await sql`
+      insert into board_members (board_id, user_id)
+      values (${scopeId}, ${bobAccount.user.id})
+      on conflict do nothing
+    `;
+    const visibleToMember = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      visibleToMember.status === 200,
+      `an invited member may open the board (${visibleToMember.status})`,
+    );
+
+    // A brand-new guest socket is refused before it can touch the room.
+    const refusedGuest = await TestSocket.connect();
+    sockets.push(refusedGuest);
+    const refusedClosed = new Promise<number>((resolve) => {
+      refusedGuest.ws.addEventListener("close", (event) => {
+        resolve((event as CloseEvent).code);
+      });
+    });
+    refusedGuest.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "intruder", name: "Intruder" },
+    });
+    const refusal = await refusedGuest.waitFor(
+      "guest refusal",
+      (message) => message.t === "error",
+    );
+    assert(
+      refusal.t === "error" && refusal.code === "not-found",
+      "a guest hello on a private board answers not-found",
+    );
+    const refusedCode = await Promise.race([
+      refusedClosed,
+      sleep(3_000).then(() => -1),
+    ]);
+    assert(
+      refusedCode === 4404,
+      `a refused guest closed with ${refusedCode}, expected 4404`,
+    );
+
+    // The member's own session is enough to get past hello.
+    const memberSocket = await TestSocket.connect({
+      cookie: bobAccount.cookie,
+    });
+    sockets.push(memberSocket);
+    memberSocket.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "spoofed", name: "Spoofed" },
+    });
+    const memberWelcome = (await memberSocket.waitFor(
+      "member welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      memberWelcome.self.userId === bobAccount.user.id,
+      "a member joins with their account id, not the claimed one",
+    );
+    memberSocket.close();
+
+    const listedWithVisibility = await fetch(`${BASE}/api/boards`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    const ownBoards = (await listedWithVisibility.json()) as {
+      id: string;
+      visibility: string;
+    }[];
+    assert(
+      ownBoards.find((entry) => entry.id === scopeId)?.visibility === "private",
+      "the gallery list reports visibility",
+    );
+
+    // Opening a board back up restores the original rule.
+    const toPublic = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ visibility: "public" }),
+    });
+    assert(toPublic.status === 200, `reopen board PATCH ${toPublic.status}`);
+    const reopened = await fetch(`${BASE}/api/boards/${scopeId}`);
+    assert(
+      reopened.status === 200,
+      "a board switched back to public is open again",
+    );
+
+    // A patch with neither field is a client bug, not an empty success.
+    const emptyPatch = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({}),
+    });
+    assert(emptyPatch.status === 400, `empty PATCH returned ${emptyPatch.status}`);
+    console.log(
+      "• Visibility OK: public by link, private by membership, eviction on close",
+    );
+
     // --- WebSocket --------------------------------------------------------
     const alice = await TestSocket.connect();
     sockets.push(alice);
