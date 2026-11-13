@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AccountUser } from "@qqdraw/shared";
 import type { Context } from "elysia";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { sessions, users } from "../db/schema.ts";
+import type { GoogleProfile } from "./google.ts";
 import { env } from "../env.ts";
 
 /**
@@ -170,4 +171,118 @@ export function setSessionCookie(
 
 export function clearSessionCookie(cookie: CookieStore): void {
   cookie[SESSION_COOKIE]?.remove();
+}
+
+type CookieOptions = {
+  maxAge: number;
+  httpOnly?: boolean;
+  sameSite?: "Lax" | "Strict" | "None";
+  secure?: boolean;
+  path?: string;
+};
+
+/**
+ * The same cookie attributes `setSessionCookie` uses, as a header value.
+ *
+ * OAuth redirects build their `Response` by hand (the status and `Location`
+ * must not be rewritten by a serializer), so the cookies are attached
+ * explicitly rather than through the Elysia jar. One definition, two carriers.
+ */
+export function serializeCookie(
+  name: string,
+  value: string,
+  options: CookieOptions,
+): string {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    `Path=${options.path ?? "/"}`,
+    `Max-Age=${options.maxAge}`,
+  ];
+
+  if (options.httpOnly !== false) parts.push("HttpOnly");
+  parts.push(`SameSite=${options.sameSite ?? "Lax"}`);
+  if (options.secure ?? env.isProduction) parts.push("Secure");
+
+  return parts.join("; ");
+}
+
+export function clearCookieHeader(name: string): string {
+  return serializeCookie(name, "", { maxAge: 0 });
+}
+
+/** Raised when a Google identity cannot be attached to an existing account. */
+export class EmailInUseError extends Error {}
+export class UnverifiedEmailError extends Error {}
+
+/**
+ * Google account → account row.
+ *
+ * Three cases, in order: the subject is already known (update the display
+ * details); a dev-made account owns the email (link it, but only when Google
+ * says the email is verified, so an unverified claim cannot take over a row);
+ * otherwise create one.
+ */
+export async function findOrCreateGoogleUser(
+  profile: GoogleProfile,
+): Promise<AccountUser> {
+  const [known] = await db
+    .select()
+    .from(users)
+    .where(eq(users.googleSub, profile.sub));
+
+  if (known) {
+    const [updated] = await db
+      .update(users)
+      .set({
+        name: profile.name,
+        avatarUrl: profile.avatarUrl,
+        lastSeenAt: new Date(),
+      })
+      .where(eq(users.id, known.id))
+      .returning();
+
+    return toAccountUser(updated!);
+  }
+
+  if (!profile.emailVerified) throw new UnverifiedEmailError();
+
+  const [byEmail] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, profile.email));
+
+  if (byEmail) {
+    // A different Google subject on the same email is two identities, not one
+    // person signing in twice. Refuse rather than merge them.
+    if (byEmail.googleSub && byEmail.googleSub !== profile.sub) {
+      throw new EmailInUseError();
+    }
+
+    const [linked] = await db
+      .update(users)
+      .set({
+        googleSub: profile.sub,
+        name: profile.name,
+        avatarUrl: profile.avatarUrl,
+        lastSeenAt: new Date(),
+      })
+      .where(and(eq(users.id, byEmail.id), isNull(users.googleSub)))
+      .returning();
+
+    if (!linked) throw new EmailInUseError();
+    return toAccountUser(linked);
+  }
+
+  const [created] = await db
+    .insert(users)
+    .values({
+      googleSub: profile.sub,
+      email: profile.email,
+      name: profile.name,
+      avatarUrl: profile.avatarUrl,
+      lastSeenAt: new Date(),
+    })
+    .returning();
+
+  return toAccountUser(created!);
 }

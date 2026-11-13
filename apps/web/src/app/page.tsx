@@ -14,12 +14,6 @@ import {
 import { SmoothScroll } from "@/components/landing/smooth-scroll";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 
-const NAV = [
-  { href: "#collaboration", label: "Collaboration" },
-  { href: "#persistence", label: "Persistence" },
-  { href: "#fork", label: "The fork" },
-];
-
 const KEPT = [
   {
     term: "Toolset",
@@ -79,18 +73,6 @@ export default function LandingPage() {
                 qqdraw
               </span>
             </Link>
-
-            <nav className="hidden items-center gap-6 md:flex">
-              {NAV.map((item) => (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  className="text-xs text-secondary transition-colors hover:text-ink"
-                >
-                  {item.label}
-                </a>
-              ))}
-            </nav>
 
             <div className="flex items-center gap-2">
               <ThemeToggle />

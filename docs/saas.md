@@ -8,10 +8,13 @@ give people accounts, and make every board belong to one.
 This file is the plan and the reasoning. It is written to be executed in phases,
 each of which leaves the app working.
 
-> **Status:** Phase 0 (accounts and sessions) is shipped. Phase 1 (Google OAuth)
-> is next and needs a Google Cloud OAuth client. §3.1 records the decisions
-> taken while building Phase 0, where they differ from the sketch below; the
-> sketch is left intact because the reasoning still holds.
+> **Status:** Phase 0 (accounts and sessions) and Phase 1 (Google sign-in) are
+> shipped. Phase 1 is code-complete but dormant until a Google Cloud OAuth
+> client exists: without `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` the API
+> reports `methods.google: false`, the button is not rendered and the routes
+> return 404. §3.1 and §3.2 record the decisions taken while building, where
+> they differ from the sketch below; the sketch is left intact because the
+> reasoning still holds.
 
 ---
 
@@ -114,7 +117,7 @@ remembering:
 Billing has not started. `users.plan` exists and is `'free'`; `assertCanCreateBoard`
 (§3, Phase 3) is still the one function to write when plans arrive.
 
-### Phase 1 — Google OAuth
+### Phase 1 — Google OAuth — shipped, awaiting credentials
 
 - Authorization Code + PKCE against Google, exchanged **server-side**; the
   browser never sees the client secret and never holds a token.
@@ -128,10 +131,43 @@ Billing has not started. `users.plan` exists and is `'free'`; `assertCanCreateBo
 Done when: sign in from the gallery, reload, still signed in; sign out clears
 the row and the cookie.
 
-### Phase 2 — The surfaces
+#### 3.2 What Phase 1 actually built
 
-- Home page: gallery scoped to the signed-in user; signed out, it is a sign-in
-  page with "open a board by link".
+- **One pending cookie holds both secrets.** `qqdraw_oauth` contains
+  `state.verifier`: it is `HttpOnly`, `SameSite=Lax`, `Path=/`, and lives for ten
+  minutes. The verifier never leaves this origin, so a code stolen out of a
+  browser history is useless, and the state cannot be read by script.
+- **The callback URL is derived from the request**, `new URL("/api/auth/google/
+callback", request.url)`. Google compares it byte for byte, and the browser's
+  host is the only value that is right by construction — `localhost:3001` in
+  development, the web origin in production where `/api` is proxied.
+  `GOOGLE_REDIRECT_URI` exists only for proxies that rewrite `Host`.
+- **`prompt=select_account`.** The common case is two Google accounts on one
+  machine; silently reusing the last one is the wrong default on a shared
+  computer.
+- **The profile comes from userinfo, not a decoded `id_token`.** The access
+  token was just fetched from Google over TLS, so checking a JWT signature would
+  re-prove what the transport already proved, and would add a key-rotation
+  failure mode for nothing.
+- **Email linking is gated on `email_verified`.** A dev-made row can be claimed
+  by the Google identity that owns its email, but only when Google says the
+  email is verified — otherwise an unverified claim would be an account
+  takeover. Two different Google subjects on one email are refused, not merged.
+  The `WHERE google_sub IS NULL` guard makes the link a compare-and-swap, so two
+  callbacks racing cannot both win.
+- **Failures land in the UI, never on a dead end.** Every rejection redirects to
+  `/boards?auth=<reason>` (`denied`, `state`, `code`, `profile`, `unverified`,
+  `email-in-use`, `google`); the wall reads it once, shows a sentence, and strips
+  it from the URL so a reload does not repeat it.
+- **Both routes 404 when unconfigured**, and `/api/auth/me` reports
+  `methods.google`, so a server without credentials renders no Google button
+  rather than one that cannot work. That is the same rule as the dev sign-in.
+
+### Phase 2 — The surfaces — shipped
+
+- The gallery lives at `/boards` (the marketing page took `/`): scoped to the
+  signed-in user, and signed out it is an auth wall — one door, with the
+  "a link works without an account" route stated next to it.
 - Board creation requires a session; opening an existing board does not.
 - Presence uses the account name (and avatar in the chip) when signed in, and the
   per-tab guest identity otherwise. Keep `identity.ts` — it is what makes two
