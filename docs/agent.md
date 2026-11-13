@@ -42,6 +42,15 @@ person's own edit arrives as the small change they just made, and delaying it
 would be a lie about their own canvas. The server says which is which, because
 the id alone cannot: a guest chooses their own id.
 
+Every element the builder emits carries its own fractional index, numbered in
+draw order and anchored to a per-region key. That is not a detail: an element
+without an index gets one from the browser, based on whatever order the batch
+happened to have, and the canvas only keeps array order when both elements
+already have an index. A batch of new elements therefore lands in an order
+nobody chose, and a label can end up _before_ the box it labels — which the
+canvas treats as a broken scene and, in development, throws on. Assigning the
+order where it is known is what makes a rejoin safe.
+
 ## What the model is and is not asked
 
 The planner is asked for meaning only: what the boxes are, what kind each one is,
@@ -125,3 +134,25 @@ bun run --cwd apps/server agent:probe
 
 That is the other half: it asks the judgement model about a fixed set of hard
 labels and prints each answer, so a wrong call is visible as a wrong call.
+
+## Repairing an old board
+
+Boards drawn before indices were explicit can still hold that broken order, and
+one of them can fail to open. `repair:indices` reports which boards are affected
+and, with `--apply`, rewrites them:
+
+```sh
+bun run --cwd apps/server repair:indices
+bun run --cwd apps/server repair:indices --apply
+bun run --cwd apps/server repair:indices --apply --board <uuid>
+```
+
+It moves only what violates the invariant: a label that sorts before its own
+container is dropped in right after it, and the batch keeps the keys it already
+had. That is why the repair cannot disturb a person's elements — it never
+touches the scene's index sequence, only the element-to-key mapping inside one
+worker's batch — and why running it twice is a no-op.
+
+Restart the API before applying one. A live room holds its own copy of the scene
+and would flush over the repair on its next write; rooms are rebuilt from
+Postgres on the next join, so an idle or restarted server is the safe moment.

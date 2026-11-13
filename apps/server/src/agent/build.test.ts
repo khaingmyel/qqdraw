@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readAgentProvenance, type SceneElement } from "@qqdraw/shared";
-import { buildDiagram, type BuildOptions } from "./build";
+import { buildDiagram, frameIndexFor, type BuildOptions } from "./build";
 import { layoutPlan } from "./layout";
 import { parsePlan } from "./plan";
 
@@ -165,10 +165,53 @@ describe("buildDiagram", () => {
     for (const element of build()) {
       expect(element.version).toBe(1);
       expect(typeof element.versionNonce).toBe("number");
-      expect(element.index).toBeNull();
+      expect(typeof element.index).toBe("string");
       expect(element.isDeleted).toBe(false);
       expect(element.updated).toBe(OPTIONS.now!);
     }
+  });
+
+  test("numbers the frame before its contents, and the contents in draw order", () => {
+    const elements = build();
+    const indices = elements.map((element) => element.index as string);
+
+    expect(indices[0]! < indices[1]!).toBe(true);
+    for (let position = 1; position < indices.length; position++) {
+      expect(indices[position - 1]! < indices[position]!).toBe(true);
+    }
+  });
+
+  test("keeps every label after the box it is bound into", () => {
+    const elements = build();
+    const byId = new Map(elements.map((element) => [element.id, element]));
+    const labels = elements.filter((element) => typeof element.containerId === "string");
+
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      const container = byId.get(label.containerId as string)!;
+      expect((label.index as string) > (container.index as string)).toBe(true);
+    }
+  });
+
+  test("reserves the frame with the same key whichever part is asked for", () => {
+    const layout = sampleLayout();
+    const alone = buildDiagram(layout, { ...OPTIONS, part: "frame" });
+    const whole = buildDiagram(layout, { ...OPTIONS, part: "all" });
+    const contents = buildDiagram(layout, { ...OPTIONS, part: "contents" });
+
+    expect(alone[0]!.index).toBe(frameIndexFor(OPTIONS.requestId, OPTIONS.workerId));
+    expect(whole[0]!.index).toBe(alone[0]!.index);
+    for (const element of contents) {
+      expect((element.index as string) > (alone[0]!.index as string)).toBe(true);
+    }
+  });
+
+  test("keeps two regions' keys apart, so neither can sort into the other", () => {
+    const one = build({ regionId: "storefront" });
+    const two = build({ regionId: "checkout" });
+
+    const mine = new Set(one.map((element) => element.index));
+    expect(two.some((element) => mine.has(element.index))).toBe(false);
   });
 
   test("places the artifact where the supervisor reserved space", () => {

@@ -11,6 +11,7 @@
     "smoke": "bun scripts/smoke.ts",
     "agent:probe": "bun scripts/probe-agent.ts",
     "agent:draw": "bun scripts/agent-draw.ts",
+    "repair:indices": "bun scripts/repair-indices.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"
@@ -22,6 +23,7 @@
     "@typesafe-ai/sdk": "^0.7.0",
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.4.32",
+    "fractional-indexing": "^3.2.0",
     "postgres": "^4.1.1"
   },
   "devDependencies": {
