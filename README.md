@@ -520,22 +520,25 @@ explicitly — `apps/web/next.config.ts`, `apps/server/src/env.ts` and
 Variables already present in the real process environment are never overwritten,
 so deployment/platform env always wins over the file.
 
-| Variable               | Used by | Default / purpose                                      |
-| ---------------------- | ------- | ------------------------------------------------------ |
-| `DATABASE_URL`         | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
-| `PORT`                 | server  | `3001`                                                 |
-| `WEB_ORIGINS`          | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
-| `ROOM_IDLE_MS`         | server  | `60000` — idle time before a room is evicted           |
-| `SCENE_FLUSH_MS`       | server  | `1500` — snapshot debounce                             |
-| `API_URL`              | web     | API base for Server Components / Actions               |
-| `NEXT_PUBLIC_API_URL`  | web     | API base for the browser (inlined at build time)       |
-| `NEXT_PUBLIC_WS_URL`   | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
-| `AUTH_DEV_BYPASS`      | server  | `0` — `1` enables the dev sign-in (never in prod)      |
-| `SESSION_TTL_DAYS`     | server  | `30` — fixed session lifetime in days                  |
-| `GOOGLE_CLIENT_ID`     | server  | unset — Google OAuth client; hides the button if empty |
-| `GOOGLE_CLIENT_SECRET` | server  | unset — must be set with the id, or neither is used    |
-| `GOOGLE_REDIRECT_URI`  | server  | unset — derived from the request; only for proxies     |
-| `WEB_URL`              | server  | first `WEB_ORIGINS` — where sign-in returns to         |
+| Variable                  | Used by | Default / purpose                                      |
+| ------------------------- | ------- | ------------------------------------------------------ |
+| `DATABASE_URL`            | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
+| `PORT`                    | server  | `3001`                                                 |
+| `WEB_ORIGINS`             | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
+| `ROOM_IDLE_MS`            | server  | `60000` — idle time before a room is evicted           |
+| `SCENE_FLUSH_MS`          | server  | `1500` — snapshot debounce                             |
+| `API_URL`                 | web     | API base for Server Components / Actions               |
+| `NEXT_PUBLIC_API_URL`     | web     | API base for the browser (inlined at build time)       |
+| `NEXT_PUBLIC_WS_URL`      | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
+| `AUTH_DEV_BYPASS`         | server  | `0` — `1` enables the dev sign-in (never in prod)      |
+| `SESSION_TTL_DAYS`        | server  | `30` — fixed session lifetime in days                  |
+| `GOOGLE_CLIENT_ID`        | server  | unset — Google OAuth client; hides the button if empty |
+| `GOOGLE_CLIENT_SECRET`    | server  | unset — must be set with the id, or neither is used    |
+| `GOOGLE_REDIRECT_URI`     | server  | unset — derived from the request; only for proxies     |
+| `WEB_URL`                 | server  | first `WEB_ORIGINS` — where sign-in returns to         |
+| `TYPESAFE_API_KEY`        | server  | unset — the agent's judge; no key means no agent       |
+| `TYPESAFE_MODEL`          | server  | `jev-latest` — pin a version once thresholds are tuned |
+| `TYPESAFE_SYSTEM_ONE_URL` | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint |
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In
@@ -558,6 +561,24 @@ in:
 `bun run smoke` and `bun run presence:check` sign themselves in this way; the
 browsers they drive stay signed out, because the guest per-tab identity is what
 the presence assertions are about.
+
+**The agent's judge.** References are described by a label a person writes, not
+by their pixels, so nothing is uploaded and the judge reads text only. Code
+settles labels that name a vocabulary word; the rest go to Jev in one request
+(`apps/server/src/agent/judge.ts`). `bun run --cwd apps/server agent:probe` sends
+a handful of representative, hard and negative labels and prints the individual
+answers — it is how the thresholds get tuned against real boards.
+
+The model and the endpoint are both configurable: `TYPESAFE_MODEL` selects the
+version (`jev-latest` follows releases, so pin a versioned id such as
+`jev-1.14.0` before tuning thresholds, because an alias moves and its answers
+move with it), and `TYPESAFE_SYSTEM_ONE_URL` points the judge at a proxy or a
+local stub. It is the full path deliberately — the SDK's own `TYPESAFE_BASE_URL`
+means the host root and appends the path itself.
+
+The SDK's client is deliberately not used for transport: it takes a second reader
+on a response body, which Bun treats as consuming it. See the comment on
+`fetchTransport`.
 
 Sessions are an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
 holding only a SHA-256 of itself in the `sessions` table. A board **link** still

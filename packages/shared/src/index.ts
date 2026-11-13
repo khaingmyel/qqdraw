@@ -1,6 +1,7 @@
 export * from "./scene";
 export * from "./protocol";
 export * from "./auth";
+export * from "./labels";
 
 /**
  * Stable hash so the same user always gets the same colour across clients.
