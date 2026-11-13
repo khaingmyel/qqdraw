@@ -151,6 +151,113 @@ async function main() {
     assert(Number.isInteger(stats.boards), "stats report a board count");
     assert(stats.admins >= 1, "stats count administrators");
 
+    // --- Analytics ------------------------------------------------------
+    const analyticsUnauthed = await fetch(`${BASE}/api/admin/analytics`);
+    assert(
+      analyticsUnauthed.status === 401,
+      "analytics require an admin session",
+    );
+
+    const analytics = (await json("/api/admin/analytics", cookie)) as {
+      range: { from: string; to: string; days: number };
+      series: {
+        date: string;
+        accounts: number;
+        boards: number;
+        signIns: number;
+      }[];
+      trends: Record<string, { current: number; previous: number }>;
+      engagement: Record<string, number>;
+      topOwners: unknown[];
+      largestBoards: unknown[];
+      generatedAt: string;
+    };
+    assert(analytics.range.days === 30, "analytics default to 30 days");
+    assert(analytics.series.length === 30, "the series has one entry per day");
+    assert(
+      /^\d{4}-\d{2}-\d{2}$/.test(analytics.range.from) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(analytics.range.to),
+      "the range is expressed as ISO days",
+    );
+    assert(
+      analytics.series.every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day.date)),
+      "series days are ISO dates",
+    );
+    assert(
+      analytics.series.every((day) =>
+        [day.accounts, day.boards, day.signIns].every(
+          (value) => Number.isInteger(value) && value >= 0,
+        ),
+      ),
+      "series counts are non-negative integers",
+    );
+    assert(
+      Object.values(analytics.trends).every(
+        (value) =>
+          Number.isInteger(value.current) &&
+          Number.isInteger(value.previous),
+      ),
+      "every trend has both windows",
+    );
+    assert(
+      Object.values(analytics.engagement).every((value) =>
+        Number.isFinite(value),
+      ),
+      "engagement figures are numeric",
+    );
+    assert(Array.isArray(analytics.topOwners), "busiest owners is a list");
+    assert(Array.isArray(analytics.largestBoards), "largest boards is a list");
+    assert(
+      !Number.isNaN(Date.parse(analytics.generatedAt)),
+      "generatedAt is a timestamp",
+    );
+
+    const ranged = (await json(
+      "/api/admin/analytics?from=2024-01-01&to=2024-01-07",
+      cookie,
+    )) as {
+      range: { from: string; to: string; days: number };
+      series: unknown[];
+    };
+    assert(
+      ranged.range.from === "2024-01-01" &&
+        ranged.range.to === "2024-01-07" &&
+        ranged.range.days === 7,
+      "from/to selects an inclusive range",
+    );
+    assert(ranged.series.length === 7, "the series follows the range length");
+
+    const reversed = (await json(
+      "/api/admin/analytics?from=2024-01-07&to=2024-01-01",
+      cookie,
+    )) as { range: { from: string; to: string; days: number } };
+    assert(
+      reversed.range.from === "2024-01-01" &&
+        reversed.range.to === "2024-01-07",
+      "a reversed range is swapped",
+    );
+
+    const capped = (await json(
+      "/api/admin/analytics?from=2000-01-01",
+      cookie,
+    )) as {
+      range: { from: string; to: string; days: number };
+      series: unknown[];
+    };
+    assert(
+      capped.range.days === 366 && capped.series.length === 366,
+      "a runaway range is capped at 366 days",
+    );
+
+    const malformed = (await json(
+      "/api/admin/analytics?from=not-a-day",
+      cookie,
+    )) as { range: { from: string; to: string; days: number } };
+    assert(
+      malformed.range.days === 30,
+      "a malformed range falls back to 30 days",
+    );
+
     const users = (await json(
       "/api/admin/users?page=1&pageSize=2",
       cookie,

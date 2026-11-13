@@ -35,13 +35,13 @@ export function AdminSidebarSkeleton() {
       <Skeleton className="mb-2 hidden h-2.5 w-12 rounded-card lg:block" />
 
       <div className="flex gap-1 overflow-hidden lg:flex-col">
-        {[0, 1, 2, 3, 4].map((index) => (
+        {[0, 1, 2, 3, 4, 5].map((index) => (
           <div
             key={index}
             className="flex h-8 shrink-0 items-center justify-between gap-3 rounded-control px-2.5 lg:w-full"
           >
             <Skeleton className="h-2.5 w-16 rounded-card" />
-            {index < 3 ? (
+            {index >= 2 && index <= 4 ? (
               <Skeleton className="h-2 w-5 rounded-card" />
             ) : null}
           </div>
@@ -267,6 +267,112 @@ function RowBones({
         {control === "input" ? (
           <Skeleton className="h-8 w-24 rounded-control" />
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Analytics: window switch, trend figures, chart, engagement and leaderboards. */
+export function AnalyticsSkeleton() {
+  return (
+    <div className="mt-8" aria-hidden="true">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-2">
+        <Skeleton className="h-2.5 w-52 rounded-card" />
+
+        <div className="flex flex-wrap items-end gap-2">
+          {[0, 1].map((field) => (
+            <div key={field} className="flex flex-col gap-1">
+              <Skeleton className="h-2 w-8 rounded-card" />
+              <Skeleton className="h-8 w-28 rounded-control" />
+            </div>
+          ))}
+          <Skeleton className="h-8 w-16 rounded-control" />
+        </div>
+      </div>
+
+      <div className="mt-6 grid gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((card) => (
+          <div key={card} className="bg-surface p-3 sm:p-4">
+            <Skeleton className="h-2.5 w-20 rounded-card" />
+            <Skeleton className="mt-2 h-6 w-12 rounded-card" />
+            <Skeleton className="mt-2 h-2.5 w-28 rounded-card" />
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-3 grid gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-3">
+        {[0, 1, 2].map((card) => (
+          <div key={card} className="bg-surface p-3 sm:p-4">
+            <Skeleton className="h-2.5 w-24 rounded-card" />
+            <Skeleton className="mt-2 h-5 w-10 rounded-card" />
+            <Skeleton className="mt-2 h-2.5 w-28 rounded-card" />
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-10">
+        <div className="flex items-center justify-between border-b border-line pb-2">
+          <Skeleton className="h-2.5 w-24 rounded-card" />
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-2.5 w-16 rounded-card" />
+            <Skeleton className="h-2.5 w-14 rounded-card" />
+          </div>
+        </div>
+
+        <div className="mt-4 flex h-40 items-end gap-[3px] border-b border-line">
+          {Array.from({ length: 30 }, (_, bar) => (
+            <div key={bar} className="flex h-full flex-1 items-end">
+              <Skeleton className="h-1/2 w-full rounded-none" />
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-2 flex items-center justify-between">
+          <Skeleton className="h-2 w-10 rounded-card" />
+          <Skeleton className="h-2 w-10 rounded-card" />
+          <Skeleton className="h-2 w-10 rounded-card" />
+        </div>
+      </div>
+
+      <div className="mt-10">
+        <div className="border-b border-line pb-2">
+          <Skeleton className="h-2.5 w-28 rounded-card" />
+          <Skeleton className="mt-1.5 h-2.5 w-full max-w-sm rounded-card" />
+        </div>
+
+        <div className="mt-3 grid gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-3">
+          {[0, 1, 2, 3, 4, 5].map((cell) => (
+            <div key={cell} className="bg-surface p-3 sm:p-4">
+              <Skeleton className="h-2.5 w-24 rounded-card" />
+              <Skeleton className="mt-2 h-5 w-10 rounded-card" />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-10 grid gap-8 lg:grid-cols-2">
+        {[0, 1].map((column) => (
+          <section key={column}>
+            <div className="mb-2 border-b border-line pb-2">
+              <Skeleton className="h-2.5 w-24 rounded-card" />
+            </div>
+
+            <div>
+              {[0, 1, 2, 3, 4].map((row) => (
+                <div
+                  key={row}
+                  className="flex items-baseline justify-between gap-4 border-b border-line py-2.5 last:border-b-0"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-3 w-32 rounded-card" />
+                    <Skeleton className="h-2.5 w-44 rounded-card" />
+                  </div>
+                  <Skeleton className="h-2.5 w-12 rounded-card" />
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
   );

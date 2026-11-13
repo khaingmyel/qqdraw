@@ -515,8 +515,9 @@ From the dashboard an administrator can:
 
 - read platform counts on the overview: accounts, boards, the public/private
   split, members, pending invitations, files, live sessions and administrators;
-- move between **Overview**, **Accounts**, **Boards**, **Administrators** and
-  **Settings** in the sidebar, which carries the live totals;
+- move between **Overview**, **Analytics**, **Accounts**, **Boards**,
+  **Administrators** and **Settings** in the sidebar, which carries the live
+  totals;
 - search accounts and delete one, which cascades its boards, files and sessions;
 - search boards by title or owner, filter them public/private, delete one, or flip
   its visibility (making it private also evicts the live room, as the owner's own
@@ -546,6 +547,19 @@ Settings reads are deliberately uncached: flipping the AI switch or removing a
 whitelisted account applies to the next ask, with no restart. Every settings
 route requires an administrator session, and the allow-list endpoints resolve
 the email to a real `users` row rather than trusting a known id.
+
+**Analytics** derives every figure from the rows the product already writes — no
+separate analytics store and no client beacons. It takes an inclusive `from`/`to`
+day range (`?from=2026-01-01&to=2026-01-31`), defaulting to the last 30 days,
+swapping a reversed range, ignoring malformed dates and capping the span at 366
+days. It shows new accounts, new boards, sign-ins and unique sign-ins against the
+previous window of equal length, and charts daily accounts and boards with days
+pinned to UTC. A second block is a snapshot rather than a window: boards with
+content versus empty, average items per board, average boards per account,
+pending invitations and live sessions, followed by the busiest owners and the
+largest boards. The daily series is built in SQL with `generate_series`, so every
+range has one row per day even when nothing happened, and the chart carries a
+visually hidden table with the same numbers.
 
 The two large lists are paginated in SQL, not the browser: 25 rows per page,
 100 maximum per request, with the count taken under the same filter. Search,

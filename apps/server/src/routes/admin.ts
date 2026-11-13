@@ -14,6 +14,7 @@ import {
   signInBlockedFor,
   toPlatformAdmin,
 } from "../admin/auth.ts";
+import { adminAnalytics } from "../admin/analytics.ts";
 import {
   adminStats,
   boardIdsOwnedBy,
@@ -150,6 +151,26 @@ export const adminRoutes = new Elysia({ prefix: "/api/admin", tags: ["admin"] })
     },
     {
       detail: { summary: "Platform-wide counts for the overview strip" },
+    },
+  )
+
+  .get(
+    "/analytics",
+    async ({ request, query, status }) => {
+      if (!(await sessionAdmin(request))) {
+        return status(401, { error: "Sign in as an administrator" });
+      }
+      return adminAnalytics(query.from, query.to);
+    },
+    {
+      query: t.Object({
+        from: t.Optional(t.String({ maxLength: 10 })),
+        to: t.Optional(t.String({ maxLength: 10 })),
+      }),
+      detail: {
+        summary:
+          "Derived activity for an inclusive `from`/`to` UTC day range; defaults to the last 30 days, capped at 366",
+      },
     },
   )
 
