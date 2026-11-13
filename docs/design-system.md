@@ -1,0 +1,273 @@
+# qqdraw design system
+
+**Restraint-first spatial tooling.** An achromatic system for a spatial mood
+board: 1px structural hairlines, warm paper and carbon surfaces, and quiet
+typographic hierarchy that never competes with the user's work.
+
+This document is normative. The app shell (`apps/web`) and the canvas fork
+(`vendor/excalidraw/packages/excalidraw/qqdraw`) both implement it; when they
+disagree with this file, this file wins.
+
+---
+
+## 1. Principles
+
+1. **Achromatic chrome.** The interface is greys only. Colour belongs to the
+   user's content — their references, swatches and drawings — never to buttons,
+   borders or status.
+2. **Hairlines, not shadows.** Structure comes from 1px borders. Shadows are
+   reserved for things that genuinely float (toolbar, popovers, cards at rest).
+3. **Quiet hierarchy.** Weight, size and spacing carry hierarchy. No bold colour
+   blocks, no gradients, no decorative chrome, no artificial telemetry.
+4. **Small radii.** 2px for canvas artifacts, 4px for controls, 8px for floating
+   bars. Anything rounder reads as a different product.
+5. **Numbers are monospaced.** Any value the user can edit or compare — X/Y/W/H,
+   zoom, timings, counts — is mono with `tabular-nums`.
+
+---
+
+## 2. Colour tokens
+
+Two modes, one name set. Values are the single source of truth; they live in
+`apps/web/src/app/globals.css` as `--ds-*` and in the fork's
+`qqdraw/theme.scss` as the mapping in §7.
+
+| Token           | Light (Paper Light)     | Dark (Carbon Dark)   | Use                                        |
+| --------------- | ----------------------- | -------------------- | ------------------------------------------ |
+| `canvas`        | `#F5F5F3`               | `#0C0C0D`            | Board surface / viewport                   |
+| `surface`       | `#FFFFFF`               | `#141416`            | Cards, bars, panels                        |
+| `surfaceSubtle` | `#F9F9F8`               | `#1B1B1E`            | Inputs, segmented tracks, note bodies      |
+| `surfaceActive` | `#EFEFED`               | `#242428`            | Hover / pressed / selected control         |
+| `glass`         | `rgba(255,255,255,.88)` | `rgba(20,20,22,.88)` | Floating bars, over canvas                 |
+| `border`        | `#E4E4E0`               | `#262629`            | The 1px hairline, everywhere               |
+| `borderStrong`  | `#D0D0CB`               | `#38383D`            | Hover border, connector lines              |
+| `selection`     | `#111111`               | `#F4F4F6`            | Selection outline, handles, active control |
+| `textPrimary`   | `#111111`               | `#F4F4F6`            | Titles, values, primary ink                |
+| `textSecondary` | `#63635E`               | `#9A9AA1`            | Labels, secondary copy                     |
+| `textMuted`     | `#94948E`               | `#636369`            | Metadata, placeholders, keybindings        |
+| `gridDot`       | `#D6D6D1`               | `#28282C`            | 24px dot grid                              |
+| `gridLine`      | `#EAEAE6`               | `#19191C`            | 24px line grid                             |
+
+Shadows:
+
+| Token            | Light                                                   | Dark                                                              |
+| ---------------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `shadowCard`     | `0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.03)` | `0 4px 16px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.04)` |
+| `shadowFloating` | `0 4px 20px rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.04)` | `0 8px 30px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06)` |
+
+`--color-primary` in the canvas maps to `textPrimary`, not to a brand hue. There
+is no accent colour in this system.
+
+### Neutral scales
+
+The ramps below are reference material for surfaces and illustrations. The app
+uses the semantic tokens above; the ramps exist so anything new (a preview, an
+empty state, a swatch card) can be reasoned about consistently.
+
+| Step | Light — name   | Hex       | Dark — name       | Hex       |
+| ---- | -------------- | --------- | ----------------- | --------- |
+| 50   | Warm Paper     | `#F6F5F2` | Carbon Canvas     | `#0C0C0D` |
+| 100  | Alabaster      | `#EFECE6` | Obsidian Surface  | `#141416` |
+| 200  | Stone Hairline | `#E2E0D8` | Elevated Slate    | `#1C1C1F` |
+| 300  | Muted Silver   | `#C7C5BC` | Hairline Rule     | `#26262A` |
+| 400  | Warm Gray      | `#9E9C93` | Border Muted      | `#38383E` |
+| 500  | Neutral Mid    | `#73716A` | Ash Dim           | `#5A5A62` |
+| 600  | Slate Graphite | `#52514C` | Pewter Secondary  | `#8A8A93` |
+| 700  | Deep Charcoal  | `#383734` | Silver Tertiary   | `#B8B8C0` |
+| 800  | Anodized Iron  | `#222220` | Chalk Off-White   | `#E2E2E7` |
+| 900  | Carbon Ink     | `#111110` | Pure Signal White | `#F4F4F6` |
+
+---
+
+## 3. Typography
+
+**Inter** for everything UI; **Geist Mono** for numeric and keycap readouts. No
+display serif. Optical features: `cv02`, `cv03`, `tnum` where numbers align.
+
+| Role                      | Spec                         | Implementation                            |
+| ------------------------- | ---------------------------- | ----------------------------------------- |
+| Canvas poster specimen    | 32px / 1.15 / −0.03em / 600  | `text-3xl font-semibold tracking-tight`   |
+| Section title             | 16px / 1.35 / −0.015em / 500 | `text-base font-medium`                   |
+| Body                      | 14px / 1.5 / 0 / 400         | `text-sm`                                 |
+| Inspector / control label | 12px / 1.4 / 0 / 400         | `text-xs`                                 |
+| Micro label (uppercase)   | 11px / 0.08em tracking / 500 | `text-[11px] uppercase tracking-[0.08em]` |
+| Numeric readout           | 11px mono, `tabular-nums`    | `font-mono text-[11px] tabular-nums`      |
+
+Rules:
+
+- Never scale a heading for decoration; 32px is the ceiling inside the product.
+- Uppercase is reserved for micro labels and only with letter-spacing.
+- Numbers in controls are right-aligned and tabular.
+
+---
+
+## 4. Shape, space and motion
+
+| Token          | Value | Applies to                                  |
+| -------------- | ----- | ------------------------------------------- |
+| Card radius    | 2px   | Canvas artifacts, swatches, thumbnails      |
+| Control radius | 4px   | Buttons, inputs, scrub fields, kbd          |
+| Segment radius | 5px   | Segmented control track (3px inner pill)    |
+| Panel radius   | 8px   | Floating toolbar, popovers, toasts          |
+| Hairline       | 1px   | All structural borders                      |
+| Spatial grid   | 8px   | Drag/resize snapping; 24px visible dot grid |
+| Control height | 28px  | Toolbar buttons, compact inputs             |
+| Bar height     | 40px  | Top bar / board header                      |
+
+Motion: 120–150ms, `ease`, and only `background-color`, `opacity`, `transform`,
+`box-shadow`. Nothing that triggers layout, no spring, no bounce.
+
+---
+
+## 5. Components
+
+**Buttons**
+
+- Primary: `background: textPrimary`, `color: surface`, 4px radius, 32px (bar) /
+  28px (compact), 12px label.
+- Secondary: `background: surfaceSubtle`, 1px `border`, `textPrimary`.
+- Ghost: transparent, `textSecondary`, no border; hover `surfaceActive`.
+- Icon button: 28×28, 4px radius, 16px icon, `textSecondary`; selected uses
+  `surfaceActive` background and `textPrimary` icon.
+
+**Segmented control**
+
+Track `surfaceSubtle` + 1px border, 5px radius, 0.5 (2px) padding. Active
+segment: `surface` background, `textPrimary`, 3px radius, 1px soft shadow.
+Inactive: transparent, `textSecondary`.
+
+**Scrub input (numeric)**
+
+28px tall, `surfaceSubtle`, 1px border (`selection` while dragging), 4px radius.
+Label on the left in `textMuted` with `cursor-ew-resize`; value right-aligned
+mono 11px. Dragging horizontally changes the value; a plain input click types it.
+
+**Toggle**
+
+Track 36×20px, fully rounded, `textPrimary` when on and `surfaceActive` when off;
+14px thumb in `surface`; 150ms transform.
+
+**Slider**
+
+1px track in `border`, `selection` thumb, value shown as mono tabular readout.
+
+**Keycap**
+
+`surfaceSubtle`, 1px `border`, 3px radius, mono 10px, `textPrimary`.
+
+**Card**
+
+`surface`, 1px `border`, 2px radius, `shadowCard`. Selected: border becomes
+`selection`; four 6px square handles on the corners, filled resize handle
+bottom-right; a mono `W × H` pill in `selection`/`surface` 6px below.
+
+**Floating toolbar**
+
+40px tall bar, 8px radius, `glass` + `backdrop-filter: blur(10px)`, 1px `border`,
+`shadowFloating`. Active tool: `textPrimary` background with `surface` icon.
+
+**Inspector**
+
+Fixed 260px column, `surface`, 1px left border, sections divided by hairlines,
+labels at 11–12px, values mono. No card-inside-card nesting.
+
+---
+
+## 6. What is deliberately not achromatic
+
+Collaborator identity colours (avatars, remote cursors) are **content**: they
+distinguish people, and mapping an avatar to a cursor matters more than palette
+purity. They are hash-derived, low-saturation tints over a hairline ring, and
+they are the only sanctioned colour in the chrome.
+
+---
+
+## 7. Implementation map
+
+### App (`apps/web`)
+
+`src/app/globals.css` defines the tokens as `--ds-*` on `:root` and overrides them
+under `:root[data-theme="dark"]`; `@theme inline` exposes them to Tailwind:
+
+| Token          | CSS var                | Tailwind                      |
+| -------------- | ---------------------- | ----------------------------- |
+| canvas         | `--ds-canvas`          | `bg-canvas`                   |
+| surface        | `--ds-surface`         | `bg-surface`                  |
+| surfaceSubtle  | `--ds-surface-subtle`  | `bg-surface-subtle`           |
+| surfaceActive  | `--ds-surface-active`  | `bg-surface-active`           |
+| glass          | `--ds-glass`           | `bg-glass`                    |
+| border         | `--ds-border`          | `border-line`                 |
+| borderStrong   | `--ds-border-strong`   | `border-line-strong`          |
+| textPrimary    | `--ds-text-primary`    | `text-ink`                    |
+| textSecondary  | `--ds-text-secondary`  | `text-secondary`              |
+| textMuted      | `--ds-text-muted`      | `text-muted`                  |
+| selection      | `--ds-selection`       | `bg-ink` / `border-selection` |
+| shadowCard     | `--ds-shadow-card`     | `shadow-card`                 |
+| shadowFloating | `--ds-shadow-floating` | `shadow-floating`             |
+| card radius    | —                      | `rounded-card` (2px)          |
+| control radius | —                      | `rounded-control` (4px)       |
+| panel radius   | —                      | `rounded-panel` (8px)         |
+
+Theme is switched by setting `data-theme="dark"` on `<html>`; `ThemeProvider`
+(`src/components/theme/theme-provider.tsx`) owns that, persists the choice to
+`localStorage`, and an inline script in `layout.tsx` applies it before first paint
+so there is no flash.
+
+### Canvas fork (`vendor/excalidraw/packages/excalidraw/qqdraw`)
+
+Excalidraw's chrome is driven by its own CSS variables, so the design tokens are
+mapped onto them in `qqdraw/theme.scss`:
+
+| Design token   | Excalidraw variable(s)                                                         |
+| -------------- | ------------------------------------------------------------------------------ |
+| canvas         | `viewBackgroundColor` passed by `excalidraw-stage.tsx`                         |
+| surface        | `--island-bg-color`, `--default-bg-color`, `--input-bg-color`                  |
+| surfaceSubtle  | `--color-surface-low`, `--color-surface-mid`, `--popup-secondary-bg-color`     |
+| surfaceActive  | `--color-surface-high`, `--button-hover-bg`                                    |
+| border         | `--default-border-color`, `--dialog-border-color`, `--qq-hairline`             |
+| borderStrong   | `--color-border-outline-variant`                                               |
+| textPrimary    | `--color-on-surface`, `--color-primary`, `--color-selection`, `--qq-active-bg` |
+| textSecondary  | `--qq-text-secondary` (our own chrome only; upstream has no equivalent)        |
+| textMuted      | `--color-muted`, `--keybinding-color`                                          |
+| card radius    | `--border-radius-md`                                                           |
+| control radius | `--border-radius-lg` / `--qq-radius-tool`                                      |
+| floating bar   | `.App-toolbar` (glass, 8px, `shadowFloating`)                                  |
+
+Icons live in `qqdraw/icons.tsx` on a 24px grid, stroke-only, 1.6 weight, round
+caps — the same restraint as the rest of the system. The fork's own rule is that
+`theme.scss` must stay the last CSS import in `index.tsx` (see
+[`fork.md`](./fork.md)).
+
+---
+
+## 8. Where the system lands in qqdraw
+
+The reference shell above is the vocabulary; qqdraw applies it to the surfaces it
+actually has. Nothing here re-implements the canvas — Excalidraw owns that — so
+the mapping is explicit:
+
+| System element               | qqdraw surface                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.              |
+| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.       |
+| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                    |
+| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill. |
+| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                 |
+| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).            |
+| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                 |
+| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                              |
+
+Things the reference mockup has that qqdraw deliberately does **not** rebuild:
+its own canvas engine, its own layer list, and its own zoom HUD. Excalidraw
+provides equivalents; duplicating them would put two canvases in one product.
+
+---
+
+## 9. Don't
+
+- Don't introduce an accent hue "just for the active state".
+- Don't use 8px radii on controls, or pills for buttons that aren't toggles.
+- Don't add shadows to inline/static elements.
+- Don't animate layout properties, and don't exceed 150ms.
+- Don't put colour behind text or in status dots; use `textSecondary` and words.
+- Don't nest a bordered card inside another bordered card.

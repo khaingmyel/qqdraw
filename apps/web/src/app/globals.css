@@ -1,55 +1,117 @@
 @import "tailwindcss";
 
-@theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+/*
+ * qqdraw design system — see docs/design-system.md.
+ *
+ * Tokens are declared once as `--ds-*` and re-pointed in dark mode. Tailwind's
+ * `@theme inline` maps them to utilities, so a theme switch is one attribute on
+ * <html> and nothing re-renders.
+ */
+:root {
+  --ds-canvas: #f5f5f3;
+  --ds-surface: #ffffff;
+  --ds-surface-subtle: #f9f9f8;
+  --ds-surface-active: #efefed;
+  --ds-glass: rgb(255 255 255 / 0.88);
+  --ds-border: #e4e4e0;
+  --ds-border-strong: #d0d0cb;
+  --ds-selection: #111111;
+  --ds-text-primary: #111111;
+  --ds-text-secondary: #63635e;
+  --ds-text-muted: #94948e;
+  --ds-grid-dot: #d6d6d1;
+  --ds-grid-line: #eaeae6;
+  --ds-shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.03);
+  --ds-shadow-floating:
+    0 4px 20px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.04);
 
-  --color-paper: #f4f1ea;
-  --color-surface: #fbf9f4;
-  --color-ink: #1b1917;
-  --color-muted: #6f6a61;
-  --color-line: #e2dccf;
-  --color-accent: #c8452f;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --ds-canvas: #0c0c0d;
+  --ds-surface: #141416;
+  --ds-surface-subtle: #1b1b1e;
+  --ds-surface-active: #242428;
+  --ds-glass: rgb(20 20 22 / 0.88);
+  --ds-border: #262629;
+  --ds-border-strong: #38383d;
+  --ds-selection: #f4f4f6;
+  --ds-text-primary: #f4f4f6;
+  --ds-text-secondary: #9a9aa1;
+  --ds-text-muted: #636369;
+  --ds-grid-dot: #28282c;
+  --ds-grid-line: #19191c;
+  --ds-shadow-card:
+    0 4px 16px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --ds-shadow-floating:
+    0 8px 30px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.06);
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --color-canvas: var(--ds-canvas);
+  --color-surface: var(--ds-surface);
+  --color-surface-subtle: var(--ds-surface-subtle);
+  --color-surface-active: var(--ds-surface-active);
+  --color-glass: var(--ds-glass);
+  --color-line: var(--ds-border);
+  --color-line-strong: var(--ds-border-strong);
+  --color-ink: var(--ds-text-primary);
+  --color-secondary: var(--ds-text-secondary);
+  --color-muted: var(--ds-text-muted);
+  --color-selection: var(--ds-selection);
+
+  --radius-card: 2px;
+  --radius-control: 4px;
+  --radius-panel: 8px;
+
+  --shadow-card: var(--ds-shadow-card);
+  --shadow-floating: var(--ds-shadow-floating);
 }
 
 @layer base {
   html {
-    color-scheme: light;
+    font-feature-settings: "cv02", "cv03", "tnum";
   }
 
   body {
-    background-color: var(--color-paper);
-    color: var(--color-ink);
+    background-color: var(--ds-canvas);
+    color: var(--ds-text-primary);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
   ::selection {
-    background-color: #f2c6ba;
-    color: var(--color-ink);
+    background-color: var(--ds-selection);
+    color: var(--ds-surface);
   }
 
   :focus-visible {
-    outline: 2px solid rgb(27 25 23 / 0.35);
+    outline: 2px solid color-mix(in srgb, var(--ds-selection) 35%, transparent);
     outline-offset: 2px;
   }
 }
 
-/* A faint dot grid, the visual equivalent of a pinboard. */
-.paper-grid {
+/* 24px spatial grid, the visual equivalent of a pinboard. */
+.grid-surface {
   background-image: radial-gradient(
     circle at 1px 1px,
-    rgb(27 25 23 / 0.07) 1px,
+    var(--ds-grid-dot) 1px,
     transparent 0
   );
-  background-size: 22px 22px;
+  background-size: 24px 24px;
 }
 
-/* Keep Excalidraw's inputs on the app's sans stack instead of its bundled
-   fallbacks. */
-.excalidraw .excalidraw-textarea__content,
-.excalidraw input,
-.excalidraw button {
-  font-family: var(--font-sans);
+/*
+ * Keep the canvas chrome on the app's stack. The fork defines its own
+ * `--ui-font`; pointing it here means Inter wins without patching the fork and
+ * the editor's text tool matches the rest of the product.
+ */
+.excalidraw {
+  --ui-font: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }

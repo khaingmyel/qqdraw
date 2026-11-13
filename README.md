@@ -19,6 +19,10 @@ We ship our own canvas: the Excalidraw repo is vendored in `vendor/excalidraw`
 and built into `packages/canvas`, which the web app depends on. See
 [docs/fork.md](docs/fork.md) for the workflow, decisions and merge runbook.
 
+The interface — app shell and canvas chrome alike — follows one achromatic
+design system: hairlines, paper/carbon surfaces, 4px controls. It is specified
+in [docs/design-system.md](docs/design-system.md).
+
 ---
 
 ## Quickstart
@@ -83,6 +87,7 @@ packages/
 scripts/
   canvas.ts             fork build → packages/canvas bridge (build + watch)
 docs/
+  design-system.md      tokens, typography, components, implementation map
   fork.md               fork operations, decisions, merge runbook
 vendor/
   excalidraw/           our fork (its own git repo and yarn toolchain)

@@ -23,6 +23,17 @@ import {
   type SceneFile,
 } from "@qqdraw/shared";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useTheme } from "@/components/theme/theme-provider";
+
+/**
+ * Canvas surface and default ink per mode, mirrored from docs/design-system.md
+ * (`canvas` and `textPrimary`). The chrome tokens themselves live in the fork's
+ * `qqdraw/theme.scss`; only the scene background is passed from here.
+ */
+const SCENE_COLORS = {
+  light: { background: "#f5f5f3", stroke: "#111111" },
+  dark: { background: "#0c0c0d", stroke: "#f4f4f6" },
+} as const;
 
 export type CollaboratorView = {
   userId: string;
@@ -62,6 +73,8 @@ const SEND_COALESCE_MS = 40;
  * rest of the app never has to know about Excalidraw internals.
  */
 export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
+  const { mode } = useTheme();
+  const sceneColors = SCENE_COLORS[mode];
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
 
   /** Element id → version signature that the server is known to have. */
@@ -369,6 +382,18 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   }, []);
 
   useEffect(() => {
+    // The background is scene state, not a CSS token, so it has to be pushed
+    // explicitly when the appearance changes. NEVER keeps it out of undo.
+    const api = apiRef.current;
+    if (!api) return;
+
+    api.updateScene({
+      appState: { viewBackgroundColor: sceneColors.background },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }, [sceneColors.background]);
+
+  useEffect(() => {
     return () => {
       if (sendTimerRef.current !== null) {
         window.clearTimeout(sendTimerRef.current);
@@ -384,11 +409,11 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       <Excalidraw
         excalidrawAPI={attachApi}
         isCollaborating
-        theme="light"
+        theme={mode}
         initialData={{
           appState: {
-            viewBackgroundColor: "#fbfaf7",
-            currentItemStrokeColor: "#1b1917",
+            viewBackgroundColor: sceneColors.background,
+            currentItemStrokeColor: sceneColors.stroke,
           },
         }}
         onChange={handleChange}

@@ -4,6 +4,7 @@ import {
   BoardGrid,
   BoardGridSkeleton,
 } from "@/components/gallery/board-grid";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { serverApi } from "@/lib/api";
 
 async function Boards() {
@@ -13,31 +14,54 @@ async function Boards() {
 
 export default function HomePage() {
   return (
-    <div className="paper-grid min-h-dvh">
-      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-14 sm:px-8">
-        <header className="flex items-start justify-between gap-6 pt-10 pb-8 sm:pt-16">
-          <div>
-            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
-              <span className="size-1.5 rounded-full bg-emerald-600" />
-              Multiplayer
-            </p>
-            <h1 className="font-display text-5xl leading-none tracking-tight sm:text-6xl">
-              qqdraw
-            </h1>
-            <p className="mt-4 max-w-md text-pretty text-sm leading-relaxed text-muted">
-              A shared mood board. Pin references, screenshots and scribbles to
-              a canvas, and watch everyone&rsquo;s cursors move in realtime.
-            </p>
+    <div className="grid-surface min-h-dvh bg-canvas">
+      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-10 sm:px-8">
+        <header className="flex h-10 items-center justify-between border-b border-line">
+          <div className="flex items-center gap-2 text-xs text-secondary">
+            <span className="grid size-4 place-items-center rounded-card bg-ink text-[10px] font-medium text-surface">
+              Q
+            </span>
+            <span>Workspace</span>
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-muted"
+              aria-hidden="true"
+            >
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+            <span className="font-medium text-ink">Boards</span>
           </div>
+
+          <ThemeToggle />
         </header>
+
+        <section className="max-w-xl pt-12">
+          <h1 className="text-3xl leading-tight font-semibold tracking-tight">
+            qqdraw
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-secondary">
+            A shared mood board. Pin references, screenshots and scribbles to a
+            canvas, and watch everyone&rsquo;s cursors move in realtime.
+          </p>
+        </section>
 
         <CreateBoardForm />
 
         <section className="mt-12">
-          <div className="mb-4 flex items-baseline justify-between">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
-              Your boards
+          <div className="mb-4 flex items-baseline justify-between border-b border-line pb-2">
+            <h2 className="text-[11px] font-medium tracking-[0.08em] text-secondary uppercase">
+              Boards
             </h2>
+            <span className="font-mono text-[11px] tabular-nums text-muted">
+              saved live
+            </span>
           </div>
 
           <Suspense fallback={<BoardGridSkeleton />}>
@@ -45,7 +69,7 @@ export default function HomePage() {
           </Suspense>
         </section>
 
-        <footer className="mt-auto pt-14 text-xs leading-relaxed text-muted">
+        <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
           Boards are unlisted but public: anyone with the link can join and edit.
           Everything is saved to Postgres as you draw.
         </footer>

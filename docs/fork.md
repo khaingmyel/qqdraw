@@ -136,11 +136,16 @@ All canvas visual divergence — icons, palette, chrome — lives in one folder,
 `vendor/excalidraw/packages/excalidraw/qqdraw/`. Upstream files are left alone so
 merges stay mechanical.
 
-| File         | Role                                                                                                                                                       |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `icons.tsx`  | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`. |
-| `theme.scss` | Brand tokens (paper/ink/clay), toolbar and island styling, dark variants. Imported **last** from `index.tsx`.                                              |
-| `logo.tsx`   | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                               |
+| File         | Role                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `icons.tsx`  | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`.         |
+| `theme.scss` | Achromatic design tokens mapped onto Excalidraw's CSS variables, glass 8px toolbar, 4px controls, dark (Carbon Dark) variants. Imported **last** from `index.tsx`. |
+| `logo.tsx`   | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                                       |
+
+The tokens themselves are specified in
+[`design-system.md`](./design-system.md) §7 — this file only maps them onto
+Excalidraw's variables, so changing the palette means editing `theme.scss` and
+`apps/web/src/app/globals.css` together.
 
 Two rules that are easy to break silently:
 
@@ -151,9 +156,9 @@ Two rules that are easy to break silently:
    outranks the plain `.excalidraw` block, so a light-only token edit does not
    carry over.
 
-To change the accent, edit the tokens at the top of `theme.scss`; to add a tool
-icon, add it to `icons.tsx` with the shared `qqIconProps` and wire it in
-`shapes.tsx`.
+To change the palette, edit the tokens at the top of `theme.scss` and the
+matching `--ds-*` values in `apps/web/src/app/globals.css`. To add a tool icon,
+add it to `icons.tsx` with the shared `qqIconProps` and wire it in `shapes.tsx`.
 
 ---
 
