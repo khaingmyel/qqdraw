@@ -143,3 +143,106 @@ describe("Room agent turn", () => {
     }
   });
 });
+
+describe("Room file ceiling", () => {
+  const image = (
+    id: string,
+    fileId: string,
+    deleted = false,
+    version = 1,
+  ): SceneElement => ({
+    id,
+    type: "image",
+    version,
+    versionNonce: 1,
+    fileId,
+    ...(deleted ? { isDeleted: true } : {}),
+  });
+
+  /** A file whose bytes are `size` long; only the length matters here. */
+  const file = (id: string, size: number) => ({
+    id,
+    mimeType: "image/png",
+    dataURL: `data:image/png;base64,${Buffer.alloc(size).toString("base64")}`,
+    created: 1,
+  });
+
+  test("accepts what fits and refuses what does not", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxFileBytes: 10 },
+    );
+
+    const intake = subject.registerFiles([file("a", 6), file("b", 6)]);
+
+    expect(intake.accepted.map((entry) => entry.id)).toEqual(["a"]);
+    expect(intake.refused.map((entry) => entry.id)).toEqual(["b"]);
+    expect(subject.fileList.map((entry) => entry.id)).toEqual(["a"]);
+  });
+
+  test("a file already held costs nothing, so a retry is not refused", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxFileBytes: 10 },
+    );
+
+    subject.registerFiles([file("a", 10)]);
+    const again = subject.registerFiles([file("a", 10)]);
+
+    expect(again.accepted).toHaveLength(0);
+    expect(again.refused).toHaveLength(0);
+  });
+
+  test("deleting the image frees the bytes it was holding", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxFileBytes: 10, fileGraceMs: 0 },
+    );
+
+    subject.registerFiles([file("a", 10)]);
+    subject.applyElements([image("img", "a")]);
+    expect(subject.registerFiles([file("b", 10)]).refused).toHaveLength(1);
+
+    // A tombstone is a deletion that already won, so its file stops counting.
+    // It carries a newer version, as a real deletion does.
+    subject.applyElements([image("img", "a", true, 2)]);
+
+    expect(subject.registerFiles([file("b", 10)]).accepted).toHaveLength(1);
+  });
+
+  test("a fresh file is not called orphaned before its element arrives", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxFileBytes: 10 },
+    );
+
+    // No element yet, and it is still inside the grace window: it stays.
+    subject.registerFiles([file("a", 10)]);
+
+    expect(subject.fileList).toHaveLength(1);
+    expect(subject.registerFiles([file("b", 1)]).refused).toHaveLength(1);
+  });
+
+  test("files loaded from the database count towards the ceiling", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      {
+        elements: [image("img", "a")],
+        files: [file("a", 8)],
+        fileSizes: { a: 8 },
+      },
+      { maxFileBytes: 10 },
+    );
+
+    expect(subject.registerFiles([file("b", 3)]).refused).toHaveLength(1);
+  });
+});

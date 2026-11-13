@@ -9,7 +9,7 @@ import type {
   SceneFile,
 } from "@qqdraw/shared";
 import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
-import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { hashToken } from "../auth/session.ts";
 import { db } from "../db/index.ts";
@@ -20,9 +20,13 @@ import {
   boardMembers,
   boards,
   users,
+  type BoardFileRow,
   type BoardRow,
 } from "../db/schema.ts";
 import { env } from "../env.ts";
+import { decodeDataUrl, dataUrlByteLength, toDataUrl } from "../files/data-url.ts";
+import { fileStore } from "../files/index.ts";
+import { referencedFileIds } from "../files/references.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -427,17 +431,44 @@ export async function updateBoard(
 export async function deleteBoard(id: string): Promise<boolean> {
   if (!isUuid(id)) return false;
 
+  // Blobs are named by content and shared across boards, so note which ones
+  // this board used before its rows cascade away, then collect the ones nothing
+  // else names.
+  const shas = await db
+    .selectDistinct({ sha256: boardFiles.sha256 })
+    .from(boardFiles)
+    .where(eq(boardFiles.boardId, id));
+
   const rows = await db
     .delete(boards)
     .where(eq(boards.id, id))
     .returning({ id: boards.id });
 
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+
+  for (const row of shas) {
+    if (row.sha256) await removeBlobIfUnreferenced(row.sha256);
+  }
+
+  return true;
+}
+
+/** Deletes a blob only once no row names it: dedupe means it may have siblings. */
+async function removeBlobIfUnreferenced(sha256: string): Promise<void> {
+  const [stillNamed] = await db
+    .select({ id: boardFiles.id })
+    .from(boardFiles)
+    .where(eq(boardFiles.sha256, sha256))
+    .limit(1);
+
+  if (!stillNamed) await fileStore.remove(sha256);
 }
 
 export async function loadScene(boardId: string): Promise<{
   elements: SceneElement[];
   files: SceneFile[];
+  /** Decoded size of each file, for the room's quota. */
+  fileSizes: Record<string, number>;
 } | null> {
   if (!isUuid(boardId)) return null;
 
@@ -453,16 +484,119 @@ export async function loadScene(boardId: string): Promise<{
     .from(boardFiles)
     .where(eq(boardFiles.boardId, boardId));
 
+  // One disk read per file, in parallel: a board's welcome is only as slow as
+  // its slowest image, not the sum of them.
+  const files = await Promise.all(fileRows.map(fileFromRow));
+  const fileSizes: Record<string, number> = {};
+
+  files.forEach((file, index) => {
+    if (!file) return;
+    const row = fileRows[index]!;
+    fileSizes[file.id] = row.sizeBytes ?? dataUrlByteLength(file.dataURL);
+  });
+
   return {
     elements: board.elements,
-    files: fileRows.map((file) => ({
-      id: file.id,
-      mimeType: file.mimeType,
-      dataURL: file.dataUrl,
-      created: file.createdAt.getTime(),
-      version: file.version === null ? undefined : Number(file.version),
-    })),
+    files: files.filter((file): file is SceneFile => file !== null),
+    fileSizes,
   };
+}
+
+/**
+ * Drops file rows the scene no longer references.
+ *
+ * Storage should follow the canvas, not its history. Deleting an image leaves
+ * its row behind, and a row is what keeps a blob alive — so without this a
+ * board only ever grows. Reconcile once the scene has settled (room eviction,
+ * or `repair:files`), and the bytes on disk are what is on the board now.
+ *
+ * Safe to be aggressive: the client re-sends a file the server is missing when
+ * an element still points at it, so a wrong call costs a re-upload, never a
+ * blank image.
+ */
+export async function reconcileBoardFiles(
+  boardId: string,
+  elements: readonly SceneElement[],
+): Promise<{ removed: number; bytes: number }> {
+  const referenced = referencedFileIds(elements);
+
+  const rows = await db
+    .select()
+    .from(boardFiles)
+    .where(eq(boardFiles.boardId, boardId));
+
+  const stale = rows.filter((row) => !referenced.has(row.id));
+  if (stale.length === 0) return { removed: 0, bytes: 0 };
+
+  await db
+    .delete(boardFiles)
+    .where(
+      and(
+        eq(boardFiles.boardId, boardId),
+        inArray(
+          boardFiles.id,
+          stale.map((row) => row.id),
+        ),
+      ),
+    );
+
+  let bytes = 0;
+  for (const row of stale) {
+    bytes += row.sizeBytes ?? 0;
+    if (row.sha256) await removeBlobIfUnreferenced(row.sha256);
+  }
+
+  return { removed: stale.length, bytes };
+}
+
+/**
+ * Rebuilds one row's data URL, adopting a pre-blob-store row on the way.
+ *
+ * A file whose bytes cannot be found is dropped rather than failing the load:
+ * one missing image should cost one image, not the whole board.
+ */
+async function fileFromRow(row: BoardFileRow): Promise<SceneFile | null> {
+  const meta = {
+    id: row.id,
+    mimeType: row.mimeType,
+    created: row.createdAt.getTime(),
+    version: row.version === null ? undefined : Number(row.version),
+  };
+
+  if (row.sha256) {
+    const bytes = await fileStore.read(row.sha256);
+    if (!bytes) {
+      console.error(
+        `[files] blob ${row.sha256} for board ${row.boardId}/${row.id} is missing`,
+      );
+      return null;
+    }
+    return { ...meta, dataURL: toDataUrl(row.mimeType, bytes) };
+  }
+
+  // Legacy row: the bytes are still in the table. Hand them back as they are and
+  // move them to the store in the background, so this happens once per file.
+  if (!row.dataUrl) return null;
+
+  const decoded = decodeDataUrl(row.dataUrl);
+  if (decoded) void adoptFile(row, decoded.bytes);
+
+  return { ...meta, dataURL: row.dataUrl };
+}
+
+async function adoptFile(row: BoardFileRow, bytes: Uint8Array): Promise<void> {
+  try {
+    const blob = await fileStore.put(bytes);
+    await db
+      .update(boardFiles)
+      .set({ sha256: blob.sha256, sizeBytes: blob.sizeBytes, dataUrl: null })
+      .where(and(eq(boardFiles.boardId, row.boardId), eq(boardFiles.id, row.id)));
+  } catch (error) {
+    console.error(
+      `[files] could not adopt board ${row.boardId}/${row.id}`,
+      error,
+    );
+  }
 }
 
 export async function saveScene(
@@ -481,18 +615,33 @@ export async function saveFiles(
 ): Promise<void> {
   if (files.length === 0) return;
 
-  await db
-    .insert(boardFiles)
-    .values(
-      files.map((file) => ({
-        id: file.id,
-        boardId,
-        mimeType: file.mimeType,
-        dataUrl: file.dataURL,
-        version: file.version === undefined ? null : String(file.version),
-      })),
-    )
-    .onConflictDoNothing();
+  const rows: (typeof boardFiles.$inferInsert)[] = [];
+
+  for (const file of files) {
+    const decoded = decodeDataUrl(file.dataURL);
+    if (!decoded) {
+      // Refusing here keeps the row honest: a row names a blob, so a row
+      // without bytes would be a picture that never renders.
+      console.error(`[files] board ${boardId} sent ${file.id} without a data URL`);
+      continue;
+    }
+
+    // Bytes first, row second: a blob nobody names is collectable, while a row
+    // with no blob would read as a broken image.
+    const blob = await fileStore.put(decoded.bytes);
+    rows.push({
+      id: file.id,
+      boardId,
+      mimeType: file.mimeType,
+      sha256: blob.sha256,
+      sizeBytes: blob.sizeBytes,
+      version: file.version === undefined ? null : String(file.version),
+    });
+  }
+
+  if (rows.length === 0) return;
+
+  await db.insert(boardFiles).values(rows).onConflictDoNothing();
 }
 
 export async function listFileIds(boardId: string): Promise<string[]> {

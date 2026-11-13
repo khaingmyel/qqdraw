@@ -36,6 +36,7 @@ import {
   type ElementBox,
 } from "@/lib/collab/element-motion";
 import { ScrollMotion } from "@/lib/collab/viewport-motion";
+import { shrinkImage } from "@/lib/images/shrink";
 import { readStoredLibrary, writeStoredLibrary } from "@/lib/library-storage";
 import {
   readStoredCanvasGrid,
@@ -267,12 +268,21 @@ export function ExcalidrawStage({
     [flushElementBatch],
   );
 
+  /**
+   * Sends the files behind image elements the server has not seen.
+   *
+   * The bytes are shrunk on the way out: a board's images travel to every
+   * joiner and are stored for as long as the board lives, so sending the
+   * original paste is how a collection grows to hundreds of megabytes. A
+   * cropped image is sent untouched, because Excalidraw records the crop against
+   * the image's natural size and re-encoding would move the window it shows.
+   */
   const sendMissingFiles = useCallback(
-    (
+    async (
       elements: readonly OrderedExcalidrawElement[],
       files: BinaryFiles,
     ) => {
-      const missing: SceneFile[] = [];
+      const pending: { file: SceneFile; cropped: boolean }[] = [];
 
       for (const element of elements) {
         if (element.type !== "image" || !element.fileId) continue;
@@ -281,17 +291,32 @@ export function ExcalidrawStage({
         const file = files[element.fileId];
         if (!file) continue;
 
+        // Claim it before awaiting the encode, so a scan that runs while this
+        // one is in flight does not send the same bytes twice.
         sentFilesRef.current.add(element.fileId);
-        missing.push({
-          id: file.id,
-          mimeType: file.mimeType,
-          dataURL: file.dataURL,
-          created: file.created,
-          version: file.version,
+        pending.push({
+          file: {
+            id: file.id,
+            mimeType: file.mimeType,
+            dataURL: file.dataURL,
+            created: file.created,
+            version: file.version,
+          },
+          cropped: Boolean(element.crop),
         });
       }
 
-      if (missing.length > 0) transportRef.current.sendFiles(missing);
+      if (pending.length === 0) return;
+
+      const prepared = await Promise.all(
+        pending.map(async ({ file, cropped }) => {
+          if (cropped) return file;
+          const shrunk = await shrinkImage(file);
+          return { ...file, mimeType: shrunk.mimeType, dataURL: shrunk.dataURL };
+        }),
+      );
+
+      transportRef.current.sendFiles(prepared);
     },
     [],
   );
@@ -316,7 +341,7 @@ export function ExcalidrawStage({
       }
 
       if (changed.length > 0) queueElements(changed);
-      sendMissingFiles(elements, files);
+      void sendMissingFiles(elements, files);
     },
     [queueElements, sendMissingFiles],
   );

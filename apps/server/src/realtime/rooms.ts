@@ -11,9 +11,17 @@ import {
   type SceneFile,
   type ServerMessage,
 } from "@qqdraw/shared";
-import { getBoard, loadScene, saveFiles, saveScene } from "../boards/service.ts";
+import {
+  getBoard,
+  loadScene,
+  reconcileBoardFiles,
+  saveFiles,
+  saveScene,
+} from "../boards/service.ts";
 import { renderableElements } from "../boards/renderable.ts";
 import { env } from "../env.ts";
+import { dataUrlByteLength } from "../files/data-url.ts";
+import { referencedFileIds } from "../files/references.ts";
 
 export type Member = {
   socketId: string;
@@ -29,7 +37,16 @@ export type Member = {
 };
 
 /**
- * In-memory authority for one board.
+ * How long a file must have been here before it can be called unreferenced.
+ *
+ * Files arrive in their own message, so for a moment a file has no element
+ * pointing at it yet. Anything younger than this is left alone.
+ */
+const FILE_GRACE_MS = 60_000;
+
+export type FileIntake = { accepted: SceneFile[]; refused: SceneFile[] };
+
+/**
  *
  * Elements are merged with Excalidraw's own last-write-wins rule
  * (`version`, then lowest `versionNonce`), so the server and every client
@@ -41,6 +58,13 @@ export class Room {
 
   private readonly elements = new Map<string, SceneElement>();
   private readonly files = new Map<string, SceneFile>();
+  /** Decoded size per file, so the board's total is arithmetic, not a scan. */
+  private readonly fileSizes = new Map<string, number>();
+  /** When each file arrived; a file is not orphaned while it is this new. */
+  private readonly fileReceivedAt = new Map<string, number>();
+  private fileBytes = 0;
+  private readonly maxFileBytes: number;
+  private readonly fileGraceMs: number;
   private readonly members = new Map<string, Member>();
 
   private dirty = false;
@@ -60,10 +84,17 @@ export class Room {
   constructor(
     boardId: string,
     title: string,
-    scene: { elements: SceneElement[]; files: SceneFile[] },
+    scene: {
+      elements: SceneElement[];
+      files: SceneFile[];
+      fileSizes?: Record<string, number>;
+    },
+    options: { maxFileBytes?: number; fileGraceMs?: number } = {},
   ) {
     this.boardId = boardId;
     this.currentTitle = title;
+    this.maxFileBytes = options.maxFileBytes ?? env.maxBoardFileBytes;
+    this.fileGraceMs = options.fileGraceMs ?? FILE_GRACE_MS;
     // A stored element the canvas cannot render would take the whole board down
     // when it is next painted, so it stops here rather than at the renderer.
     for (const element of renderableElements(scene.elements)) {
@@ -71,6 +102,12 @@ export class Room {
     }
     for (const file of scene.files) {
       this.files.set(file.id, file);
+      const sizeBytes =
+        scene.fileSizes?.[file.id] ?? dataUrlByteLength(file.dataURL);
+      this.fileSizes.set(file.id, sizeBytes);
+      this.fileBytes += sizeBytes;
+      // Stored files are old by definition.
+      this.fileReceivedAt.set(file.id, 0);
     }
   }
 
@@ -233,19 +270,67 @@ export class Room {
     return result;
   }
 
-  registerFiles(files: readonly SceneFile[]): SceneFile[] {
-    const fresh = files.filter((file) => !this.files.has(file.id));
-    if (fresh.length === 0) return [];
+  /**
+   * Takes a batch of files, up to the board's image ceiling.
+   *
+   * The ceiling is the board's stored bytes, not a per-file size: a thousand
+   * images is the same problem as one enormous one, and only a total bounds a
+   * collection. A file that does not fit is refused whole — half a picture is
+   * not a picture — and the caller tells its author why.
+   */
+  registerFiles(files: readonly SceneFile[]): FileIntake {
+    this.releaseUnreferencedFiles();
 
-    for (const file of fresh) {
+    const accepted: SceneFile[] = [];
+    const refused: SceneFile[] = [];
+
+    for (const file of files) {
+      if (this.files.has(file.id)) continue;
+
+      const sizeBytes = dataUrlByteLength(file.dataURL);
+      if (this.fileBytes + sizeBytes > this.maxFileBytes) {
+        refused.push(file);
+        continue;
+      }
+
       this.files.set(file.id, file);
+      this.fileSizes.set(file.id, sizeBytes);
+      this.fileReceivedAt.set(file.id, Date.now());
+      this.fileBytes += sizeBytes;
+      accepted.push(file);
     }
 
-    void saveFiles(this.boardId, fresh).catch((error) => {
-      console.error(`[room ${this.boardId}] failed to persist files`, error);
-    });
+    if (accepted.length > 0) {
+      void saveFiles(this.boardId, accepted).catch((error) => {
+        console.error(`[room ${this.boardId}] failed to persist files`, error);
+      });
+    }
 
-    return fresh;
+    return { accepted, refused };
+  }
+
+  /**
+   * Forgets files nothing on the canvas points at any more.
+   *
+   * This is what makes deleting an image free space: the bytes stop counting
+   * against the ceiling as soon as the deletion is seen, and the rows and blobs
+   * themselves are collected when the room is evicted. Called from `registerFiles`
+   * rather than every element batch, because files arrive rarely and the scene
+   * can change constantly.
+   */
+  private releaseUnreferencedFiles(): void {
+    const referenced = referencedFileIds([...this.elements.values()]);
+    const now = Date.now();
+
+    for (const [id, sizeBytes] of this.fileSizes) {
+      if (referenced.has(id)) continue;
+      if (now - (this.fileReceivedAt.get(id) ?? 0) < this.fileGraceMs) continue;
+
+      this.files.delete(id);
+      this.fileSizes.delete(id);
+      this.fileReceivedAt.delete(id);
+      this.fileBytes -= sizeBytes;
+    }
   }
 
   updatePresence(socketId: string, presence: PresenceState): Member | null {
@@ -387,6 +472,12 @@ export class RoomRegistry {
     // a stale snapshot in between.
     await room.flush();
     if (!room.isEmpty) return;
+
+    // Nobody is watching and the scene is settled, so this is the one moment it
+    // is safe to make the file rows match the canvas.
+    await reconcileBoardFiles(boardId, room.elementList).catch((error) => {
+      console.error(`[room ${boardId}] failed to reconcile files`, error);
+    });
 
     this.rooms.delete(boardId);
   }

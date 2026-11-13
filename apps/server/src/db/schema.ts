@@ -186,6 +186,15 @@ export const boardBans = pgTable(
   ],
 );
 
+/**
+ * Uploaded images and other binary files, by the Excalidraw file id.
+ *
+ * The bytes are not here. They live in the deployment's content-addressed blob
+ * store (`FILES_DIR`), and this row is the metadata that names them: `sha256`
+ * picks the blob, `mime_type` rebuilds the data URL, and `size_bytes` makes
+ * storage reportable without touching the disk. Equal images share one blob,
+ * which is also what lets a reaper collect a blob once no row names it.
+ */
 export const boardFiles = pgTable(
   "board_files",
   {
@@ -194,7 +203,14 @@ export const boardFiles = pgTable(
       .notNull()
       .references(() => boards.id, { onDelete: "cascade" }),
     mimeType: text("mime_type").notNull(),
-    dataUrl: text("data_url").notNull(),
+    sha256: text("sha256"),
+    sizeBytes: integer("size_bytes"),
+    /**
+     * Where the bytes were kept before the blob store existed. Rows created
+     * since leave it null; a row that still carries it is adopted on first read
+     * (see `loadScene`), so an upgraded database heals as boards are opened.
+     */
+    dataUrl: text("data_url"),
     version: text("version"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -203,6 +219,8 @@ export const boardFiles = pgTable(
   (table) => [
     primaryKey({ columns: [table.boardId, table.id] }),
     index("board_files_board_id_idx").on(table.boardId),
+    // The reaper asks "does anything still name this blob?"; so does dedupe.
+    index("board_files_sha256_idx").on(table.sha256),
   ],
 );
 

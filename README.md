@@ -354,9 +354,20 @@ follower sampled on every animation frame):
 | frames that did not move     | 82 %               | 21 %  |
 | largest single step          | 12.6 map px        | 4.8   |
 
-**Images.** Binary files are sent once per file id, stored in `board_files`, and
-replayed to late joiners in the welcome payload. Reconnects re-send only files
-the server is not known to have.
+**Images.** Binary files are sent once per file id and replayed to late joiners in
+the welcome payload; reconnects re-send only files the server is not known to
+have. The bytes are not in Postgres: `board_files` keeps the metadata, and the
+bytes are a content-addressed blob under `FILES_DIR` (`apps/server/.files` by
+default), named by their SHA-256. Two uploads of the same picture cost one file.
+
+Three things bound what a board keeps. The browser shrinks an image before it is
+sent (2048 px longest edge, WebP, unless it is cropped or already small), so a
+phone photo costs kilobytes rather than megabytes. Each board has a total ceiling
+(`MAX_BOARD_FILE_BYTES`, 100 MB by default); a file that would cross it is refused
+and its author is told. And storage follows the canvas: when a room is evicted,
+the files no element points at are dropped, row and blob together, and
+`bun run --cwd apps/server repair:files` does the same for boards nobody has
+opened.
 
 **Persistence.** Elements are flushed to `boards.elements` (jsonb) about 1.5 s
 after the last edit, on room eviction, and on SIGINT/SIGTERM. Rooms live in
@@ -713,9 +724,14 @@ These are the obvious next steps, none of them blocked by the current design:
 - **Horizontal scaling.** Rooms are in-process. To run more than one replica,
   relay room messages through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) and
   keep the same merge logic per room.
-- **Blob storage.** Files are stored as base64 data URLs in `board_files`. Fine
-  for mood boards of a few dozen images; move them to S3/R2 and serve signed
-  URLs for anything bigger.
+- **Blob storage.** Bytes are on the API host's disk, content-addressed, with
+  Postgres holding only metadata. That is enough for one deployment; a
+  multi-replica one wants S3/R2 behind the same store interface
+  (`createFileStore`), so the plan stays a swap rather than a migration.
+- **Delivery.** The welcome payload still carries every image as a data URL, so
+  a joiner downloads the whole board before the first paint. Serving
+  `/boards/:id/files/:file` instead — metadata over the socket, bytes over HTTP —
+  is the next step if join weight becomes the problem.
 - **Thumbnails.** Gallery cards show metadata only. To add previews, run
   `exportToBlob` on save (or in a worker) and store the result alongside the
   board.

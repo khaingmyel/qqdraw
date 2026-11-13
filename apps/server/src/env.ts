@@ -204,6 +204,17 @@ if (!Number.isFinite(rawAdminSessionTtlHours) || rawAdminSessionTtlHours <= 0) {
   );
 }
 
+/**
+ * Where uploaded bytes live. Postgres keeps the metadata (`board_files`); the
+ * bytes themselves are content-addressed blobs, so a board's row stays small and
+ * a dump does not carry every screenshot. Defaults to `apps/server/.files` so a
+ * checkout works unconfigured; `FILES_DIR` points a deployment at a volume that
+ * outlives the process.
+ */
+const filesDir = resolve(
+  process.env.FILES_DIR ?? fileURLToPath(new URL("../.files", import.meta.url)),
+);
+
 export const env = {
   port,
   databaseUrl:
@@ -298,4 +309,20 @@ export const env = {
    */
   roomIdleMs: Number(process.env.ROOM_IDLE_MS ?? 60_000),
   sceneFlushMs: Number(process.env.SCENE_FLUSH_MS ?? 1_500),
+  /**
+   * How many bytes of files one board may keep.
+   *
+   * A per-file cap only bounds one paste; this bounds a board's collection,
+   * which is what grows over time. Files the canvas no longer references stop
+   * counting once the room settles, so deleting an image makes room again.
+   */
+  maxBoardFileBytes: Number(process.env.MAX_BOARD_FILE_BYTES ?? 100 * 1024 * 1024),
+  /**
+   * Where uploaded bytes live. Postgres keeps the metadata (`board_files`); the
+   * bytes themselves are content-addressed blobs, so a board's row stays small
+   * and a dump does not carry every screenshot. Defaults to `apps/server/.files`
+   * so a checkout works unconfigured; `FILES_DIR` points a deployment at a
+   * volume that outlives the process.
+   */
+  filesDir,
 };
