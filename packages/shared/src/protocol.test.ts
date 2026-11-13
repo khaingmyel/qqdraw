@@ -230,4 +230,48 @@ describe("parseClientMessage", () => {
 
     expect(result.ok).toBe(false);
   });
+
+  test("carries the viewport an ask was made from", () => {
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "checkout",
+      viewport: { x: 10, y: 20, width: 800, height: 600 },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "ask") {
+      expect(result.value.viewport).toEqual({
+        x: 10,
+        y: 20,
+        width: 800,
+        height: 600,
+      });
+    }
+  });
+
+  test("accepts an ask from a client that does not say where it is looking", () => {
+    const result = parseClientMessage({ t: "ask", prompt: "checkout" });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "ask") {
+      expect(result.value.viewport).toBeUndefined();
+    }
+  });
+
+  test("rejects an ask whose viewport is not a real rectangle", () => {
+    const rejected = [
+      "everywhere",
+      null,
+      { x: 0, y: 0, width: 0, height: 10 },
+      { x: 0, y: 0, width: -5, height: 10 },
+      { x: Number.NaN, y: 0, width: 10, height: 10 },
+      { x: 0, y: 0, width: MAX_VIEWPORT_BOUNDS + 1, height: 10 },
+    ];
+
+    for (const viewport of rejected) {
+      expect(parseClientMessage({ t: "ask", prompt: "checkout", viewport }).ok).toBe(
+        false,
+      );
+    }
+  });
 });

@@ -283,8 +283,13 @@ export type ClientMessage =
    * No request id: the server makes one, so two people asking at once cannot
    * collide in the element ids a turn derives from it, and a client cannot pick
    * an id that would overwrite someone else's work.
+   *
+   * The viewport is where the asker is looking. A turn that draws at the scene
+   * origin draws off-screen for anyone who has panned, and an agent cursor
+   * nobody can see is not much of a collaborator — so the board is told where to
+   * put the work. Optional: an older client simply does not say.
    */
-  | { t: "ask"; prompt: string }
+  | { t: "ask"; prompt: string; viewport?: ViewportBounds }
   | { t: "ping" };
 
 /* -------------------------------------------------------------------------- */
@@ -344,6 +349,41 @@ function isShortString(value: unknown, max: number): value is string {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Viewport bounds, validated wherever they arrive: the wire is not a trusted
+ * place, and a bad rectangle would move every other person's canvas.
+ */
+function parseBounds(
+  value: unknown,
+): ParseResult<ViewportBounds> {
+  if (!isRecord(value)) {
+    return { ok: false, error: "bounds must be an object" };
+  }
+
+  const { x, y, width, height } = value;
+  if (
+    !isFiniteNumber(x) ||
+    !isFiniteNumber(y) ||
+    !isFiniteNumber(width) ||
+    !isFiniteNumber(height)
+  ) {
+    return { ok: false, error: "bounds must be finite numbers" };
+  }
+  if (width <= 0 || height <= 0) {
+    return { ok: false, error: "bounds must have a positive size" };
+  }
+  if (
+    Math.abs(x) > MAX_VIEWPORT_BOUNDS ||
+    Math.abs(y) > MAX_VIEWPORT_BOUNDS ||
+    width > MAX_VIEWPORT_BOUNDS ||
+    height > MAX_VIEWPORT_BOUNDS
+  ) {
+    return { ok: false, error: "bounds out of range" };
+  }
+
+  return { ok: true, value: { x, y, width, height } };
 }
 
 function parseSceneElement(value: unknown): SceneElement | null {
@@ -522,7 +562,17 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
         };
       }
 
-      return { ok: true, value: { t: "ask", prompt } };
+      // An ask may say where the asker is looking, so the turn is drawn there
+      // rather than at the scene origin. Bad bounds are refused whole: a
+      // half-trusted rectangle would put the work somewhere nobody chose.
+      let viewport: ViewportBounds | undefined;
+      if (payload.viewport !== undefined) {
+        const parsed = parseBounds(payload.viewport);
+        if (!parsed.ok) return parsed;
+        viewport = parsed.value;
+      }
+
+      return { ok: true, value: { t: "ask", prompt, ...(viewport ? { viewport } : {}) } };
     }
 
     case "follow": {
@@ -543,33 +593,10 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
     }
 
     case "viewport": {
-      const bounds = payload.bounds;
-      if (!isRecord(bounds)) {
-        return { ok: false, error: "bounds must be an object" };
-      }
+      const parsed = parseBounds(payload.bounds);
+      if (!parsed.ok) return parsed;
 
-      const { x, y, width, height } = bounds;
-      if (
-        !isFiniteNumber(x) ||
-        !isFiniteNumber(y) ||
-        !isFiniteNumber(width) ||
-        !isFiniteNumber(height)
-      ) {
-        return { ok: false, error: "bounds must be finite numbers" };
-      }
-      if (width <= 0 || height <= 0) {
-        return { ok: false, error: "bounds must have a positive size" };
-      }
-      if (
-        Math.abs(x) > MAX_VIEWPORT_BOUNDS ||
-        Math.abs(y) > MAX_VIEWPORT_BOUNDS ||
-        width > MAX_VIEWPORT_BOUNDS ||
-        height > MAX_VIEWPORT_BOUNDS
-      ) {
-        return { ok: false, error: "bounds out of range" };
-      }
-
-      return { ok: true, value: { t: "viewport", bounds: { x, y, width, height } } };
+      return { ok: true, value: { t: "viewport", bounds: parsed.value } };
     }
 
     case "ping": {

@@ -10,7 +10,7 @@ import { sessionUser } from "../auth/session.ts";
 import { boardForViewer } from "../boards/service.ts";
 import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
-import { LocalOrchestrator, roomBoard } from "../agent/run.ts";
+import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { env } from "../env.ts";
 import { roomRegistry } from "./rooms.ts";
 
@@ -274,6 +274,11 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         const controller = new AbortController();
         turns.set(session.socketId, controller);
 
+        // Draw where the asker is looking, not at the scene origin: a turn that
+        // lands off-screen draws without a visible cursor, and one that lands on
+        // the previous turn looks like the old work moved.
+        const presence = room.presenceSnapshot()[session.socketId];
+
         // Deliberately not awaited: a turn lasts seconds, and holding the message
         // handler open would stall this socket's presence for the whole of it.
         void new LocalOrchestrator({ delayScale: env.agentDelayScale })
@@ -283,6 +288,11 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             prompt: message.prompt,
             by: session.userId,
             requestId: crypto.randomUUID(),
+            origin: askOrigin({
+              viewport: message.viewport,
+              pointer: presence?.pointer ?? null,
+              elements: room.elementList,
+            }),
             signal: controller.signal,
           })
           .catch((error) => {

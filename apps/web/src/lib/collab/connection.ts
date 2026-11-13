@@ -161,9 +161,14 @@ export class CollabConnection {
     this.send({ t: "viewport", bounds });
   }
 
-  /** Asks the room to draw something. The server decides the request id. */
-  sendAsk(prompt: string): void {
-    this.send({ t: "ask", prompt });
+  /**
+   * Asks the room to draw something. The server decides the request id.
+   *
+   * `viewport` is where this tab is looking, so the turn is drawn in front of
+   * the person who asked instead of at the scene origin.
+   */
+  sendAsk(prompt: string, viewport?: ViewportBounds): void {
+    this.send({ t: "ask", prompt, ...(viewport ? { viewport } : {}) });
   }
 
   /**
