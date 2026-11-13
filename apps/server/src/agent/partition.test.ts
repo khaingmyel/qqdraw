@@ -363,6 +363,97 @@ describe("parsePartition", () => {
   });
 });
 
+describe("parsePartition with a calculation", () => {
+  test("accepts a region answered as a worked calculation", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "solution",
+          title: "Solving 2x + 3 = 11",
+          math: {
+            steps: [
+              { tex: "2x = 8", note: "subtract 3 from both sides" },
+              { tex: "x = 4", note: "divide both sides by 2" },
+            ],
+          },
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    expect(region.kind).toBe("math");
+    if (region.kind !== "math") return;
+
+    expect(region.plan.title).toBe("Solving 2x + 3 = 11");
+    expect(region.plan.steps).toHaveLength(2);
+    expect(region.plan.steps[1]!.tex).toBe("x = 4");
+  });
+
+  test("takes the title from the region when the calculation has none", () => {
+    const result = parsePartition({
+      regions: [
+        { role: "solution", title: "Solving", math: { steps: [{ tex: "x = 4" }] } },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    if (region.kind !== "math") throw new Error("expected a calculation");
+    expect(region.plan.title).toBe("Solving");
+  });
+
+  /**
+   * An answer carrying both is malformed rather than ambiguous, and the choice
+   * has to be deterministic. Diagrams win because that is what a region was
+   * asked for; a calculation is the fallback for a request that has no picture.
+   */
+  test("prefers the diagram when a region carries both", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "both",
+          title: "Both",
+          mermaid: "flowchart TD\n  a[One] --> b[Two]",
+          math: { steps: [{ tex: "x = 4" }] },
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.partition.regions[0]!.kind).toBe("diagram");
+  });
+
+  test("names the region and the line when a calculation will not set", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "solution",
+          title: "Solving",
+          math: { steps: [{ tex: "x = 4" }, { tex: "\\left( x" }] },
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error).toContain("regions[0].math");
+    expect(result.error).toContain("steps[1].tex");
+  });
+
+  test("refuses a region that is neither a diagram, a calculation nor a plan", () => {
+    const result = parsePartition({ regions: [{ role: "empty", title: "Empty" }] });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("calculation");
+  });
+});
+
 describe("stubPartition", () => {
   test("produces a partition the parser accepts", () => {
     expect(parsePartition(stubPartition("the architecture of Shopify")).ok).toBe(

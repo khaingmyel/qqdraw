@@ -21,7 +21,7 @@ import {
 import { loadScene } from "../src/boards/service.ts";
 import { sql } from "../src/db/index.ts";
 import { env } from "../src/env.ts";
-import type { AgentTurn, SceneElement } from "@qqdraw/shared";
+import type { AgentTurn, SceneElement, SceneFile } from "@qqdraw/shared";
 
 /** Pulls one `--flag value` pair out of the arguments. */
 function takeFlag(argv: string[], flag: string): { value?: string; rest: string[] } {
@@ -47,6 +47,7 @@ if (boardId) {
 }
 
 const batches: { from: string; elements: SceneElement[] }[] = [];
+const uploads: { from: string; files: SceneFile[] }[] = [];
 const seats: string[] = [];
 const stages: AgentTurn["state"][] = [];
 
@@ -60,6 +61,11 @@ const board: AgentBoard = {
   unseat() {},
   add(elements, from) {
     batches.push({ from, elements });
+  },
+  // A calculation's lines are images, so the probe has to count the bytes as
+  // well as the elements: an image element with no file behind it is a box.
+  addFiles(files, from) {
+    uploads.push({ from, files });
   },
   publish(turn) {
     stages.push(turn.state);
@@ -108,6 +114,16 @@ const elapsed = Math.round(performance.now() - started);
 console.log(`stages   ${[...new Set(stages)].join(" → ")}`);
 console.log(`result   ${result.state} · ${result.regions} regions · ${result.elements} elements${result.reason ? ` · ${result.reason}` : ""}`);
 console.log(`agents   ${seats.join(", ") || "(none)"}`);
+const uploaded = uploads.flatMap((upload) => upload.files);
+if (uploaded.length > 0) {
+  const bytes = uploaded.reduce(
+    (total, file) => total + Math.round(file.dataURL.length * 0.75),
+    0,
+  );
+  console.log(
+    `files    ${uploaded.length} image${uploaded.length === 1 ? "" : "s"} · ${Math.round(bytes / 1024)} kB · ${uploaded.map((file) => file.mimeType).join(", ")}`,
+  );
+}
 console.log(
   `timing   plan ${planMs} ms · draw ${elapsed - planMs} ms · total ${elapsed} ms`,
 );
@@ -131,6 +147,7 @@ for (const batch of batches) {
   );
   const arrows = batch.elements.filter((element) => element.type === "arrow");
   const texts = batch.elements.filter((element) => element.type === "text");
+  const images = batch.elements.filter((element) => element.type === "image");
   // Rules and freehand strokes are neither shapes nor text, and a probe that did
   // not count them reported a stop as "0 shapes" when it had drawn a line.
   const strokes = batch.elements.filter(
@@ -149,7 +166,7 @@ for (const batch of batches) {
   const name =
     frames.length > 0
       ? `frame "${frames[0]!.name}"`
-      : `${shapes.length} shapes, ${arrows.length} arrows, ${texts.length} text${strokes.length > 0 ? `, ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}` : ""}${detail}`;
+      : `${shapes.length} shapes, ${arrows.length} arrows, ${texts.length} text${images.length > 0 ? `, ${images.length} image${images.length === 1 ? "" : "s"}` : ""}${strokes.length > 0 ? `, ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}` : ""}${detail}`;
 
   console.log(`${batch.from.padEnd(24)} ${name}`);
 }

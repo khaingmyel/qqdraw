@@ -13,6 +13,7 @@ import {
   PLAN_NODE_KINDS,
 } from "./plan.ts";
 import { MAX_EDITS } from "./edit.ts";
+import { MAX_MATH_NOTE, MAX_MATH_STEPS, MAX_MATH_TEX } from "./math.ts";
 import {
   MAX_PARTITION_REGIONS,
   parseAgentPlan,
@@ -36,10 +37,10 @@ import type { Planner } from "./run.ts";
  * what lets the whole planning path be tested against a fake transport, with no
  * network and no key.
  *
- * A model is asked for meaning only. A diagram comes back as a Mermaid
- * flowchart, a sketch as primitives placed in words. It never sees a coordinate
- * and is never asked for one, because geometry is computed from the answer and a
- * model that guesses positions produces overlapping boxes.
+ * A model is asked for meaning only. A diagram comes back as Mermaid, a
+ * calculation as lines of TeX. It never sees a coordinate and is never asked
+ * for one, because geometry is computed from the answer and a model that guesses
+ * positions produces overlapping boxes.
  */
 
 export type ChatMessage = {
@@ -116,6 +117,12 @@ Answer with regions, each holding a title and a Mermaid diagram — a flowchart,
   - "Idle --> Running: start" is a transition; write one per line. The words after the colon are the event that moves it, and they are how a reader knows what happens, so use them.
   - "state \"Waiting for payment\" as Waiting" gives a state a readable name; "Waiting : until the card clears" adds a line of description under it.
   - "state Paid <<choice>>" draws a diamond for a decision. Never use "<<fork>>" or "<<join>>", never "note", and never nest: "state X {" is a region of its own and is refused rather than drawn.
+- When the request is a working, not a picture of one — "solve 2x + 3 = 11", "derive the range of a projectile", "integrate x cos x", "prove the sum of the first n squares" — answer with one region holding "math", because a chain of equations is the thing being explained and no box can dot an i:
+  - "steps" is the working in order, one line per step: { "tex": "2x = 8", "note": "subtract 3 from both sides" }. The answer is the last step.
+  - "tex" is TeX with no delimiters around it — no "$", "$$" or "\\[ \\]". Those quote maths in prose; this field is the maths itself.
+  - "note" says why a line follows from the one above, in the words a teacher would use, at most ${MAX_MATH_NOTE} characters. Leave it out when the line speaks for itself; a caption on every line is noise.
+  - Never choose a colour: \\color and \\textcolor are refused. Everything else a person expects is there — fractions, roots, sums, integrals, matrices, cases — plus \\dv, \\pdv, \\bra and \\ket from physics.
+  - At most ${MAX_MATH_STEPS} steps. A derivation on a board is a handful of lines that each do one thing, not a page of algebra.
 - One region is one diagram. Do not put a sequence inside a flowchart region or mix the two in one answer's text.
 - Give a region as many nodes as it genuinely needs and no more. Two is a fine answer. Do not pad a small region to match a large one.
 - Never use "subgraph": a group is a region, and regions are drawn side by side rather than nested.
@@ -137,6 +144,7 @@ Prefer the selected element when the request says "this", "it", "that", or names
 ## Choosing
 A change to something that already exists is an edit. A picture is a sketch. A structure with parts that connect is a diagram. Something laid out in rows and columns — a periodic table, a timetable, a calendar — is a sketch with one grid, not a diagram and not a handful of boxes naming its regions. A single word or phrase is a sketch with one text action. If it is genuinely ambiguous, do what a person at a whiteboard would do.
 Within a diagram, the question is what the drawing is about. Parts that exist together and connect is a flowchart: an architecture, an outline, a plan. Messages between parties in an order is a sequence diagram: a handshake, a request flow, a conversation. Things that hold data and are linked to other things is an entity-relationship diagram: customers and orders, tables and keys. One thing moving between its conditions is a state diagram: an order's life, a ticket's stages, a connection's states. Two services on one page are a flowchart; the same two services exchanging three calls are a sequence, because the calls are the thing being explained; the tables behind both are an ERD; one order travelling through those services is a state diagram, because the condition is the thing that changes. When the request asks both — how the parts fit and how a call travels through them — answer with two regions, one of each.
+A quantity worked out line by line is a math region: an equation to solve, a formula to derive, a value to compute. It is not a flowchart of the method — the numbers are what was asked for, and the steps are the working a person would write down to get them.
 Never turn a request for one shape into a plan of boxes. Never turn a request for an architecture into a loose scatter of shapes — use the diagram, which lays it out properly.
 
 This is used for any kind of request: a software architecture, a study plan, an essay outline, a project timeline, a decision the person is weighing up, a recipe, a doodle. Do not assume it is about software.
@@ -155,6 +163,9 @@ Example: "the data model behind a shop" answers
 
 Example: "how an order moves through checkout" answers
 {"mode":"diagram","regions":[{"role":"lifecycle","title":"An order, from cart to door","mermaid":"stateDiagram-v2\\n  [*] --> Cart\\n  Cart --> Paid: pays\\n  Paid --> Shipped: packed\\n  Shipped --> Delivered: arrives\\n  Cart --> Abandoned: gives up\\n  Abandoned --> [*]\\n  Delivered --> [*]"}]}
+
+Example: "solve 2x + 3 = 11" answers
+{"mode":"diagram","regions":[{"role":"solution","title":"Solving 2x + 3 = 11","math":{"steps":[{"tex":"2x + 3 = 11","note":"the equation"},{"tex":"2x = 8","note":"subtract 3 from both sides"},{"tex":"x = 4","note":"divide both sides by 2"}]}}]}
 
 If the request is vague, choose a sensible, conventional reading and draw it. Do not ask questions.`;
 
@@ -418,23 +429,56 @@ const PLAN_SCHEMA = {
 } as const;
 
 /**
- * One region: a Mermaid flowchart, or the plan one compiles to.
+ * The lines of a worked calculation: TeX in order, each with an optional note.
  *
- * Both are offered because the schema is a hint — `strict` is off and the parser
- * is the gate. A flowchart is what the prompt asks for; a plan is what a stored
- * or scripted answer carries, and what `stubPartition` returns, so refusing one
- * would break answers that were never wrong.
+ * Bounded here as well as in `parseMath` so a provider that constrains decoding
+ * is never offered a shape the parser would refuse.
+ */
+const MATH_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["steps"],
+  properties: {
+    steps: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_MATH_STEPS,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["tex"],
+        properties: {
+          tex: { type: "string", maxLength: MAX_MATH_TEX },
+          note: { type: "string", maxLength: MAX_MATH_NOTE },
+        },
+      },
+    },
+  },
+} as const;
+
+/**
+ * One region: a Mermaid diagram, a worked calculation, or the plan one compiles to.
+ *
+ * All three are offered because the schema is a hint — `strict` is off and the
+ * parser is the gate. A diagram is what the prompt asks for; a plan is what a
+ * stored or scripted answer carries, and what `stubPartition` returns, so refusing
+ * one would break answers that were never wrong.
  */
 const REGION_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["role"],
-  anyOf: [{ required: ["plan"] }, { required: ["mermaid"] }],
+  anyOf: [
+    { required: ["plan"] },
+    { required: ["mermaid"] },
+    { required: ["math"] },
+  ],
   properties: {
     role: { type: "string", maxLength: 32 },
     title: { type: "string", maxLength: MAX_PLAN_TITLE_LENGTH },
     mermaid: { type: "string", maxLength: MAX_MERMAID_LENGTH },
     plan: PLAN_SCHEMA,
+    math: MATH_SCHEMA,
   },
 } as const;
 

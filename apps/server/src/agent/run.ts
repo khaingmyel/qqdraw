@@ -6,8 +6,15 @@ import {
   type PointerPosition,
   type PointerTool,
   type SceneElement,
+  type SceneFile,
 } from "@qqdraw/shared";
-import { buildArtifact, type ArtifactLayout } from "./build.ts";
+import {
+  artifactFiles,
+  artifactStops,
+  buildArtifact,
+  type ArtifactLayout,
+  type ArtifactStop,
+} from "./build.ts";
 import {
   editCandidates,
   inventoryText,
@@ -19,6 +26,7 @@ import {
   layoutPlan,
   packArtifacts,
 } from "./layout.ts";
+import { layoutMath } from "./math.ts";
 import { parseAgentPlan, type RegionPlan } from "./partition.ts";
 import { layoutSequence } from "./sequence.ts";
 import {
@@ -34,9 +42,8 @@ import type { Room } from "../realtime/rooms.ts";
  *
  * The shape of this file is the answer to "who does what". A supervisor decides
  * the split and draws the frames; workers each fill exactly one frame. A worker
- * is a cursor, a region, and one batch of elements — no worker ever touches
- * another's region, so nothing has to be locked and a failure costs one region
- * rather than the turn.
+ * is a cursor and a region, and never touches another one: nothing has to be
+ * locked, and a failure costs one region rather than the turn.
  *
  * Nothing here talks to a model directly. `Planner` is the seam: today a stub,
  * tomorrow an OpenAI-compatible call, later possibly a graph engine. The
@@ -71,6 +78,15 @@ export type AgentBoard = {
   move(id: string, at: Point | null): void;
   unseat(id: string): void;
   add(elements: SceneElement[], from: string): void;
+  /**
+   * Registers the bytes behind image elements the agent draws.
+   *
+   * Optional, and called before the elements that point at them: a canvas can
+   * hold a picture of an equation long before it can show one, because there is
+   * no maths in a shape. A board that cannot carry files simply cannot carry a
+   * calculation, which is a failure it can report rather than a crash.
+   */
+  addFiles?(files: SceneFile[], from: string): void;
   /** Publishes the whole supervision tree, which is what the rail renders. */
   publish(turn: AgentTurn): void;
   /**
@@ -240,6 +256,144 @@ const DEFAULT_TIMINGS: Timings = {
  */
 const MAX_CURSOR_STEPS = 120;
 
+/**
+ * How much faster a diagram's cursor moves than a sketch's, when it has time.
+ *
+ * A sketch is a handful of stops close together, so the deliberately unhurried
+ * pace — about the speed of a hand dragging a pointer across a board — reads as
+ * care. A diagram has a stop for every box and every arrow, and that pace spends
+ * its time crossing between them.
+ */
+const DIAGRAM_PACE = 2.5;
+
+/**
+ * The fastest any cursor may move, in scene units a second.
+ *
+ * The hand pace is 650 and the old "too fast" setting was 3500, which read as a
+ * teleport with a trail. This sits between them: about four cadence ticks to
+ * cross a frame, so a hop is still a move you can follow rather than a blink.
+ * Anything faster than this is not a concession worth making — coarser stops are
+ * more honest than a cursor nobody can track.
+ *
+ * A diagram reaches it sooner because it has a stop for every box. A sketch
+ * reaches it only when its wave would otherwise run past the ceiling: a table is
+ * a dozen long hops across the view, which at the hand pace is most of five
+ * seconds on its own.
+ */
+const MAX_CURSOR_SPEED = 2_600;
+
+/**
+ * The longest a drawing wave may take, in milliseconds.
+ *
+ * A person watching an agent draw is deciding, the whole time, whether it
+ * understood them — and that decision does not survive a long wait. Five seconds
+ * is the ceiling, so the wave is paced against it rather than against a fixed
+ * speed: a small diagram keeps the unhurried pace, a large one moves faster, and
+ * one too large to fit even at full speed rests less at each stop.
+ *
+ * The clock covers the whole wave: the region's stagger, every hop and stop, and
+ * the park at the end before the cursor leaves.
+ */
+export const DRAW_BUDGET_MS = 5_000;
+
+/**
+ * Held back from the budget, because timers are not exact.
+ *
+ * A sleep of 40 ms costs about 41, and the reveal work between waypoints costs a
+ * little more than that; a wave paced to the exact millisecond lands around 2%
+ * over. Measured across a seventy-element region, that was 165 ms, so the margin
+ * is set well above it — the ceiling is a promise, not an average.
+ */
+const PACING_MARGIN_MS = 400;
+
+/** A stop is held long enough to be seen — about two reveal ticks — and no longer. */
+const STOP_DWELL_MS = 90;
+/** Past this, the batch is painting for longer than a stop should last. */
+const MAX_STOP_DWELL_MS = 120;
+/**
+ * The least a stop may be held, at one reveal tick.
+ *
+ * Below this the browser has not handed over even the first element of a batch
+ * when the cursor leaves, which is the "outran its own drawing" problem again.
+ */
+const MIN_STOP_DWELL_MS = 45;
+
+/**
+ * Paces a wave so that it lands inside its budget.
+ *
+ * Returns the speed to travel at and how long to rest at each stop. The order of
+ * concessions is deliberate: first the cursor moves faster, because a longer hop
+ * still shows where it went; only then does it rest less, because the rest is
+ * the part a person is watching — the moment the thing they asked for appears.
+ *
+ * Cost is counted per hop, not as distance over speed, because a hop always
+ * costs a whole cadence tick even when it is short, and twenty of those are a
+ * second nobody accounted for.
+ */
+export function paceWave(input: {
+  /** Distance of each hop, in scene units, in drawing order. */
+  hops: readonly number[];
+  /** How long each stop would like to rest, in milliseconds. */
+  dwells: readonly number[];
+  budgetMs: number;
+  /** The cursor's cadence. Never scaled: a faster cursor takes bigger hops. */
+  stepMs: number;
+  minSpeed: number;
+  maxSpeed: number;
+  /** The shortest rest a stop may be cut to. */
+  minDwellMs?: number;
+}): { speed: number; dwells: number[] } {
+  const { hops, budgetMs, stepMs, minSpeed, maxSpeed } = input;
+  const rests = [...input.dwells];
+  const floor = Math.max(0, input.minDwellMs ?? 0);
+
+  const travelMs = (speed: number): number => {
+    const perStep = Math.max(1, (speed * stepMs) / 1000);
+    let total = 0;
+    for (const hop of hops) {
+      total += Math.max(1, Math.ceil(hop / perStep)) * stepMs;
+    }
+    return total;
+  };
+
+  const costMs = (speed: number, dwells: readonly number[]): number =>
+    travelMs(speed) + dwells.reduce((total, rest) => total + rest, 0);
+
+  if (costMs(minSpeed, rests) <= budgetMs) {
+    return { speed: minSpeed, dwells: rests };
+  }
+
+  // Speed first: solve for the pace that spends the whole budget travelling, then
+  // walk up from there until per-hop rounding fits.
+  const rest = rests.reduce((total, dwell) => total + dwell, 0);
+  const path = hops.reduce((total, hop) => total + hop, 0);
+  const forTravel = Math.max(1, budgetMs - rest);
+
+  let speed = Math.min(
+    maxSpeed,
+    Math.max(minSpeed, (path / forTravel) * 1000),
+  );
+  while (speed < maxSpeed && costMs(speed, rests) > budgetMs) {
+    speed = Math.min(maxSpeed, speed * 1.15);
+  }
+
+  if (costMs(speed, rests) <= budgetMs) {
+    return { speed, dwells: rests };
+  }
+
+  // Still over: the rests are what is left to give. Shrink them together, so a
+  // wave that cannot fit is uniformly brisk rather than lurching between stops.
+  const available = Math.max(0, budgetMs - travelMs(speed));
+  const factor = rest > 0 ? Math.min(1, available / rest) : 1;
+
+  return {
+    speed,
+    dwells: rests.map((dwell) =>
+      Math.max(floor, Math.floor(dwell * factor)),
+    ),
+  };
+}
+
 export const LEAD_ROLE = "lead";
 
 export function agentUserId(requestId: string, role: string): string {
@@ -254,7 +408,139 @@ function countDrawable(artifact: ArtifactLayout): number {
     return messages.length + notes.length + fragments.length;
   }
 
+  if (artifact.kind === "math") {
+    // One line of working is one drawable: a caption explains the line it
+    // introduces rather than counting as work of its own.
+    return artifact.layout.steps.length;
+  }
+
   return artifact.layout.nodes.length + artifact.layout.edges.length;
+}
+
+/** Where a stop sits: the only thing a wave needs to pace itself. */
+type Stop = { at: Point };
+
+/**
+ * The fewest milliseconds a wave can take.
+ *
+ * Every stop costs a whole cadence tick to reach and one reveal tick to be seen,
+ * even when the hop is a unit long: a wave is paced by waypoints, not distance.
+ */
+function floorCostMs(
+  stops: readonly Stop[],
+  from: Point,
+  stepMs: number,
+  perStep: number,
+  minDwellMs: number,
+): number {
+  let ms = 0;
+  let at = from;
+
+  for (const stop of stops) {
+    const hop = Math.hypot(stop.at.x - at.x, stop.at.y - at.y);
+    ms += Math.max(1, Math.ceil(hop / perStep)) * stepMs + minDwellMs;
+    at = stop.at;
+  }
+
+  return ms;
+}
+
+/** How far the cursor travels to each stop, in drawing order. */
+function hopDistances(stops: readonly Stop[], from: Point): number[] {
+  const hops: number[] = [];
+  let at = from;
+
+  for (const stop of stops) {
+    hops.push(Math.hypot(stop.at.x - at.x, stop.at.y - at.y));
+    at = stop.at;
+  }
+
+  return hops;
+}
+
+/** Pairs neighbouring stops, for a wave with more actions than the budget has ticks. */
+function pairUp<T>(
+  stops: readonly T[],
+  combine: (first: T, second: T) => T,
+): T[] {
+  const merged: T[] = [];
+
+  for (let index = 0; index < stops.length; index += 2) {
+    const first = stops[index]!;
+    const second = stops[index + 1];
+    merged.push(second ? combine(first, second) : first);
+  }
+
+  return merged;
+}
+
+/**
+ * Pairs stops up, for a diagram with more actions than the budget has ticks.
+ *
+ * A block of ninety actions cannot be drawn ninety times inside five seconds
+ * however fast the cursor moves. Pairs are merged rather than the tail batched,
+ * so what stays granular is spread across the whole drawing instead of
+ * collapsing its ending.
+ */
+function mergeStops(stops: readonly ArtifactStop[]): ArtifactStop[] {
+  return pairUp(stops, (first, second) => ({
+    // Between the two, so the cursor rests beside both rather than at one end.
+    at: {
+      x: (first.at.x + second.at.x) / 2,
+      y: (first.at.y + second.at.y) / 2,
+    },
+    elements: [...first.elements, ...second.elements],
+    // A merged action is as coarse as its coarser half.
+    kind: first.kind === "block" || second.kind === "block" ? "block" : first.kind,
+    drawables: first.drawables + second.drawables,
+  }));
+}
+
+/**
+ * Walks the arrows nearest-first, after the boxes are down.
+ *
+ * Boxes are drawn in reading order because that order is the story. Arrows are
+ * not a story, they are connections, and taking the nearest one next is both what
+ * a person does and a fraction of the distance: on a grid of tables, plan order
+ * crosses the whole block and back for every relationship, which is most of what
+ * a wave spends its time on.
+ *
+ * Order among arrows is free in every other sense: they are only ever drawn
+ * after both boxes they join, so no arrangement can bind one to a box that is
+ * not there yet.
+ */
+export function routeArrows(
+  stops: readonly ArtifactStop[],
+  from: Point,
+): ArtifactStop[] {
+  const ordered: ArtifactStop[] = [];
+  const arrows: ArtifactStop[] = [];
+
+  for (const stop of stops) {
+    if (stop.kind === "edge") arrows.push(stop);
+    else ordered.push(stop);
+  }
+
+  let at: Point = ordered.at(-1)?.at ?? from;
+
+  while (arrows.length > 0) {
+    let nearest = 0;
+    let best = Number.POSITIVE_INFINITY;
+
+    for (const [index, candidate] of arrows.entries()) {
+      const distance = Math.hypot(candidate.at.x - at.x, candidate.at.y - at.y);
+      if (distance < best) {
+        best = distance;
+        nearest = index;
+      }
+    }
+
+    const [next] = arrows.splice(nearest, 1);
+    ordered.push(next!);
+    at = next!.at;
+  }
+
+  return ordered;
 }
 
 export type LocalOrchestratorOptions = {
@@ -280,8 +566,6 @@ export type LocalOrchestratorOptions = {
  */
 export class LocalOrchestrator implements Orchestrator {
   private readonly timings: Timings;
-  /** Distance covered by one waypoint, derived from speed and cadence. */
-  private readonly stepDistance: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -300,11 +584,6 @@ export class LocalOrchestrator implements Orchestrator {
       settleMs: merged.settleMs * scale,
       cursorSpeed: merged.cursorSpeed / scale,
     };
-
-    this.stepDistance = Math.max(
-      1,
-      (this.timings.cursorSpeed * this.timings.cursorStepMs) / 1000,
-    );
 
     this.now = options.now ?? Date.now;
     this.sleep =
@@ -438,14 +717,18 @@ export class LocalOrchestrator implements Orchestrator {
       const { regions } = parsed.plan;
       regionsPlanned = regions.length;
 
-      // One layout per region, carrying its kind. A sequence is packed by size
-      // beside a flowchart and drawn by its own builder: packing only ever asks
-      // a layout how big it is.
-      const artifacts: ArtifactLayout[] = regions.map((region) =>
-        region.kind === "sequence"
-          ? { kind: "sequence", layout: layoutSequence(region.plan) }
-          : { kind: "diagram", layout: layoutPlan(region.plan) },
-      );
+      // One layout per region, carrying its kind. A calculation is packed by
+      // size beside a flowchart and drawn by its own builder: packing only ever
+      // asks a layout how big it is.
+      const artifacts: ArtifactLayout[] = regions.map((region): ArtifactLayout => {
+        if (region.kind === "sequence") {
+          return { kind: "sequence", layout: layoutSequence(region.plan) };
+        }
+        if (region.kind === "math") {
+          return { kind: "math", layout: layoutMath(region.plan) };
+        }
+        return { kind: "diagram", layout: layoutPlan(region.plan) };
+      });
       const packed = packArtifacts(
         artifacts.map((artifact) => artifact.layout),
         { maxWidth: this.timings.packWidth },
@@ -662,22 +945,65 @@ export class LocalOrchestrator implements Orchestrator {
         Math.min(this.timings.settleMs / 2, Math.round(2_000 / total)),
       );
 
-    for (const [index, stop] of resolved.stops.entries()) {
+    // A sketch is paced against the same ceiling as a diagram, because it has the
+    // same failure: a table is a dozen long hops across the view, and at the hand
+    // pace the travel alone is most of five seconds. Under budget the beat above
+    // sets the read; over it the cursor first moves faster, then rests less.
+    const budget = Math.max(
+      1,
+      DRAW_BUDGET_MS - PACING_MARGIN_MS - this.timings.settleMs,
+    );
+    const stepMs = this.timings.cursorStepMs;
+    const perStep = Math.max(1, (MAX_CURSOR_SPEED * stepMs) / 1000);
+
+    // Each stop carries how many actions it completes, so a merged batch still
+    // counts as the actions it took. Coarsening is the last concession: a table's
+    // row halves are worth walking while there is time for them.
+    let stops = resolved.stops.map((stop) => ({ ...stop, actions: 1 }));
+
+    while (
+      stops.length > 1 &&
+      floorCostMs(stops, centre, stepMs, perStep, MIN_STOP_DWELL_MS) > budget
+    ) {
+      stops = pairUp(stops, (first, second) => ({
+        at: {
+          x: (first.at.x + second.at.x) / 2,
+          y: (first.at.y + second.at.y) / 2,
+        },
+        elements: [...first.elements, ...second.elements],
+        actions: first.actions + second.actions,
+      }));
+    }
+
+    const pace = paceWave({
+      hops: hopDistances(stops, centre),
+      dwells: stops.map((stop) => beatFor(stop.elements.length)),
+      budgetMs: budget,
+      stepMs,
+      minSpeed: this.timings.cursorSpeed,
+      maxSpeed: MAX_CURSOR_SPEED,
+      minDwellMs: MIN_STOP_DWELL_MS,
+    });
+
+    let completed = 0;
+
+    for (const [index, stop] of stops.entries()) {
       if (signal.aborted) break;
 
-      await this.travel(board, worker.id, cursor, stop.at, signal);
+      await this.travel(board, worker.id, cursor, stop.at, signal, pace.speed);
       if (signal.aborted) break;
       cursor = stop.at;
 
       board.add(stop.elements, worker.id);
       onElements(stop.elements.length);
 
-      worker.progress = { done: index + 1, total };
-      supervisor.progress = { done: index + 1, total };
+      completed += stop.actions;
+      worker.progress = { done: Math.min(completed, total), total };
+      supervisor.progress = { done: Math.min(completed, total), total };
       publish("drawing");
 
       // A beat between actions, so a drawing does not land as one blob.
-      await this.sleep(beatFor(stop.elements.length));
+      await this.sleep(pace.dwells[index] ?? 0);
     }
 
     await this.sleep(this.timings.settleMs);
@@ -781,10 +1107,45 @@ export class LocalOrchestrator implements Orchestrator {
     let cursor = first;
     let applied = 0;
 
-    for (const [index, stop] of resolved.stops.entries()) {
+    // An edit is a wave too: up to thirty targets, each resting half a settle, is
+    // a quarter of a minute. The same ceiling applies, and the same order of
+    // concessions — faster, then a shorter rest, then two changes in one batch.
+    const budget = Math.max(
+      1,
+      DRAW_BUDGET_MS - PACING_MARGIN_MS - this.timings.settleMs,
+    );
+    const stepMs = this.timings.cursorStepMs;
+    const perStep = Math.max(1, (MAX_CURSOR_SPEED * stepMs) / 1000);
+
+    let stops = resolved.stops.map((stop) => ({ ...stop, actions: 1 }));
+
+    while (
+      stops.length > 1 &&
+      floorCostMs(stops, first, stepMs, perStep, MIN_STOP_DWELL_MS) > budget
+    ) {
+      stops = pairUp(stops, (one, two) => ({
+        at: { x: (one.at.x + two.at.x) / 2, y: (one.at.y + two.at.y) / 2 },
+        elements: [...one.elements, ...two.elements],
+        actions: one.actions + two.actions,
+      }));
+    }
+
+    const pace = paceWave({
+      hops: hopDistances(stops, first),
+      dwells: stops.map(() => Math.max(90, this.timings.settleMs / 2)),
+      budgetMs: budget,
+      stepMs,
+      minSpeed: this.timings.cursorSpeed,
+      maxSpeed: MAX_CURSOR_SPEED,
+      minDwellMs: MIN_STOP_DWELL_MS,
+    });
+
+    let completed = 0;
+
+    for (const [index, stop] of stops.entries()) {
       if (signal.aborted) break;
 
-      await this.travel(board, worker.id, cursor, stop.at, signal);
+      await this.travel(board, worker.id, cursor, stop.at, signal, pace.speed);
       if (signal.aborted) break;
       cursor = stop.at;
 
@@ -792,11 +1153,12 @@ export class LocalOrchestrator implements Orchestrator {
       applied += stop.elements.length;
       onElements(stop.elements.length);
 
-      worker.progress = { done: index + 1, total };
-      supervisor.progress = { done: index + 1, total };
+      completed += stop.actions;
+      worker.progress = { done: Math.min(completed, total), total };
+      supervisor.progress = { done: Math.min(completed, total), total };
       publish("drawing");
 
-      await this.sleep(Math.max(90, this.timings.settleMs / 2));
+      await this.sleep(pace.dwells[index] ?? 0);
     }
 
     await this.sleep(this.timings.settleMs);
@@ -814,7 +1176,13 @@ export class LocalOrchestrator implements Orchestrator {
   }
 
   /**
-   * One worker: sit down at its frame, draw it, then leave.
+   * One worker: sit down at its frame, draw it a stop at a time, then leave.
+   *
+   * A region used to land as one batch, which reads as a paste: the cursor moved
+   * once to the middle of an empty frame and then sat there while the whole
+   * picture appeared between two frames. A diagram is built in the order it is
+   * read — heading, box, arrow — so the cursor walks that order and each stop
+   * lands under it, the same wave a sketch gets, applied to a graph.
    */
   private async drawRegion(args: {
     board: AgentBoard;
@@ -880,35 +1248,100 @@ export class LocalOrchestrator implements Orchestrator {
     });
     seated.add(id);
 
-    await this.travel(
-      board,
-      id,
-      centre,
-      {
-        x: topLeft.x + artifact.layout.width / 2,
-        y: topLeft.y + artifact.layout.height / 2,
-      },
-      signal,
-    );
-    if (signal.aborted) return "cancelled";
+    const total = countDrawable(artifact);
+
+    let cursor = centre;
+    let drawn = 0;
+    let completed = 0;
 
     try {
-      const elements = buildArtifact(artifact, {
+      const build = {
         requestId,
         workerId: region.role,
         regionId: region.role,
         by,
         originX: topLeft.x,
         originY: topLeft.y,
-        part: "contents",
+        part: "contents" as const,
         now: this.now(),
+      };
+
+      // A calculation's lines are images, so their bytes go in first: an element
+      // that points at a file the room does not hold is a box with nothing in it
+      // until the file catches up.
+      const files = artifactFiles(artifact, build);
+      if (files.length > 0) board.addFiles?.(files, id);
+
+      let stops = routeArrows(artifactStops(artifact, build), centre);
+
+      node.progress = { done: 0, total };
+
+      // What is left of the turn's budget once the region's stagger has already
+      // been spent and the park at the end is accounted for.
+      const budget = Math.max(
+        1,
+        DRAW_BUDGET_MS -
+          PACING_MARGIN_MS -
+          this.timings.settleMs -
+          this.timings.staggerMs * index,
+      );
+
+      // Every stop costs at least one cadence tick to reach and one reveal tick
+      // to be seen. When that floor alone is over budget, actions are taken
+      // together until it fits: a coarser drawing beats a cursor nobody can
+      // follow, and this is the only concession that also makes the wave *faster*
+      // without making the motion harder to read.
+      const stepMs = this.timings.cursorStepMs;
+      const perStep = Math.max(1, (MAX_CURSOR_SPEED * stepMs) / 1000);
+
+      while (
+        stops.length > 1 &&
+        floorCostMs(stops, centre, stepMs, perStep, MIN_STOP_DWELL_MS) > budget
+      ) {
+        stops = mergeStops(stops);
+      }
+
+      const hops = hopDistances(stops, centre);
+
+      // A stop rests long enough for its batch to start appearing, and no longer
+      // than a reader can wait at each one; `paceWave` then speeds the walk up
+      // and shortens the rests if the wave would otherwise run past the budget.
+      const pace = paceWave({
+        hops,
+        dwells: stops.map((stop) =>
+          Math.min(
+            MAX_STOP_DWELL_MS,
+            Math.max(STOP_DWELL_MS, revealDurationMs(stop.elements.length)),
+          ),
+        ),
+        budgetMs: budget,
+        stepMs,
+        minSpeed: this.timings.cursorSpeed * DIAGRAM_PACE,
+        maxSpeed: MAX_CURSOR_SPEED,
+        minDwellMs: MIN_STOP_DWELL_MS,
       });
 
-      board.add(elements, id);
-      args.onDrawn(elements.length);
+      for (const [position, stop] of stops.entries()) {
+        if (signal.aborted) break;
 
-      node.state = "done";
-      node.progress = { done: node.progress.total, total: node.progress.total };
+        await this.travel(board, id, cursor, stop.at, signal, pace.speed);
+        if (signal.aborted) break;
+        cursor = stop.at;
+
+        board.add(stop.elements, id);
+        drawn += stop.elements.length;
+        args.onDrawn(stop.elements.length);
+
+        completed += stop.drawables;
+        node.progress = { done: Math.min(completed, total), total };
+        publish("drawing");
+
+        await this.sleep(pace.dwells[position] ?? 0);
+      }
+
+      node.state = signal.aborted ? "failed" : "done";
+      if (signal.aborted) return "cancelled";
+
       supervisor.progress = {
         done: supervisor.progress.done + 1,
         total: supervisor.progress.total,
@@ -916,11 +1349,17 @@ export class LocalOrchestrator implements Orchestrator {
       publish("drawing");
     } catch {
       node.state = "failed";
-      this.releaseFrame({ board, region, artifact, at, requestId, by, origin });
+      // Whatever landed before the failure stays: a half-drawn region is still
+      // work the person can use, and the worker that failed is still identified.
+      if (drawn === 0) {
+        this.releaseFrame({ board, region, artifact, at, requestId, by, origin });
+      }
       publish("drawing");
       return "failed";
     } finally {
-      await this.sleep(this.timings.settleMs);
+      // A cancelled turn takes its cursor with it: the park is a beat of
+      // personality, and nobody is watching for it any more.
+      if (!signal.aborted) await this.sleep(this.timings.settleMs);
       board.unseat(id);
       seated.delete(id);
     }
@@ -934,13 +1373,25 @@ export class LocalOrchestrator implements Orchestrator {
     from: Point,
     to: Point,
     signal: AbortSignal,
+    /**
+     * Units per second, when this journey is not the usual one.
+     *
+     * Only the cadence is a constant: a cursor that moves faster takes bigger
+     * hops at the same rate, never the same hops further apart, because the
+     * canvas draws whatever it last heard.
+     */
+    speed: number = this.timings.cursorSpeed,
   ): Promise<void> {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const distance = Math.hypot(dx, dy);
+    const stepDistance = Math.max(
+      1,
+      (speed * this.timings.cursorStepMs) / 1000,
+    );
     const steps = Math.min(
       MAX_CURSOR_STEPS,
-      Math.max(1, Math.ceil(distance / this.stepDistance)),
+      Math.max(1, Math.ceil(distance / stepDistance)),
     );
 
     for (let step = 1; step <= steps; step++) {
@@ -1069,6 +1520,17 @@ export function roomBoard(room: Room): AgentBoard {
       // `agent` is what lets a client draw the batch in rather than paste it;
       // the id alone cannot say so, because guests choose their own ids.
       room.broadcast({ t: "elements", elements: accepted, from, agent: true });
+    },
+
+    addFiles(files, from) {
+      // `registerFiles` drops a file that does not fit the board's ceiling and
+      // returns what it kept. Refusing to broadcast an empty list matters: a
+      // client sent an empty batch would re-read a file list that has not
+      // changed. The room persists what it takes, and only then does the element
+      // that points at it go out, so no client ever paints a box it cannot fill.
+      const { accepted } = room.registerFiles(files);
+      if (accepted.length === 0) return;
+      room.broadcast({ t: "files", files: accepted, from });
     },
 
     publish(turn) {

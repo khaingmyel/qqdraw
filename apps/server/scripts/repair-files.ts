@@ -26,7 +26,7 @@
  * gone and nothing here can bring them back; deleting the row would quietly
  * remove a picture from someone's board, which is not a repair.
  */
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { db, sql } from "../src/db/index.ts";
 import { boardFiles, boards } from "../src/db/schema.ts";
 import { reconcileBoardFiles } from "../src/boards/service.ts";
@@ -65,7 +65,7 @@ async function adoptLegacyRows(): Promise<{ adopted: number; bytes: number }> {
     await db
       .update(boardFiles)
       .set({ sha256: blob.sha256, sizeBytes: blob.sizeBytes, dataUrl: null })
-      .where(sql`${boardFiles.boardId} = ${row.boardId} and ${boardFiles.id} = ${row.id}`);
+      .where(and(eq(boardFiles.boardId, row.boardId), eq(boardFiles.id, row.id)));
 
     adopted += 1;
     bytes += blob.sizeBytes;

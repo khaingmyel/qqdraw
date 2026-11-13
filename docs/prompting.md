@@ -90,9 +90,3 @@ blank, which is how a real table has gaps.
   to where you want it before asking.
 - It does not assume the request is about software. A recipe, a timeline and a
   seating plan are drawn the same way an architecture is.
-
-## Trying it first
-
-Three suggestions sit above the prompt box when it is empty. They are there to
-show one ask of each shape — a list, a flow, a table — and they fill the box
-rather than sending, so you can change them before asking.
