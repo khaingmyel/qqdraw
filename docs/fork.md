@@ -255,22 +255,29 @@ product UI.
 These are the upstream files touched for that reason. Every one is a deletion or
 a copy change; none changes behaviour:
 
-| File                                                      | Change                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `components/LayerUI.tsx`                                  | The hamburger menu no longer renders the **Excalidraw links** group (`MainMenu.DefaultItems.Socials` → GitHub / X / Discord). `Socials` stays exported, so the package's public shape is unchanged.                                                                                                 |
-| `components/HelpDialog.tsx`                               | Dropped the header linking to their docs, blog, GitHub issues, and YouTube. The shortcut reference below it is untouched.                                                                                                                                                                           |
-| `components/LibraryMenuControlButtons.tsx`                | Renders only its children. The **browse libraries** button (`LibraryMenuBrowseButton` → libraries.excalidraw.com) is deleted, so the library is import-only: **Open** a file, **Save to…**, **Reset library**. `libraryReturnUrl` / `id` / `theme` stay in the prop type, so callers are unchanged. |
-| `components/LibraryMenuHeaderContent.tsx`                 | Removed the **Publish library** item and its success dialog (both uploaded to libraries.excalidraw.com). `components/PublishLibrary.tsx` and its `.scss` went with it — nothing referenced them once the item was gone.                                                                             |
-| `components/BraveMeasureTextError.tsx`, `locales/en.json` | The Brave fingerprinting notice is plain text: no docs link, no "open an issue" / Discord prompt.                                                                                                                                                                                                   |
-| `data/json.ts`, `components/App.tsx`                      | Native file-picker descriptions read "Drawing file(s)" / "Library file", and the embed iframe's title is "Embedded content" instead of naming the upstream project to screen readers.                                                                                                               |
+| File                                                              | Change                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components/LayerUI.tsx`, `components/main-menu/DefaultItems.tsx` | The hamburger menu no longer renders the **Excalidraw links** group, and `MainMenu.DefaultItems.Socials` (GitHub / X / Discord) is deleted outright rather than left unreferenced, so the URLs never reach the bundle. The fork's own demo and example menus lose their copies too.                 |
+| `components/HelpDialog.tsx`                                       | Dropped the header linking to their docs, blog, GitHub issues, and YouTube. The shortcut reference below it is untouched.                                                                                                                                                                           |
+| `components/LibraryMenuControlButtons.tsx`                        | Renders only its children. The **browse libraries** button (`LibraryMenuBrowseButton` → libraries.excalidraw.com) is deleted, so the library is import-only: **Open** a file, **Save to…**, **Reset library**. `libraryReturnUrl` / `id` / `theme` stay in the prop type, so callers are unchanged. |
+| `components/LibraryMenuHeaderContent.tsx`                         | Removed the **Publish library** item and its success dialog (both uploaded to libraries.excalidraw.com). `components/PublishLibrary.tsx` and its `.scss` went with it — nothing referenced them once the item was gone.                                                                             |
+| `components/BraveMeasureTextError.tsx`, `locales/en.json`         | The Brave fingerprinting notice is plain text: no docs link, no "open an issue" / Discord prompt.                                                                                                                                                                                                   |
+| `data/json.ts`, `components/App.tsx`                              | Native file-picker descriptions read "Drawing file(s)" / "Library file", and the embed iframe's title is "Embedded content" instead of naming the upstream project to screen readers.                                                                                                               |
 
 Locale keys that still contain the upstream name are the ones this product never
 renders: `addWatermark`, `madeWithExcalidraw`, `installPWA`, `uploadedSecurly`,
 `shareTitle`, the `excalidrawplus_*` set, and the end-to-end-encryption share
 strings. They belong to Excalidraw+ surfaces gated behind `onExportToBackend`,
 `addWatermark`, and the share-dialog component — none of which
-`excalidraw-stage.tsx` passes or mounts. If that ever changes, neutralise the copy
-in the same commit.
+`excalidraw-stage.tsx` passes or mounts. (`labels.followUs` /
+`labels.discordChat` also survive because the fork's demo app still uses them in
+its own settings menu.) If any of those surfaces ever reaches the board,
+neutralise the copy in the same commit.
+
+Two URL lists stay on purpose, because they are matching rules rather than links:
+`ALLOWED_DOMAINS` in `element/embeddable.ts` (which URLs may render as an embed)
+and `ALLOWED_LIBRARY_URLS` in `data/library.ts` (which hosts a library may be
+installed from). Neither is reachable from our chrome.
 
 Do not turn this into a rename. The package name, the `.excalidraw` /
 `.excalidrawlib` extensions (`VERSIONS.excalidrawLibrary` still backs the format),
