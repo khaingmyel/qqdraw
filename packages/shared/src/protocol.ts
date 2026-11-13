@@ -5,6 +5,12 @@ export const MAX_NAME_LENGTH = 48;
 export const MAX_ELEMENTS_PER_MESSAGE = 5000;
 export const MAX_FILES_PER_MESSAGE = 16;
 export const MAX_SELECTED_IDS = 1000;
+/**
+ * Generous bound for a viewport in scene coordinates. Large enough for any
+ * board a person could actually navigate, small enough that a hostile client
+ * cannot make everyone else's canvas jump to 1e300.
+ */
+export const MAX_VIEWPORT_BOUNDS = 10_000_000;
 
 export type Peer = {
   userId: string;
@@ -77,6 +83,24 @@ export type BoardListItem = BoardMeta & {
   elementCount: number;
 };
 
+/**
+ * What one person can see, in scene coordinates.
+ *
+ * Following someone means copying their viewport, so this is the only thing
+ * that has to travel for it: not the elements, and not our own zoom. Explicit
+ * fields rather than Excalidraw's `[x1, y1, x2, y2]` tuple, so the wire stays
+ * readable.
+ */
+export type ViewportBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/** Whether a follow message starts a subscription or ends one. */
+export type FollowAction = "follow" | "unfollow";
+
 /* -------------------------------------------------------------------------- */
 /*                                 client → server                            */
 /* -------------------------------------------------------------------------- */
@@ -86,6 +110,14 @@ export type ClientMessage =
   | { t: "elements"; elements: SceneElement[] }
   | { t: "files"; files: SceneFile[] }
   | ({ t: "presence" } & PresenceState)
+  /**
+   * You follow a *cursor*, so `target` is a connection id and a person may
+   * have several. `unfollow` names the connection that was being followed, so
+   * it can stop pushing its viewport; it is not "unfollow whoever" because the
+   * server must be able to tell that to the right person.
+   */
+  | { t: "follow"; target: string; action: FollowAction }
+  | { t: "viewport"; bounds: ViewportBounds }
   | { t: "ping" };
 
 /* -------------------------------------------------------------------------- */
@@ -108,6 +140,10 @@ export type ServerMessage =
   | ({ t: "presence"; socketId: string; userId: string } & PresenceState)
   | { t: "peer-joined"; peer: Peer; socketId: string }
   | { t: "peer-left"; userId: string; socketId: string }
+  /** `from` started or stopped following `target`. */
+  | { t: "follow"; from: string; target: string; action: FollowAction }
+  /** The followed connection's viewport, pushed only while it is followed. */
+  | { t: "viewport"; from: string; bounds: ViewportBounds }
   | { t: "error"; code: string; message: string }
   | { t: "pong" };
 
@@ -287,6 +323,53 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
 
     case "presence": {
       return { ok: true, value: { t: "presence", ...parsePresence(payload) } };
+    }
+
+    case "follow": {
+      if (!isShortString(payload.target, 128)) {
+        return { ok: false, error: "Invalid follow target" };
+      }
+      if (payload.action !== "follow" && payload.action !== "unfollow") {
+        return { ok: false, error: "Invalid follow action" };
+      }
+      return {
+        ok: true,
+        value: {
+          t: "follow",
+          target: payload.target,
+          action: payload.action,
+        },
+      };
+    }
+
+    case "viewport": {
+      const bounds = payload.bounds;
+      if (!isRecord(bounds)) {
+        return { ok: false, error: "bounds must be an object" };
+      }
+
+      const { x, y, width, height } = bounds;
+      if (
+        !isFiniteNumber(x) ||
+        !isFiniteNumber(y) ||
+        !isFiniteNumber(width) ||
+        !isFiniteNumber(height)
+      ) {
+        return { ok: false, error: "bounds must be finite numbers" };
+      }
+      if (width <= 0 || height <= 0) {
+        return { ok: false, error: "bounds must have a positive size" };
+      }
+      if (
+        Math.abs(x) > MAX_VIEWPORT_BOUNDS ||
+        Math.abs(y) > MAX_VIEWPORT_BOUNDS ||
+        width > MAX_VIEWPORT_BOUNDS ||
+        height > MAX_VIEWPORT_BOUNDS
+      ) {
+        return { ok: false, error: "bounds out of range" };
+      }
+
+      return { ok: true, value: { t: "viewport", bounds: { x, y, width, height } } };
     }
 
     case "ping": {

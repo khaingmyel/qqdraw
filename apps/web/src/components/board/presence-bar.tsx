@@ -53,10 +53,15 @@ export function PresenceBar({
   peers,
   self,
   onRenameSelf,
+  followingUserId,
+  onFollowUser,
 }: {
   peers: Peer[];
   self: Identity | null;
   onRenameSelf: (name: string) => void;
+  /** Person whose viewport we are mirroring, if any. */
+  followingUserId: string | null;
+  onFollowUser: (userId: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -89,9 +94,30 @@ export function PresenceBar({
           </button>
         ) : null}
 
-        {others.slice(0, MAX_VISIBLE_PEERS).map((peer) => (
-          <Avatar key={peer.userId} id={peer.userId} name={peer.name} />
-        ))}
+        {others.slice(0, MAX_VISIBLE_PEERS).map((peer) => {
+          const isFollowed = peer.userId === followingUserId;
+          return (
+            <button
+              key={peer.userId}
+              type="button"
+              onClick={() => onFollowUser(peer.userId)}
+              // Following is a view of someone else's screen, so the chip that
+              // starts it says so on hover, and the ring says it while it is on.
+              title={
+                isFollowed ? `Stop following ${peer.name}` : `Follow ${peer.name}`
+              }
+              aria-pressed={isFollowed}
+              aria-label={
+                isFollowed ? `Stop following ${peer.name}` : `Follow ${peer.name}`
+              }
+              className={`rounded-full outline-offset-2 transition-shadow ${
+                isFollowed ? "ring-2 ring-ink" : "hover:ring-2 hover:ring-line-strong"
+              }`}
+            >
+              <Avatar id={peer.userId} name={peer.name} />
+            </button>
+          );
+        })}
 
         {overflow > 0 ? (
           <span className="grid size-7 place-items-center rounded-full border border-line bg-surface font-mono text-[10px] text-secondary">

@@ -1,10 +1,13 @@
 "use client";
 
 import type {
+  FollowAction,
   Peer,
   PresenceState,
   SceneElement,
   SceneFile,
+  ServerMessage,
+  ViewportBounds,
 } from "@qqdraw/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Identity } from "../identity";
@@ -28,6 +31,8 @@ export type CollabSceneHandlers = {
     selectedElementIds: string[];
   }) => void;
   onPeerLeft: (socketId: string) => void;
+  onFollow: (message: Extract<ServerMessage, { t: "follow" }>) => void;
+  onViewport: (message: Extract<ServerMessage, { t: "viewport" }>) => void;
 };
 
 /**
@@ -108,6 +113,8 @@ export function useCollab(options: {
           }
           handlersRef.current.onPeerLeft(socketId);
         },
+        onFollow: (message) => handlersRef.current.onFollow(message),
+        onViewport: (message) => handlersRef.current.onViewport(message),
       },
     });
 
@@ -125,11 +132,25 @@ export function useCollab(options: {
   return {
     status,
     peers,
+    /**
+     * The connection id behind a person, for actions that are per connection
+     * (following a cursor). `null` when they have no live socket.
+     */
+    socketIdFor: (userId: string): string | null => {
+      for (const [socketId, id] of socketsRef.current) {
+        if (id === userId) return socketId;
+      }
+      return null;
+    },
     sendElements: (elements: readonly SceneElement[]) =>
       connectionRef.current?.sendElements(elements),
     sendFiles: (files: readonly SceneFile[]) =>
       connectionRef.current?.sendFiles(files),
     sendPresence: (presence: PresenceState) =>
       connectionRef.current?.sendPresence(presence),
+    sendFollow: (target: string, action: FollowAction) =>
+      connectionRef.current?.sendFollow(target, action),
+    sendViewport: (bounds: ViewportBounds) =>
+      connectionRef.current?.sendViewport(bounds),
   };
 }

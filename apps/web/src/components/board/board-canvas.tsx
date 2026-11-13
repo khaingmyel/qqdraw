@@ -22,8 +22,19 @@ const ExcalidrawStage = dynamic(
 export type BoardCanvasProps = {
   transport: StageTransport;
   onReady: (handle: StageHandle) => void;
+  onFollowChange?: (userId: string | null) => void;
 };
 
-export function BoardCanvas({ transport, onReady }: BoardCanvasProps) {
-  return <ExcalidrawStage transport={transport} onReady={onReady} />;
+export function BoardCanvas({
+  transport,
+  onReady,
+  onFollowChange,
+}: BoardCanvasProps) {
+  return (
+    <ExcalidrawStage
+      transport={transport}
+      onReady={onReady}
+      onFollowChange={onFollowChange}
+    />
+  );
 }

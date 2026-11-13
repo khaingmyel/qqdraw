@@ -180,6 +180,29 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         break;
       }
 
+      case "follow": {
+        // Keyed by connection, so it goes to the room with the sender's socket
+        // id: the target has to know *which* viewer to push its viewport to.
+        room.broadcast(
+          {
+            t: "follow",
+            from: session.socketId,
+            target: message.target,
+            action: message.action,
+          },
+          session.socketId,
+        );
+        break;
+      }
+
+      case "viewport": {
+        room.broadcast(
+          { t: "viewport", from: session.socketId, bounds: message.bounds },
+          session.socketId,
+        );
+        break;
+      }
+
       case "ping": {
         send(session, { t: "pong" });
         break;
