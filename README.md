@@ -162,7 +162,12 @@ TypeScript source directly (Bun and Turbopack compile workspace packages).
 A board's `visibility` decides who gets in. **Public** — the default — is open to
 anyone with the link, guests included. **Private** means the owner plus the
 accounts in `board_members`; everyone else gets the same `404` a missing board
-gets. The rule lives in one place per side: `boardForViewer` on the server, called
+gets. The owner manages that list from the `Members` button in the board header:
+they add someone by the email that person signed in with, and removing them takes
+effect immediately. An invitation is an account, not a link, so the invitee must
+have signed in once — emailed invitations are the next step.
+
+The rule lives in one place per side: `boardForViewer` on the server, called
 by both `GET /api/boards/:id` and the WebSocket `hello`, and the client treats the
 `4401`/`4403`/`4404` close codes as final rather than retrying.
 

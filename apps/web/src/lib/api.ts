@@ -1,6 +1,7 @@
 import type {
   AccountUser,
   BoardListItem,
+  BoardMember,
   BoardMeta,
   BoardVisibility,
   MeResponse,
@@ -142,6 +143,23 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
 
     async deleteBoard(id: string): Promise<void> {
       await call<{ ok: true }>(`/api/boards/${id}`, { method: "DELETE" });
+    },
+
+    async listBoardMembers(id: string): Promise<BoardMember[]> {
+      return call<BoardMember[]>(`/api/boards/${id}/members`);
+    },
+
+    async inviteBoardMember(id: string, email: string): Promise<BoardMember> {
+      return call<BoardMember>(`/api/boards/${id}/members`, {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+    },
+
+    async removeBoardMember(id: string, userId: string): Promise<void> {
+      await call<{ ok: true }>(`/api/boards/${id}/members/${userId}`, {
+        method: "DELETE",
+      });
     },
   };
 }

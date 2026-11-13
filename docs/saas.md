@@ -198,13 +198,20 @@ implemented once, in `boardForViewer` in the server's board service:
   flipping a board to private also calls `roomRegistry.evictExcept`, which closes
   the sockets that are no longer allowed (`4403`). Guests who joined while the
   board was public cannot keep drawing until they happen to reconnect.
-- **The invite flow is the deferred piece.** An invitation is a membership row,
-  and creating one currently means inserting it directly; the emailed token that
-  creates it is the next fit on this seam, not a new model.
+- **Inviting is an owner-only member list, by email of an existing account.**
+  `GET/POST/DELETE /api/boards/:id/members` list, add and remove members, and the
+  board header renders the list behind a `Members` button. The invitee must have
+  signed in once: an invitation is a membership row and a guest has no id to hold
+  one. Authorization is checked before the email is looked up, so a member
+  probing addresses gets `403`, not a hint about who has an account. Removing
+  someone also evicts them from the live room. The **emailed token** that removes
+  the "must have signed in" precondition is the next fit on this seam — a route
+  and a mail provider, not a new model.
 
-On the board screen the owner gets a Public/Private toggle in the header (the
-share-link button is disabled while the board is private), the gallery shows a
-`private` chip, and members see the state as a static label rather than a control.
+On the board screen the owner gets a Public/Private toggle and the `Members`
+panel in the header, the gallery shows a `private` chip, and members see the
+state as a static label rather than a control. `Share` still copies the link on a
+private board, because that is how the owner sends it to the people they invited.
 
 ### Phase 3 — The plan seam (no billing)
 

@@ -103,6 +103,21 @@ export type BoardListItem = BoardMeta & {
 };
 
 /**
+ * Someone who may open a private board.
+ *
+ * An invitation is an account, not a link: a guest has no id to hold a row, so
+ * the invitee has to have signed in once. This list is the audience the server
+ * checks, and what the owner manages from the board header.
+ */
+export type BoardMember = {
+  userId: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  addedAt: string;
+};
+
+/**
  * What one person can see, in scene coordinates.
  *
  * Following someone means copying their viewport, so this is the only thing

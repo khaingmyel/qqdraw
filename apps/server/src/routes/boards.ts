@@ -4,13 +4,18 @@ import {
   MAX_BOARD_TITLE_LENGTH,
 } from "@qqdraw/shared";
 import {
+  addBoardMember,
   boardAudience,
   boardForViewer,
   boardOwner,
   createBoard,
   deleteBoard,
+  getBoard,
   listBoards,
+  listBoardMembers,
+  removeBoardMember,
   updateBoard,
+  userByEmail,
 } from "../boards/service.ts";
 import { sessionUser } from "../auth/session.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
@@ -137,6 +142,114 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         visibility: t.Optional(visibilitySchema),
       }),
       detail: { summary: "Rename or change visibility (owner only)" },
+    },
+  )
+
+  // --- Members ---------------------------------------------------------
+  // An invitation is a membership row, so inviting needs an account: a guest
+  // has no id to grant. The emailed token that creates this row without the
+  // owner knowing the address first is the next fit on this seam.
+
+  .get(
+    "/boards/:id/members",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to see the members" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can see the members" });
+      }
+
+      return listBoardMembers(params.id);
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      detail: { summary: "List the invited members of a board (owner only)" },
+    },
+  )
+
+  .post(
+    "/boards/:id/members",
+    async ({ request, params, body, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to invite someone" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can invite people" });
+      }
+
+      const account = await userByEmail(body.email);
+      if (!account) {
+        // One answer for "no such account" and for a typo: the invitee has to
+        // have signed in once, and guessing which mistake it was helps nobody.
+        return status(404, { error: "No account with that email yet" });
+      }
+      if (account.id === owner.ownerId) {
+        return status(400, { error: "The owner is already on the board" });
+      }
+
+      await addBoardMember(params.id, account.id);
+
+      return status(201, {
+        userId: account.id,
+        name: account.name,
+        email: account.email,
+        avatarUrl: account.avatarUrl,
+        addedAt: new Date().toISOString(),
+      });
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({ email: t.String({ minLength: 3, maxLength: 320 }) }),
+      detail: { summary: "Invite an existing account to a board (owner only)" },
+    },
+  )
+
+  .delete(
+    "/boards/:id/members/:userId",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to remove someone" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can remove people" });
+      }
+
+      const removed = await removeBoardMember(params.id, params.userId);
+      if (!removed) {
+        return status(404, { error: "Not a member of this board" });
+      }
+
+      // A private board must not keep serving someone who was just removed.
+      // Public boards admit them by link anyway, so there is nothing to evict.
+      const board = await getBoard(params.id);
+      if (board?.visibility === "private") {
+        roomRegistry.evictExcept(params.id, await boardAudience(params.id));
+      }
+
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String(), userId: t.String() }),
+      detail: { summary: "Remove an invited member (owner only)" },
     },
   )
 
