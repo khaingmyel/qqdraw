@@ -300,9 +300,16 @@ survives a reload.
 
 The hamburger menu's **Canvas grid** control, directly under **Canvas
 background**, picks what sits behind the scene: **Plain** (bare paper), **Dots**
-(a neutral dot lattice) or **Grid** (upstream's dashed rules). All three are
+(the gallery's dot texture) or **Grid** (upstream's dashed rules). All three are
 achromatic and deliberately quiet — the background is never louder than the
 work on it.
+
+**Dots are the same paper as the home page.** The gallery paints its board grid
+with `.grid-surface` in `apps/web/src/app/globals.css` — a 24px tile with a 1px
+`gridDot` disc — and the canvas reproduces that tile exactly, rather than
+upstream's 20px rules lattice or a heavier, emphasised dot grid. That is why the
+dot pitch is a constant: `gridSize` is the _snapping_ lattice the rules follow,
+and the texture should not move when it changes.
 
 Like the minimap, this is a per-browser preference: `localStorage` key
 `qqdraw-canvas-grid-v1`, never sent to the server and never stored on the board.
@@ -315,13 +322,19 @@ This one **is** a fork change, because the pattern is drawn into the static
 canvas:
 
 - `vendor/excalidraw/packages/excalidraw/qqdraw/canvas-grid.ts` holds the
-  tokens (`gridLine` `#EAEAE6`, `gridDot` `#D6D6D1`), the on-screen dot radius and
-  the mapping between the three-way choice and app state.
+  tokens (`gridLine` `#EAEAE6`, `gridDot` `#D6D6D1`), the 24px dot pitch and the
+  mapping between the three-way choice and app state.
 - `renderer/staticScene.ts` keeps upstream's dashed rules (recoloured) and adds
-  a dot branch: one path for the regular dots, one for the every-fifth emphasis
-  dots, each filled once, with radii divided by zoom so the texture is constant on
-  screen. Below a 12px cell only the emphasis dots are drawn — the same call
-  upstream makes for rules when zoomed out.
+  a dot branch: the whole lattice goes into one path and one fill (thousands of
+  arcs, so filling per dot would cost far more than the two composites rules
+  need), radii divide by zoom so the texture is constant on screen, and the
+  lattice is dropped below an 8px on-screen pitch, where it would read as a grey
+  wash. Dot centres are rounded to whole scene units: a 2px disc centred between
+  pixels smears into four half-covered ones instead of the gallery's crisp dot.
+  The radius is 1.25 rather than the gallery's 1 because canvas antialiasing of a
+  2px disc only fills ~half of each pixel; 1.25 is the smallest value that
+  saturates the same 2×2 block the CSS gradient paints, so both surfaces read at
+  the same weight.
 - App state gains `gridStyle: "lines" | "dots"` beside `gridModeEnabled`, so the
   `gridMode` shortcut keeps working on its own. It is `{ browser: true, export:
 false, server: false }`: a viewer preference, not scene content.
@@ -330,9 +343,9 @@ Only light-mode values exist; Carbon Dark inverts the canvas with a CSS filter,
 so the lattice inverts with the paper.
 
 `bun run presence:check` drives the real menu in an empty board and counts
-non-paper pixels on the static canvas: Plain paints 0, Dots paints tens of
-thousands, rules paint clearly more than dots — and after a reload both the
-pixels and the checked option come back the way they were left.
+non-paper pixels on the static canvas: Plain paints 0, Dots paints a few thousand
+(2×2 blocks on a 24px pitch), rules paint an order of magnitude more — and after
+a reload both the pixels and the checked option come back the way they were left.
 
 ---
 

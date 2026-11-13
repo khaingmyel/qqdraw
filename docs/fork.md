@@ -219,6 +219,18 @@ grid — dashed rules, `#e5e5e5`, bold every fifth — gated only on
 `gridModeEnabled`. Dots cannot be a CSS treatment of that, so `strokeGrid` grew
 a `gridStyle` branch and the colours moved into `qqdraw/canvas-grid.ts`.
 
+The dot lattice is a copy of the gallery's `.grid-surface` texture in
+`apps/web/src/app/globals.css` — a 24px tile with a 1px `gridDot` disc — so the
+board and the home page are the same paper. Two consequences worth keeping:
+
+- the pitch is a constant in `canvas-grid.ts`, not `gridSize`. `gridSize` (20px
+  default) is the _snapping_ lattice, which upstream's rules are drawn on; the
+  texture should not change when snapping does.
+- the radius is 1.25, not the tile's 1. Canvas antialiases a 2px disc into four
+  half-covered pixels, which reads lighter than the CSS gradient's hard edge; 1.25
+  saturates the same 2×2 block, and dot centres are rounded to whole scene units so
+  that block is crisp.
+
 The state split follows upstream's own toggle rather than replacing it:
 `gridModeEnabled` still means on/off (the `gridMode` action and
 <kbd>Ctrl</kbd>+<kbd>'</kbd> keep working), and the new `gridStyle: "lines" |
