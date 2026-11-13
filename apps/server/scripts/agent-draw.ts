@@ -14,6 +14,7 @@ import {
   type RunResult,
   type Point,
 } from "../src/agent/run.ts";
+import { env } from "../src/env.ts";
 import type { AgentTurn, SceneElement } from "@qqdraw/shared";
 
 const prompt = process.argv.slice(2).join(" ").trim() || "the architecture of Shopify";
@@ -39,6 +40,7 @@ const board: AgentBoard = {
 };
 
 console.log(`planner  ${describePlanner()}`);
+console.log(`pace     delay x${env.agentDelayScale}`);
 console.log(`prompt   ${prompt}`);
 console.log("");
 
@@ -59,7 +61,9 @@ const timed = {
   },
 };
 
-const result: RunResult = await new LocalOrchestrator({ timings: { staggerMs: 0 } }).run({
+const result: RunResult = await new LocalOrchestrator({
+  delayScale: env.agentDelayScale,
+}).run({
   board,
   planner: timed,
   prompt,

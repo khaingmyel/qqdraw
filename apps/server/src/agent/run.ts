@@ -96,26 +96,51 @@ export interface Orchestrator {
 export type Timings = {
   /** Gap between two workers starting, so a wave reads as a wave. */
   staggerMs: number;
-  /** One cursor waypoint. The client already eases between them. */
+  /**
+   * How often a waypoint goes out.
+   *
+   * Kept at the cadence a person's own cursor uses, because that cadence is what
+   * makes motion read as motion: the canvas draws whatever it last heard, so a
+   * cursor is as smooth as it is chatty. Slowing a cursor means smaller hops at
+   * the same rate, never the same hops further apart.
+   */
   cursorStepMs: number;
-  /** Distance between waypoints, in scene units. */
-  cursorStepPx: number;
+  /**
+   * How fast a cursor travels, in scene units per second.
+   *
+   * This is the number people mean when they say a cursor is too fast, and it is
+   * a speed rather than a distance for exactly that reason: 140 units every 40 ms
+   * is 3500/s, which crosses a region in a blur.
+   */
+  cursorSpeed: number;
   /** How long a finished worker's cursor parks before it leaves. */
   settleMs: number;
   /** Packed regions wrap at about this width. */
   packWidth: number;
 };
 
+/**
+ * Deliberate rather than brisk.
+ *
+ * The first version moved at 3500 units a second, which read as a teleport with
+ * a trail. 650 is about the speed of a hand dragging a pointer across a board:
+ * fast enough to be purposeful, slow enough that you can see where it is going.
+ */
 const DEFAULT_TIMINGS: Timings = {
-  staggerMs: 280,
+  staggerMs: 450,
   cursorStepMs: 40,
-  cursorStepPx: 140,
-  settleMs: 700,
+  cursorSpeed: 650,
+  settleMs: 850,
   packWidth: 1_600,
 };
 
-/** A long trip is still a few hundred milliseconds, not a tour of the board. */
-const MAX_CURSOR_STEPS = 24;
+/**
+ * A far corner is still a couple of seconds away, not a slow tour of the board.
+ *
+ * Only reached by extreme slowdowns, where the alternative is a cursor that
+ * takes ten seconds to arrive.
+ */
+const MAX_CURSOR_STEPS = 120;
 
 export const LEAD_ROLE = "lead";
 
@@ -129,6 +154,13 @@ function countDrawable(region: RegionPlan): number {
 
 export type LocalOrchestratorOptions = {
   timings?: Partial<Timings>;
+  /**
+   * Multiplies how long a turn takes. 1 is the default; 2 is twice as slow.
+   *
+   * Applied to the waits and to the cursor's speed, but not to its cadence: a
+   * slower turn should look smoother, not steppier.
+   */
+  delayScale?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -143,11 +175,32 @@ export type LocalOrchestratorOptions = {
  */
 export class LocalOrchestrator implements Orchestrator {
   private readonly timings: Timings;
+  /** Distance covered by one waypoint, derived from speed and cadence. */
+  private readonly stepDistance: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(options: LocalOrchestratorOptions = {}) {
-    this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+    const scale =
+      Number.isFinite(options.delayScale) && (options.delayScale ?? 0) > 0
+        ? (options.delayScale as number)
+        : 1;
+
+    const merged = { ...DEFAULT_TIMINGS, ...options.timings };
+
+    this.timings = {
+      ...merged,
+      staggerMs: merged.staggerMs * scale,
+      // Cadence is deliberately not scaled: slower means smaller hops.
+      settleMs: merged.settleMs * scale,
+      cursorSpeed: merged.cursorSpeed / scale,
+    };
+
+    this.stepDistance = Math.max(
+      1,
+      (this.timings.cursorSpeed * this.timings.cursorStepMs) / 1000,
+    );
+
     this.now = options.now ?? Date.now;
     this.sleep =
       options.sleep ??
@@ -421,7 +474,7 @@ export class LocalOrchestrator implements Orchestrator {
     const distance = Math.hypot(dx, dy);
     const steps = Math.min(
       MAX_CURSOR_STEPS,
-      Math.max(1, Math.round(distance / this.timings.cursorStepPx)),
+      Math.max(1, Math.ceil(distance / this.stepDistance)),
     );
 
     for (let step = 1; step <= steps; step++) {
