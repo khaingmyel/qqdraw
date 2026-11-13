@@ -71,6 +71,54 @@ try {
   throw new Error(`Invalid TYPESAFE_SYSTEM_ONE_URL: ${typesafeSystemOneUrl}`);
 }
 
+/**
+ * The agent's planner: an OpenAI-compatible chat model that decides what a
+ * request is made of.
+ *
+ * The base URL here is the host root (`.../v1`), the opposite of the Jev endpoint
+ * above, because this follows the OpenAI convention: the transport appends
+ * `/chat/completions`. Point it at anything that speaks that shape, including a
+ * local server, which is also why the key is optional until a planner is chosen.
+ */
+const agentLlmBaseUrl = (
+  process.env.AGENT_LLM_BASE_URL?.trim() || "https://api.openai.com/v1"
+).replace(/\/+$/, "");
+
+try {
+  new URL(agentLlmBaseUrl);
+} catch {
+  throw new Error(`Invalid AGENT_LLM_BASE_URL: ${agentLlmBaseUrl}`);
+}
+
+const agentLlmApiKey = process.env.AGENT_LLM_API_KEY?.trim() ?? "";
+const agentLlmModel = process.env.AGENT_LLM_MODEL?.trim() || "gpt-4o-mini";
+
+/**
+ * Which planner a turn uses.
+ *
+ * `stub` draws a fixed diagram so the wave can be watched with no model at all;
+ * `llm` asks the configured model. Left unset it follows the key: a configured
+ * deployment plans for real, a bare checkout still has something to look at.
+ */
+const rawAgentPlanner = process.env.AGENT_PLANNER?.trim().toLowerCase() ?? "";
+if (rawAgentPlanner !== "" && rawAgentPlanner !== "stub" && rawAgentPlanner !== "llm") {
+  throw new Error(
+    `Invalid AGENT_PLANNER: ${rawAgentPlanner} (expected "stub" or "llm")`,
+  );
+}
+if (rawAgentPlanner === "llm" && agentLlmApiKey === "") {
+  throw new Error(
+    "AGENT_PLANNER=llm needs AGENT_LLM_API_KEY; omit it to run the stub.",
+  );
+}
+
+const agentPlanner: "stub" | "llm" =
+  rawAgentPlanner === "stub" || rawAgentPlanner === "llm"
+    ? rawAgentPlanner
+    : agentLlmApiKey !== ""
+      ? "llm"
+      : "stub";
+
 export const env = {
   port,
   databaseUrl:
@@ -119,6 +167,17 @@ export const env = {
   typesafeModel: process.env.TYPESAFE_MODEL?.trim() || "jev-latest",
   typesafeSystemOneUrl,
   typesafeEnabled: (process.env.TYPESAFE_API_KEY?.trim() ?? "") !== "",
+
+  /**
+   * The agent's planner (OpenAI-compatible). Separate from the judgement layer
+   * above on purpose: one decides what a diagram is made of, the other decides
+   * what a person's label means. They are different jobs, different models and
+   * different failure modes, and a single variable for both would blur that.
+   */
+  agentPlanner,
+  agentLlmApiKey,
+  agentLlmBaseUrl,
+  agentLlmModel,
 
   /**
    * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:

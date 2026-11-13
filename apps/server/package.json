@@ -10,6 +10,7 @@
     "test": "bun test",
     "smoke": "bun scripts/smoke.ts",
     "agent:probe": "bun scripts/probe-agent.ts",
+    "agent:draw": "bun scripts/agent-draw.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"
