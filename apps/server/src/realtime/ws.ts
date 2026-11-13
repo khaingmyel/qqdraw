@@ -20,6 +20,13 @@ import { roomRegistry } from "./rooms.ts";
 const HELLO_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
 
+/** For a limit a person reads, not a number a machine parses. */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / 1024 / 1024)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 const EMPTY_PRESENCE: PresenceState = {
   pointer: null,
   button: "up",
@@ -147,6 +154,16 @@ function closeQuietly(
 }
 
 export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
+  /**
+   * Room for a file message the protocol is still allowed to accept.
+   *
+   * `parseSceneFile` caps one data URL at 32 MB, and the runtime default (16 MiB)
+   * sits below that — so an image between the two limits would be killed by
+   * transport instead of being answered. The ceiling here is deliberately above
+   * the protocol's, which lets the parser refuse an oversized image with a
+   * message the client can show rather than a dead socket.
+   */
+  maxPayloadLength: 40 * 1024 * 1024,
   open(ws) {
     const socketId = ws.id;
 
@@ -248,12 +265,25 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       }
 
       case "files": {
-        const fresh = room.registerFiles(message.files);
-        if (fresh.length > 0) {
+        const { accepted, refused } = room.registerFiles(message.files);
+
+        if (accepted.length > 0) {
           room.broadcast(
-            { t: "files", files: fresh, from: session.userId },
+            { t: "files", files: accepted, from: session.userId },
             session.socketId,
           );
+        }
+
+        // The ceiling is per board, so this is aimed at the person who pasted
+        // the image: they are the one who can delete something or shrink it.
+        if (refused.length > 0) {
+          send(session, {
+            t: "error",
+            code: "file-limit",
+            message: `This board is at its ${formatBytes(
+              env.maxBoardFileBytes,
+            )} image limit. Delete an image to make room.`,
+          });
         }
         break;
       }

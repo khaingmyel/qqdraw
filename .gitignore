@@ -15,5 +15,8 @@ packages/canvas/dist
 # you'd rather track it from here (see "Open decisions" in that document).
 /vendor/excalidraw/
 
+# Uploaded bytes live here (see FILES_DIR); Postgres keeps only their metadata.
+/apps/server/.files/
+
 # creds
 creds
