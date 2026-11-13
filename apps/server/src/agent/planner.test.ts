@@ -8,7 +8,7 @@ import {
   type ChatTransport,
   type FetchLike,
 } from "./planner";
-import { parsePartition, type Partition } from "./partition";
+import { parseAgentPlan, parsePartition, type Partition } from "./partition";
 
 function asPartition(value: unknown): Partition {
   const parsed = parsePartition(value);
@@ -111,8 +111,11 @@ describe("createLlmPlanner", () => {
     expect(requests[0]!.messages[0]!.content).toContain(
       "Do not assume it is about software",
     );
-    expect(requests[0]!.messages[0]!.content).toContain("step");
-    expect(requests[0]!.messages[0]!.content).toContain("decision");
+    // The diagram answer is Mermaid: that is the diagram language a model is
+    // fluent in, and the prompt has to ask for it or the answer comes back as
+    // the node/edge JSON nobody writes from memory.
+    expect(requests[0]!.messages[0]!.content).toContain("flowchart TD");
+    expect(requests[0]!.messages[0]!.content).toContain("A -->|carries| B");
 
     expect(requests[0]!.messages[1]).toEqual({
       role: "user",
@@ -120,6 +123,207 @@ describe("createLlmPlanner", () => {
     });
 
     expect(result.regions[0]!.role).toBe("checkout");
+  });
+
+  /**
+   * The worked example in the prompt is a promise: it shows the exact shape the
+   * parser wants. A model copies the format it is shown, so an example that
+   * cannot be drawn is worse than no example at all.
+   */
+  test("shows a worked example that the parser accepts", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "how a bill becomes law",
+      signal: new AbortController().signal,
+    });
+
+    const example = requests[0]!.messages[0]!.content
+      .split("\n")
+      .find((line) => line.startsWith('{"mode":"diagram"'));
+    expect(example).toBeDefined();
+
+    const parsed = parseAgentPlan(JSON.parse(example!));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.plan.kind).toBe("diagram");
+  });
+
+  /**
+   * The sequence example is the second promise, and the one a model is most
+   * likely to copy verbatim: `+`/`-`, `alt`/`else` and a nested close are all
+   * easy to get subtly wrong in a way only the reader would notice.
+   */
+  test("shows a sequence example that the reader accepts", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "what happens when a user signs in",
+      signal: new AbortController().signal,
+    });
+
+    const examples = requests[0]!.messages[0]!.content
+      .split("\n")
+      .filter((line) => line.startsWith('{"mode":"diagram"'));
+    expect(examples).toHaveLength(4);
+
+    const parsed = parseAgentPlan(JSON.parse(examples[1]!));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    expect(region.kind).toBe("sequence");
+    if (region.kind === "sequence") {
+      expect(region.plan.autonumber).toBe(true);
+    }
+  });
+
+  /**
+   * The ER example is the third promise. It is checked separately because its
+   * failure mode is quiet: entity blocks that parse as entities, so the answer
+   * looks drawn while the attributes have gone missing.
+   */
+  test("shows an entity-relationship example that the reader accepts", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "the data model behind a shop",
+      signal: new AbortController().signal,
+    });
+
+    const examples = requests[0]!.messages[0]!.content
+      .split("\n")
+      .filter((line) => line.startsWith('{"mode":"diagram"'));
+
+    const parsed = parseAgentPlan(JSON.parse(examples[2]!));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    if (region.kind !== "diagram") return;
+
+    const entities = region.plan.nodes;
+    expect(entities.map((node) => node.kind)).toEqual([
+      "entity",
+      "entity",
+      "entity",
+    ]);
+    expect(entities[0]!.label).toContain("string id PK");
+    expect(region.plan.edges[0]).toMatchObject({
+      label: "places",
+      fromCardinality: "1",
+      toCardinality: "0..*",
+    });
+  });
+
+  /**
+   * The state example is the fourth promise. Its quiet failure is worst of all:
+   * a `[*]` read as a state name would draw a box called "[*]" where a dot was
+   * meant, and only the reader would notice.
+   */
+  test("shows a state example that the reader accepts", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "how an order moves through checkout",
+      signal: new AbortController().signal,
+    });
+
+    const examples = requests[0]!.messages[0]!.content
+      .split("\n")
+      .filter((line) => line.startsWith('{"mode":"diagram"'));
+
+    const parsed = parseAgentPlan(JSON.parse(examples[3]!));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    if (region.kind !== "diagram") return;
+
+    const kinds = region.plan.nodes.map((node) => node.kind);
+    expect(kinds).toContain("start");
+    expect(kinds).toContain("end");
+    expect(kinds).toContain("state");
+    expect(region.plan.nodes.filter((node) => node.kind === "end")).toHaveLength(
+      2,
+    );
+  });
+
+  test("asks for a sequence diagram when the request is about order", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "what happens when a user signs in",
+      signal: new AbortController().signal,
+    });
+
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("sequenceDiagram");
+    expect(system).toContain("autonumber");
+    expect(system).toContain("alt Token valid");
+    // And still forbids what the builder cannot draw.
+    expect(system).toContain("Never use \"par\"");
+  });
+
+  test("passes a dialect hint without replacing the request", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({
+      model: "test-model",
+      transport,
+      dialect: async () => ({
+        dialect: "sequence",
+        probability: 0.9,
+        source: "model",
+      }),
+    });
+
+    await planner.partition({
+      prompt: "what happens when a user signs in",
+      signal: new AbortController().signal,
+    });
+
+    const user = requests[0]!.messages[1]!;
+    // The words the person wrote come first, exactly as written.
+    expect(user.content.startsWith("what happens when a user signs in")).toBe(true);
+    expect(user.content).toContain("Drawing hint: this reads as a sequence diagram");
+  });
+
+  test("leaves the request untouched when no judge is configured", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "checkout",
+      signal: new AbortController().signal,
+    });
+
+    expect(requests[0]!.messages[1]!.content).toBe("checkout");
+  });
+
+  test("still draws when the judgement endpoint fails", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({
+      model: "test-model",
+      transport,
+      dialect: async () => {
+        throw new Error("connection refused");
+      },
+    });
+
+    const result = asPartition(
+      await planner.partition({
+        prompt: "checkout",
+        signal: new AbortController().signal,
+      }),
+    );
+
+    expect(result.regions[0]!.role).toBe("checkout");
+    // No half-sentence of hint survives the failure.
+    expect(requests[0]!.messages[1]!.content).toBe("checkout");
   });
 
   test("repairs once, telling the model exactly what was wrong", async () => {
