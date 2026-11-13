@@ -437,13 +437,17 @@ A library is a set of reusable stamps — arrows, icons, whole diagrams — expo
 as a `.excalidrawlib` file. Excalidraw's own library panel is available as-is:
 the **Library** button (a book icon) in the top-right of the canvas, then **Open**
 in the panel's `⋯` menu to pick a file. The import merges into your sidebar and
-is remembered per browser (`localStorage` key `qqdraw-library-v1`).
+is remembered per browser (`localStorage` key `qqdraw-library-v1`). Re-importing
+the same file is idempotent — the same stamps collapse instead of stacking, and a
+palette that already accumulated copies collapses the next time it is loaded.
 
 Upstream leaves library persistence to the host app (`useHandleLibrary` in
 `data/library.ts`), so before this the palette only lived until the next reload.
 `apps/web/src/lib/library-storage.ts` is handed to the canvas as
-`initialData.libraryItems` and `onLibraryChange`, and the library UI itself is
-untouched — no fork change.
+`initialData.libraryItems` and `onLibraryChange`. The one fork change is import
+identity: `isUniqueItem` compares element ids rather than `versionNonce`, because
+restoring a library item rewrites the nonce for files whose elements predate
+fractional indices, which made every re-import stack another duplicate.
 
 **The library is yours alone; what you insert is everybody's.** That is the whole
 answer to "how does it show up for people who don't have the file":

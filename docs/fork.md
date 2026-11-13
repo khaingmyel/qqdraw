@@ -150,11 +150,21 @@ to the fork, check whether the imperative API already answers the question —
 keeping it out of the fork is one less thing a merge has to preserve.
 
 The library is the same story in a different direction. Upstream ships the
-import/insert UI but leaves persistence to the host app, so the whole feature is
+import/insert UI but leaves persistence to the host app, so the feature is
 `initialData.libraryItems` plus `onLibraryChange` wired to
-`apps/web/src/lib/library-storage.ts` — public props and one app module, no fork
-edit. Anything you insert is copied into the scene as ordinary elements, so
-collaboration never sees a library; see the [README](../README.md) § Libraries.
+`apps/web/src/lib/library-storage.ts` — public props and one app module. Anything
+you insert is copied into the scene as ordinary elements, so collaboration never
+sees a library; see the [README](../README.md) § Libraries.
+
+One part did need the fork: import identity. `isUniqueItem` in `data/library.ts`
+used to compare `versionNonce` alongside element ids, but restoring a library item
+rewrites `version` and `versionNonce` whenever its elements predate fractional
+indices — `syncInvalidIndices` has to write the index and bumps the version to do
+it. So the same file restored twice looked like two different items, and every
+import stacked another copy; that is every library published before indices
+existed. Identity is now element ids only, `library-storage.ts` collapses
+duplicates already sitting in a palette, and `data/library.test.ts` pins both
+(it fails if the nonce comes back into the comparison).
 
 Follow mode is the clearest case of the fork stopping at the UI. The canvas owns
 `appState.userToFollow`, draws the avatar row that sets it and the "Following …"

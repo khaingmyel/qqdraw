@@ -1907,9 +1907,14 @@ async function main(): Promise<void> {
       const libraryKey = "qqdraw-library-v1";
       // Seeded in the legacy v1 shape (a bare list of element arrays) on
       // purpose: the canvas migrates it, which also proves the host app wrote
-      // the palette back out after reading it.
+      // the palette back out after reading it. The same stamp is seeded twice,
+      // because palettes saved before imports became idempotent accumulated
+      // copies — the host has to collapse them, not keep showing both.
       const seeded = JSON.stringify({
-        libraryItems: [[probeRect("lib-box", 0, 0, 1)]],
+        libraryItems: [
+          [probeRect("lib-box", 0, 0, 1)],
+          [probeRect("lib-box", 0, 0, 1)],
+        ],
       });
       await tabA.evaluate(
         `window.localStorage.setItem(${JSON.stringify(libraryKey)}, ${JSON.stringify(seeded)})`,
@@ -1943,7 +1948,7 @@ async function main(): Promise<void> {
       }
       assert(
         units === 1,
-        `the imported library did not show up in the sidebar (${units} items)`,
+        `the seeded palette should collapse to one stamp, it shows ${units} items`,
       );
 
       const stored = await tabLib.evaluate<string | null>(
@@ -1957,7 +1962,11 @@ async function main(): Promise<void> {
         typeof storedItems[0]?.id === "string",
         `the palette was not written back in its v2 shape: ${stored?.slice(0, 120)}`,
       );
-      console.log("  imported, migrated, and remembered");
+      assert(
+        storedItems.length === 1,
+        `the duplicated stamp was written back ${storedItems.length} times`,
+      );
+      console.log("  imported, migrated, de-duplicated, and remembered");
 
       const beforeInsert = await redPixels(tabA);
 
