@@ -271,6 +271,7 @@ describe("roomBoard", () => {
       userId: "agent:req-1:lead",
       name: "lead",
       at: { x: 10, y: 20 },
+      tool: "frame",
     });
 
     // The roster and the cursor map both know about it, which is what lets a
@@ -281,12 +282,15 @@ describe("roomBoard", () => {
     expect(room.presenceSnapshot()["agent:req-1:lead"]?.pointer).toEqual({
       x: 10,
       y: 20,
+      tool: "frame",
     });
 
+    // The tool rides along without being repeated on every move.
     board.move("agent:req-1:lead", { x: 30, y: 40 });
     expect(room.presenceSnapshot()["agent:req-1:lead"]?.pointer).toEqual({
       x: 30,
       y: 40,
+      tool: "frame",
     });
 
     board.unseat("agent:req-1:lead");

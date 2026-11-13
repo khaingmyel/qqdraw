@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_FILES_PER_MESSAGE, MAX_VIEWPORT_BOUNDS, parseClientMessage } from "./protocol";
+import {
+  MAX_AGENT_PROMPT_LENGTH,
+  MAX_FILES_PER_MESSAGE,
+  MAX_VIEWPORT_BOUNDS,
+  parseClientMessage,
+} from "./protocol";
 
 function json(value: unknown): string {
   return JSON.stringify(value);
@@ -197,5 +202,32 @@ describe("parseClientMessage", () => {
     for (const bounds of rejected) {
       expect(parseClientMessage({ t: "viewport", bounds }).ok).toBe(false);
     }
+  });
+
+  test("accepts an ask and collapses the whitespace in its prompt", () => {
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "  build me   a diagram of Shopify ",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "ask") {
+      expect(result.value.prompt).toBe("build me a diagram of Shopify");
+    }
+  });
+
+  test("rejects an ask with no prompt", () => {
+    for (const prompt of ["", "   ", 7, undefined]) {
+      expect(parseClientMessage({ t: "ask", prompt }).ok).toBe(false);
+    }
+  });
+
+  test("rejects an ask longer than a sentence or two", () => {
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "a".repeat(MAX_AGENT_PROMPT_LENGTH + 1),
+    });
+
+    expect(result.ok).toBe(false);
   });
 });

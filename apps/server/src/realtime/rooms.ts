@@ -117,6 +117,17 @@ export class Room {
   }
 
   /**
+   * Whether an agent is still working.
+   *
+   * A finished turn is kept in the room so a late arrival can see what just
+   * happened, so its presence is not the same question as "is anyone busy".
+   */
+  get turnInFlight(): boolean {
+    const state = this.turn?.state;
+    return state === "thinking" || state === "partitioning" || state === "drawing";
+  }
+
+  /**
    * Replaces the turn snapshot and tells the room.
    *
    * Whole snapshots rather than deltas: the tree is one supervisor plus a few

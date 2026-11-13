@@ -26,6 +26,10 @@ export type CollabHandlers = {
   onPeerLeft(userId: string, socketId: string): void;
   onFollow(message: Extract<ServerMessage, { t: "follow" }>): void;
   onViewport(message: Extract<ServerMessage, { t: "viewport" }>): void;
+  /** The whole supervision tree, whenever a stage or a count changes. */
+  onAgent(turn: Extract<ServerMessage, { t: "agent" }>): void;
+  /** A refusal the person can act on: too long, still busy, not signed in. */
+  onError?(message: { code: string; message: string }): void;
   /** The socket closed; `code` says why, which the chrome renders. */
   onClosed?(code: number): void;
 };
@@ -157,6 +161,11 @@ export class CollabConnection {
     this.send({ t: "viewport", bounds });
   }
 
+  /** Asks the room to draw something. The server decides the request id. */
+  sendAsk(prompt: string): void {
+    this.send({ t: "ask", prompt });
+  }
+
   /**
    * Pointer moves arrive at input rate; coalesce to ~25fps.
    */
@@ -234,7 +243,13 @@ export class CollabConnection {
         this.handlers.onViewport(message);
         break;
       }
+      case "agent": {
+        this.handlers.onAgent(message);
+        break;
+      }
       case "error": {
+        this.handlers.onError?.({ code: message.code, message: message.message });
+
         // A missing board will never come back by retrying.
         if (message.code === "not-found") {
           this.fatal = true;
