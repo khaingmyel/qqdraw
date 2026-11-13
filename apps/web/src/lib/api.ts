@@ -1,10 +1,24 @@
-import type { BoardListItem, BoardMeta } from "@qqdraw/shared";
+import type {
+  AccountUser,
+  BoardListItem,
+  BoardMeta,
+  MeResponse,
+} from "@qqdraw/shared";
 
 /**
- * Server Components and Server Actions talk to the API directly (localhost in
- * dev, an internal hostname in production), so they use the private URL.
+ * The API client.
+ *
+ * Two callers, two ways of being authenticated:
+ *
+ * - the browser sends the session cookie implicitly (`credentials: "include"`),
+ *   which is what makes sign-in, sign-out and board writes work from a client
+ *   component;
+ * - Server Components and Actions run on the server, where there is no cookie
+ *   jar — they forward the incoming request's `cookie` header instead. That is
+ *   `serverApi()` in `server-api.ts`, which builds on `createClient` below.
  */
-const serverBase = process.env.API_URL ?? "http://localhost:3001";
+
+export const serverBase = process.env.API_URL ?? "http://localhost:3001";
 
 /**
  * Browser code uses the public URL. `NEXT_PUBLIC_*` values are inlined at
@@ -23,15 +37,23 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   base: string,
   path: string,
   init?: RequestInit,
+  defaultHeaders?: HeadersInit,
 ): Promise<T> {
-  const headers = new Headers(init?.headers);
+  const headers = new Headers(defaultHeaders);
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   if (init?.body) headers.set("content-type", "application/json");
 
-  const response = await fetch(`${base}${path}`, { ...init, headers });
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    headers,
+    // Harmless on the server, required from the browser: without it the
+    // session cookie is dropped on the localhost:3000 → :3001 hop.
+    credentials: "include",
+  });
 
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
@@ -62,15 +84,35 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
-function createClient(base: string) {
+export function createClient(base: string, defaultHeaders?: HeadersInit) {
+  const call = <T>(path: string, init?: RequestInit): Promise<T> =>
+    request<T>(base, path, init, defaultHeaders);
+
   return {
+    async me(): Promise<MeResponse> {
+      return call<MeResponse>("/api/auth/me");
+    },
+
+    async signInDev(input: { email: string; name?: string }): Promise<{
+      user: AccountUser;
+    }> {
+      return call<{ user: AccountUser }>("/api/auth/dev", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+
+    async signOut(): Promise<void> {
+      await call<{ ok: true }>("/api/auth/sign-out", { method: "POST" });
+    },
+
     async listBoards(): Promise<BoardListItem[]> {
-      return request<BoardListItem[]>(base, "/api/boards");
+      return call<BoardListItem[]>("/api/boards");
     },
 
     async getBoard(id: string): Promise<BoardMeta | null> {
       try {
-        return await request<BoardMeta>(base, `/api/boards/${id}`);
+        return await call<BoardMeta>(`/api/boards/${id}`);
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;
@@ -78,26 +120,23 @@ function createClient(base: string) {
     },
 
     async createBoard(title?: string): Promise<BoardMeta> {
-      return request<BoardMeta>(base, "/api/boards", {
+      return call<BoardMeta>("/api/boards", {
         method: "POST",
         body: JSON.stringify({ title }),
       });
     },
 
     async renameBoard(id: string, title: string): Promise<BoardMeta> {
-      return request<BoardMeta>(base, `/api/boards/${id}`, {
+      return call<BoardMeta>(`/api/boards/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ title }),
       });
     },
 
     async deleteBoard(id: string): Promise<void> {
-      await request<{ ok: true }>(base, `/api/boards/${id}`, {
-        method: "DELETE",
-      });
+      await call<{ ok: true }>(`/api/boards/${id}`, { method: "DELETE" });
     },
   };
 }
 
-export const serverApi = createClient(serverBase);
 export const clientApi = createClient(publicApiBase);

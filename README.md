@@ -71,13 +71,17 @@ apps/
     src/components/
       board/            canvas stage, header, presence bar
       gallery/          board grid, create form
+      auth/             sign-in panel, account menu, sign-out
     src/lib/
       api.ts            typed client for the Elysia API
+      server-api.ts     same client, forwarding the request cookie (RSC)
+      session.ts        cached "who am I" for Server Components
       identity.ts       per-tab identity (sessionStorage) + remembered name
       library-storage.ts  the library palette, remembered per browser
       collab/           WebSocket connection + React hook
   server/               Elysia API + realtime
     src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
+    src/auth/           session cookie, hashing, account lookup
     src/boards/         Drizzle queries
     src/realtime/       rooms (in-memory authority) + `/ws` handler
     src/db/             Drizzle schema and client
@@ -167,10 +171,12 @@ The colour still comes from the user id, so a person's tabs share one identity
 colour, and `peer-left` names the socket that left, so a closed tab's cursor
 disappears without evicting a person who is still present elsewhere.
 
-**Identity.** One anonymous id per **tab** (`sessionStorage`), with the name you
-last chose remembered in `localStorage` and seeded into new tabs. So two tabs are
-two people, and a reload is not. Real auth can replace `identity.ts` without
-touching the wire protocol.
+**Identity.** Signed in, the server decides who you are: the session cookie is
+read during the WebSocket upgrade, so `hello.user` is ignored and the account's
+id and name win. Signed out, you keep one anonymous id per **tab**
+(`sessionStorage`), with the name you last chose remembered in `localStorage` and
+seeded into new tabs — so two guest tabs are two people, and a reload is not.
+Both paths use the same wire protocol; `identity.ts` still supplies guest ids.
 
 **Painting.** Presence is coalesced onto a frame so a burst of pointer moves
 costs one `updateScene`. A frame alone is not enough: a hidden tab never gets
@@ -444,11 +450,27 @@ so deployment/platform env always wins over the file.
 | `API_URL`             | web     | API base for Server Components / Actions             |
 | `NEXT_PUBLIC_API_URL` | web     | API base for the browser (inlined at build time)     |
 | `NEXT_PUBLIC_WS_URL`  | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`      |
+| `AUTH_DEV_BYPASS`     | server  | `0` — `1` enables the dev sign-in (never in prod)    |
+| `SESSION_TTL_DAYS`    | server  | `30` — fixed session lifetime in days                |
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In
 production put both behind one origin with nginx/Caddy (`/ → :3000`,
 `/api → :3001`, `/ws → :3001` with upgrade headers) and use `wss://`.
+
+**Accounts.** Boards belong to an account; the gallery lists yours. Signing in
+needs Google (Phase 1, in progress), so `.env.example` sets
+`AUTH_DEV_BYPASS=1` for development, which enables `POST /api/auth/dev` with
+just an email. That route returns **404** when `NODE_ENV=production`, whatever
+the variable says, so it cannot become a password-free door on a real
+deployment. `bun run smoke` and `bun run presence:check` sign themselves in
+this way; the browsers they drive stay signed out, because the guest per-tab
+identity is what the presence assertions are about.
+
+Sessions are an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
+holding only a SHA-256 of itself in the `sessions` table. A board **link** still
+opens the board without an account — that is the product, not an oversight —
+while the gallery, creation, rename and delete are scoped to the owner.
 
 ---
 
@@ -456,11 +478,12 @@ production put both behind one origin with nginx/Caddy (`/ → :3000`,
 
 These are the obvious next steps, none of them blocked by the current design:
 
-- **Authentication and accounts.** Planned, not built: identity is still an
-  anonymous per-tab id plus a display name (not even localStorage any more),
-  and boards are unlisted but public. [`docs/saas.md`](./docs/saas.md) is the
-  plan — sessions, Google sign-in, `boards.owner_id`, and the plan seam — in the
-  order it has to be built.
+- **Google sign-in.** Phase 0 shipped accounts and sessions
+  (`users`, `sessions`, `boards.owner_id`, a dev sign-in, owner-only metadata
+  writes); Phase 1 adds the OAuth client. Identity is no longer only a per-tab
+  id: signed-in sockets take their id and name from the session, guests keep
+  `identity.ts`. [`docs/saas.md`](./docs/saas.md) is the plan and the reasoning;
+  billing sits behind the same `plan` field when it comes.
 - **Horizontal scaling.** Rooms are in-process. To run more than one replica,
   relay room messages through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) and
   keep the same merge logic per room.

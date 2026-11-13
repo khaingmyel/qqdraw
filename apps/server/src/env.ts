@@ -52,6 +52,17 @@ export const env = {
     .filter(Boolean),
   isProduction: process.env.NODE_ENV === "production",
   /**
+   * The dev-only sign-in (Phase 0) exists so the app can be used and tested
+   * before a Google OAuth client exists. It is refused in production, whatever
+   * the variable says — an environment file must not be able to open a
+   * password-free door on a live deployment.
+   */
+  authDevEnabled:
+    process.env.AUTH_DEV_BYPASS === "1" &&
+    process.env.NODE_ENV !== "production",
+  /** How long a session lives. Fixed, not sliding: see docs/saas.md. */
+  sessionTtlDays: Number(process.env.SESSION_TTL_DAYS ?? 30),
+  /**
    * How long a room may sit in memory without clients before it is flushed and
    * dropped. Rooms are rebuilt from Postgres on the next join.
    */

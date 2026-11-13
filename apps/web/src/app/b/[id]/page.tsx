@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { BoardScreen } from "@/components/board/board-screen";
-import { serverApi } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 /**
  * The board identity is only known per request, and an unknown board should
@@ -11,7 +11,8 @@ export const instant = false;
 
 export default async function BoardPage({ params }: PageProps<"/b/[id]">) {
   const { id } = await params;
-  const board = await serverApi.getBoard(id);
+  const api = await serverApi();
+  const board = await api.getBoard(id);
 
   if (!board) notFound();
 

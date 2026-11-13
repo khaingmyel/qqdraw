@@ -32,7 +32,7 @@ export function normalizeTitle(title: string | undefined): string {
   return trimmed.length > 0 ? trimmed : "Untitled board";
 }
 
-export async function listBoards(): Promise<BoardListItem[]> {
+export async function listBoards(ownerId: string): Promise<BoardListItem[]> {
   const rows = await db
     .select({
       id: boards.id,
@@ -42,6 +42,7 @@ export async function listBoards(): Promise<BoardListItem[]> {
       elementCount: sql<number>`coalesce(jsonb_array_length(${boards.elements}), 0)`,
     })
     .from(boards)
+    .where(eq(boards.ownerId, ownerId))
     .orderBy(desc(boards.updatedAt));
 
   return rows.map((row) => ({
@@ -50,13 +51,37 @@ export async function listBoards(): Promise<BoardListItem[]> {
   }));
 }
 
-export async function createBoard(title?: string): Promise<BoardMeta> {
+export async function createBoard(
+  title: string | undefined,
+  ownerId: string,
+): Promise<BoardMeta> {
   const [row] = await db
     .insert(boards)
-    .values({ title: normalizeTitle(title) })
+    .values({ title: normalizeTitle(title), ownerId })
     .returning();
 
   return toMeta(row!);
+}
+
+/**
+ * The ownership check for metadata writes, without loading the scene.
+ *
+ * `null` means "no such board" (404); a row with a different owner means
+ * "not yours" (403). Boards created before accounts existed have a null owner
+ * and are therefore writable by nobody — they remain reachable by link, which
+ * is what they always were.
+ */
+export async function boardOwner(
+  id: string,
+): Promise<{ ownerId: string | null } | null> {
+  if (!isUuid(id)) return null;
+
+  const [row] = await db
+    .select({ ownerId: boards.ownerId })
+    .from(boards)
+    .where(eq(boards.id, id));
+
+  return row ?? null;
 }
 
 export async function getBoard(id: string): Promise<BoardMeta | null> {

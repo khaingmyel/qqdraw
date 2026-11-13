@@ -1152,10 +1152,31 @@ async function waitForLive(tab: Tab, label: string): Promise<void> {
   throw new Error(`${label} never reached the Live state`);
 }
 
+/**
+ * Sign in through the dev route and return the cookie header, so the harness can
+ * act as an account owner without a browser.
+ */
+async function signIn(email: string, name: string): Promise<string> {
+  const response = await fetch(`${API}/api/auth/dev`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, name }),
+  });
+  assert(
+    response.status === 200,
+    `POST /api/auth/dev returned ${response.status} (is AUTH_DEV_BYPASS=1 set?)`,
+  );
+
+  const setCookie = response.headers.getSetCookie()[0];
+  assert(setCookie, "dev sign-in did not set a cookie");
+  return setCookie.split(";")[0]!;
+}
+
 async function main(): Promise<void> {
   const started: Bun.Subprocess[] = [];
   let chrome: Bun.Subprocess | null = null;
   let boardId: string | null = null;
+  let cookie = "";
   const extraBoards: string[] = [];
   const tabs: Tab[] = [];
 
@@ -1166,7 +1187,11 @@ async function main(): Promise<void> {
       started.push(
         Bun.spawn(["bun", "src/index.ts"], {
           cwd: join(ROOT, "apps/server"),
-          env: { ...process.env, PORT: String(API_PORT) },
+          env: {
+            ...process.env,
+            PORT: String(API_PORT),
+            AUTH_DEV_BYPASS: "1",
+          },
           stdout: "ignore",
           stderr: "ignore",
         }),
@@ -1191,9 +1216,14 @@ async function main(): Promise<void> {
       console.log("• reusing the running web app");
     }
 
+    // Boards belong to an account now. The harness signs itself in, creates the
+    // boards, and then leaves the *browser tabs* signed out on purpose: guests
+    // get a per-tab identity, which is what makes two tabs two cursors.
+    cookie = await signIn("presence@qqdraw.test", "Presence harness");
+
     const created = await fetch(`${API}/api/boards`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ title: "Presence simulation" }),
     });
     assert(
@@ -1936,7 +1966,7 @@ async function main(): Promise<void> {
 
       const gridCreated = await fetch(`${API}/api/boards`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", cookie },
         body: JSON.stringify({ title: "Canvas background" }),
       });
       assert(
@@ -2113,14 +2143,17 @@ async function main(): Promise<void> {
     chrome?.kill();
     for (const process of started) process.kill();
     if (boardId) {
-      await fetch(`${API}/api/boards/${boardId}`, { method: "DELETE" }).catch(
-        () => {},
-      );
+      await fetch(`${API}/api/boards/${boardId}`, {
+        method: "DELETE",
+        headers: cookie ? { cookie } : {},
+      }).catch(() => {});
     }
+
     for (const extra of extraBoards) {
-      await fetch(`${API}/api/boards/${extra}`, { method: "DELETE" }).catch(
-        () => {},
-      );
+      await fetch(`${API}/api/boards/${extra}`, {
+        method: "DELETE",
+        headers: cookie ? { cookie } : {},
+      }).catch(() => {});
     }
   }
 }
