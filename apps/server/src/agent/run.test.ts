@@ -1483,3 +1483,128 @@ describe("where a turn lands", () => {
     expect(far.y).toBe(empty.y);
   });
 });
+
+/**
+ * The gallery's blank template: a picture the client already decided on.
+ *
+ * These assert the seam rather than the geometry — a plan reaches the same
+ * drawing path a model's answer does, having cost nothing to decide.
+ */
+describe("a turn that arrives already planned", () => {
+  const NEVER = {
+    partition: async () => {
+      throw new Error("the planner should not have been asked");
+    },
+  };
+
+  function planned(overrides: Record<string, unknown> = {}) {
+    return run(recordingBoard(), {
+      planner: NEVER,
+      prompt: "retrospective",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+      ...overrides,
+    });
+  }
+
+  test("draws without asking a planner", async () => {
+    const recorded = recordingBoard();
+    const result = await orchestrator().run({
+      board: recorded.board,
+      planner: NEVER,
+      prompt: "retrospective",
+      by: "user-alice",
+      requestId: "req-plan",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    expect(result.state).toBe("done");
+    expect(recorded.batches.flatMap((batch) => batch.elements).length).toBeGreaterThan(0);
+  });
+
+  test("does not claim to be thinking, because nothing is being waited on", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: recorded.board,
+      planner: NEVER,
+      prompt: "retrospective",
+      by: "user-alice",
+      requestId: "req-plan",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    // A rail that says "thinking" while nothing is thinking is a lie about where
+    // the time is going.
+    expect(recorded.turns.map((turn) => turn.state)).not.toContain("thinking");
+    expect(recorded.turns.at(-1)!.state).toBe("done");
+  });
+
+  test("draws the catalog's headings when the plan has no content", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: recorded.board,
+      planner: NEVER,
+      prompt: "retrospective",
+      by: "user-alice",
+      requestId: "req-plan",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    const text = recorded.batches
+      .flatMap((batch) => batch.elements)
+      .filter((element) => element.type === "text")
+      .map((element) => String(element.text));
+
+    expect(text).toContain("Went well");
+    expect(text).toContain("Didn't work");
+    expect(text).toContain("Try next");
+  });
+
+  test("names the frame after the template", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: recorded.board,
+      planner: NEVER,
+      prompt: "retrospective",
+      by: "user-alice",
+      requestId: "req-plan",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    const frame = recorded.batches
+      .flatMap((batch) => batch.elements)
+      .find((element) => element.type === "frame");
+    expect(frame?.name).toBe("retrospective");
+  });
+
+  test("is revertible like any other turn, because it is one", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: recorded.board,
+      planner: NEVER,
+      prompt: "retrospective",
+      by: "user-alice",
+      requestId: "req-plan",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    for (const element of recorded.batches.flatMap((batch) => batch.elements)) {
+      expect(readAgentProvenance(element)?.requestId).toBe("req-plan");
+    }
+  });
+
+  test("refuses a plan it cannot read, and names the failing part", async () => {
+    const result = await planned({
+      plan: { mode: "scaffold", scaffold: { template: "swimlane" } },
+    });
+
+    expect(result.state).toBe("failed");
+    expect(result.reason).toContain("scaffold");
+  });
+
+  test("refuses a plan that is not a plan at all", async () => {
+    const result = await planned({ plan: "retro" });
+
+    expect(result.state).toBe("failed");
+    expect(result.reason).toBe("the answer must be an object");
+  });
+});

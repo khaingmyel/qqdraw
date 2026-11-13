@@ -25,7 +25,7 @@ import { revertTurn } from "../agent/revert.ts";
 import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { aiCapabilityFor } from "../platform/settings.ts";
 import { env } from "../env.ts";
-import { roomRegistry } from "./rooms.ts";
+import { roomRegistry, TURN_DEADLINE_MS } from "./rooms.ts";
 import { SocketBudget } from "./limits.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -481,8 +481,25 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
           break;
         }
 
+        const requestId = crypto.randomUUID();
         const controller = new AbortController();
         turns.set(session.socketId, controller);
+
+        // A turn that cannot finish must not hold the board's one agent slot.
+        // The timer stops the run, and — because a promise wedged somewhere the
+        // signal cannot reach would never settle — ends the turn here as well,
+        // so the rail and the next ask both move on.
+        const deadline = setTimeout(() => {
+          console.warn(
+            `[room ${room.boardId}] turn ${requestId} passed its deadline`,
+          );
+          controller.abort();
+
+          const turn = room.agentTurn;
+          if (turn && turn.requestId === requestId && room.turnInFlight) {
+            room.setAgentTurn({ ...turn, state: "failed" });
+          }
+        }, TURN_DEADLINE_MS);
 
         // Draw where the asker is looking, not at the scene origin: a turn that
         // lands off-screen draws without a visible cursor, and one that lands on
@@ -497,7 +514,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             planner: plannerFromEnv(),
             prompt: message.prompt,
             by: session.userId,
-            requestId: crypto.randomUUID(),
+            requestId,
             origin: askOrigin({
               viewport: message.viewport,
               pointer: presence?.pointer ?? null,
@@ -509,12 +526,19 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             // "Make it bigger" means the thing they are holding. Presence already
             // carries their selection, so this needs no wire change.
             selection: presence?.selectedElementIds ?? [],
+            // A client that already decided what to draw. Passed through as it
+            // arrived: the orchestrator parses it with the same reader it uses
+            // for a model's answer, so neither side is trusted more than the
+            // other.
+            plan: message.plan,
             signal: controller.signal,
           })
           .catch((error) => {
             console.error(`[room ${room.boardId}] agent turn failed`, error);
           })
           .finally(() => {
+            clearTimeout(deadline);
+
             if (turns.get(session.socketId) === controller) {
               turns.delete(session.socketId);
             }
@@ -525,6 +549,20 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             // seats are released, ask again or the room never idle out.
             if (room.isEmpty) roomRegistry.markEmpty(room.boardId);
           });
+        break;
+      }
+
+      case "cancel": {
+        // Best effort, and deliberately narrow: it can only stop the turn this
+        // connection started, because that is the only one it could have started.
+        // Aborting rather than forgetting is what lets the run unwind at its next
+        // checkpoint — unseating cursors, reporting `cancelled`, leaving behind
+        // whatever it had already drawn.
+        //
+        // The controller stays in the map: the run's own `finally` removes it, and
+        // clearing it here would let a second turn start while the first is still
+        // winding down.
+        turns.get(session.socketId)?.abort();
         break;
       }
 

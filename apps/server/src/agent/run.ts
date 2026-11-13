@@ -155,6 +155,15 @@ export type RunInput = {
    * person can keep editing beats a board that empties itself under them.
    */
   signal?: AbortSignal;
+  /**
+   * A drawing the client composed itself, used instead of asking the planner.
+   *
+   * Untrusted like an answer, and parsed the same way — the orchestrator does not
+   * care which side wrote it, only that it reads. This is what makes a blank
+   * template instant: a retro with three headings is a deterministic picture, so
+   * there is nothing for a model to decide.
+   */
+  plan?: unknown;
 };
 
 export type RunResult = {
@@ -786,7 +795,10 @@ export class LocalOrchestrator implements Orchestrator {
     };
 
     try {
-      publish("thinking");
+      // "Thinking" means waiting for a model. A plan arrives already decided, so
+      // the turn goes straight to drawing: the state is not a decoration, it is
+      // what the rail shows while nothing is happening yet.
+      if (input.plan === undefined) publish("thinking");
 
       // The board as it stands, with a handle per element. Built before asking
       // so the model can name what is already there; an empty board simply
@@ -797,7 +809,10 @@ export class LocalOrchestrator implements Orchestrator {
       const boardInventory =
         candidates.length > 0 ? inventoryText(candidates) : undefined;
 
-      const raw = await planner.partition({ prompt, signal, boardInventory });
+      const raw =
+        input.plan !== undefined
+          ? input.plan
+          : await planner.partition({ prompt, signal, boardInventory });
       if (signal.aborted) return finish("cancelled", "The request was cancelled.");
 
       const parsed = parseAgentPlan(raw);

@@ -143,6 +143,74 @@ describe("Room agent turn", () => {
       expect(subject.turnInFlight).toBe(false);
     }
   });
+
+  test("stops counting a turn that has outlived its deadline", () => {
+    // The board has one agent slot, and a turn nobody can settle must not hold it
+    // for the rest of the process's life.
+    let clock = 1_000;
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { turnDeadlineMs: 60_000, now: () => clock },
+    );
+
+    subject.setAgentTurn(turn);
+    expect(subject.turnInFlight).toBe(true);
+
+    clock += 59_000;
+    expect(subject.turnInFlight).toBe(true);
+
+    clock += 2_000;
+    expect(subject.turnInFlight).toBe(false);
+  });
+
+  test("ages the turn from its first publish, not from its latest", () => {
+    // Progress arrives every second or so. Restarting the clock on each snapshot
+    // would make a wedged turn immortal, which is the bug the deadline exists for.
+    let clock = 1_000;
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { turnDeadlineMs: 10_000, now: () => clock },
+    );
+
+    subject.setAgentTurn(turn);
+    for (let step = 0; step < 12; step++) {
+      clock += 1_000;
+      subject.setAgentTurn({
+        ...turn,
+        nodes: turn.nodes.map((node) => ({
+          ...node,
+          progress: { done: step, total: 12 },
+        })),
+      });
+    }
+
+    // Twelve snapshots over twelve seconds, and the deadline still elapsed.
+    expect(subject.turnInFlight).toBe(false);
+  });
+
+  test("a finished turn gives the clock back", () => {
+    let clock = 1_000;
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { turnDeadlineMs: 10_000, now: () => clock },
+    );
+
+    subject.setAgentTurn(turn);
+    clock += 20_000;
+    subject.setAgentTurn({ ...turn, state: "done" });
+
+    // A stale turn is over; the next one is measured from its own start rather
+    // than inheriting an already-spent deadline.
+    clock += 1_000;
+    subject.setAgentTurn({ ...turn, requestId: "req-2" });
+    expect(subject.turnInFlight).toBe(true);
+  });
 });
 
 describe("Room file ceiling", () => {
