@@ -133,6 +133,25 @@ if (!Number.isInteger(rawAsksPerHour) || rawAsksPerHour <= 0) {
   );
 }
 
+/**
+ * How slow a turn is drawn, as a multiplier on its waits.
+ *
+ * 1 is the default; 2 draws at half speed, 0.5 twice as fast. A multiplier of a
+ * *delay* rather than a "pace", because a bigger pace number could plausibly
+ * mean either direction, and guessing wrong means shipping a setting nobody can
+ * tune without reading the source.
+ */
+const agentDelayScale = Number(process.env.AGENT_DELAY_SCALE ?? 1);
+if (
+  !Number.isFinite(agentDelayScale) ||
+  agentDelayScale < 0.25 ||
+  agentDelayScale > 10
+) {
+  throw new Error(
+    `Invalid AGENT_DELAY_SCALE: ${process.env.AGENT_DELAY_SCALE} (expected a number from 0.25 to 10)`,
+  );
+}
+
 export const env = {
   port,
   databaseUrl:
@@ -193,6 +212,7 @@ export const env = {
   agentLlmBaseUrl,
   agentLlmModel,
   agentAsksPerHour: rawAsksPerHour,
+  agentDelayScale,
 
   /**
    * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:

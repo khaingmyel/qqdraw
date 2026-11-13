@@ -97,6 +97,14 @@ One account may start `AGENT_ASKS_PER_HOUR` turns an hour, 12 by default. It is
 counted on the account rather than the board, so opening another board does not
 buy more, and a refusal says when there will be room again.
 
+`AGENT_DELAY_SCALE` sets how slow a turn is drawn. It multiplies the waits and
+divides the cursor's speed: 2 draws at half speed. The cursor's _cadence_ is not
+scaled, because the canvas draws whatever waypoint it last heard — a slower
+cursor is one that takes smaller hops at the same rate, not one that jumps
+further apart. Getting that backwards is what made the first version look like a
+teleport with a trail: it moved 3500 units a second, where a hand dragging a
+pointer across a board moves at a few hundred.
+
 The planner's base URL is a host root while the judgement URL is a full endpoint.
 That is not an inconsistency to fix: Jev's SDK appends its own path, and the
 OpenAI convention has the client append one, so each variable is shaped by the

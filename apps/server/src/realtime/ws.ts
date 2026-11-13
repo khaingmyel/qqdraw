@@ -11,6 +11,7 @@ import { boardForViewer } from "../boards/service.ts";
 import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { LocalOrchestrator, roomBoard } from "../agent/run.ts";
+import { env } from "../env.ts";
 import { roomRegistry } from "./rooms.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -275,7 +276,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
 
         // Deliberately not awaited: a turn lasts seconds, and holding the message
         // handler open would stall this socket's presence for the whole of it.
-        void new LocalOrchestrator()
+        void new LocalOrchestrator({ delayScale: env.agentDelayScale })
           .run({
             board: roomBoard(room),
             planner: plannerFromEnv(),

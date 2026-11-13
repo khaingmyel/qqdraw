@@ -23,7 +23,7 @@ import { Room } from "../realtime/rooms";
 const FAST = {
   staggerMs: 0,
   cursorStepMs: 0,
-  cursorStepPx: 60,
+  cursorSpeed: 600,
   settleMs: 0,
   packWidth: 4_000,
 };
@@ -258,6 +258,63 @@ describe("LocalOrchestrator", () => {
       expect(turn.requestId).toBe("req-1");
       expect(turn.by).toBe("user-alice");
     }
+  });
+
+  test("a slower turn doubles the waits and keeps the cursor's cadence", async () => {
+    const delays: number[] = [];
+    const recorded = recordingBoard();
+
+    await new LocalOrchestrator({
+      timings: {
+        staggerMs: 100,
+        cursorStepMs: 40,
+        cursorSpeed: 600,
+        settleMs: 200,
+        packWidth: 4_000,
+      },
+      delayScale: 2,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    }).run({
+      board: recorded.board,
+      planner: STUB,
+      prompt: "x",
+      by: "user-alice",
+      requestId: "req-1",
+    });
+
+    // Stagger and settle double (0, 200, 400 and 400). The cadence stays at 40,
+    // because slowing a cursor by spacing waypoints further apart is what makes
+    // it step instead of glide.
+    expect([...new Set(delays)].sort((a, b) => a - b)).toEqual([0, 40, 200, 400]);
+  });
+
+  test("a slower turn means smaller hops, not fewer", async () => {
+    const stepsAt = async (delayScale: number): Promise<number> => {
+      const recorded = recordingBoard();
+      await new LocalOrchestrator({
+        timings: {
+          staggerMs: 0,
+          cursorStepMs: 40,
+          cursorSpeed: 600,
+          settleMs: 0,
+          packWidth: 4_000,
+        },
+        delayScale,
+        sleep: async () => {},
+      }).run({
+        board: recorded.board,
+        planner: STUB,
+        prompt: "x",
+        by: "user-alice",
+        requestId: "req-1",
+      });
+
+      return recorded.moves.get("agent:req-1:frontend") ?? 0;
+    };
+
+    expect(await stepsAt(2)).toBeGreaterThan(await stepsAt(1));
   });
 });
 
