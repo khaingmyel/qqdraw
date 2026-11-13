@@ -4,22 +4,32 @@ import {
   MAX_BOARD_TITLE_LENGTH,
 } from "@qqdraw/shared";
 import {
+  acceptBoardInvite,
   addBoardMember,
   banBoardMember,
   boardAudience,
   boardForViewer,
   boardOwner,
   createBoard,
+  createBoardInvite,
   deleteBoard,
+  findBoardInvite,
   getBoard,
+  isBoardBanned,
   listBoards,
+  listBoardBans,
+  listBoardInvites,
   listBoardMembers,
   removeBoardMember,
+  revokeBoardInvite,
+  unbanBoardMember,
   updateBoard,
   userByEmail,
   userById,
 } from "../boards/service.ts";
 import { sessionUser } from "../auth/session.ts";
+import { env } from "../env.ts";
+import { sendInviteMail } from "../mail/index.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
 
 const titleSchema = t.String({
@@ -192,31 +202,71 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         return status(403, { error: "Only the owner can invite people" });
       }
 
-      const account = await userByEmail(body.email);
-      if (!account) {
-        // One answer for "no such account" and for a typo: the invitee has to
-        // have signed in once, and guessing which mistake it was helps nobody.
-        return status(404, { error: "No account with that email yet" });
+      const email = body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return status(400, { error: "Enter an email address" });
       }
-      if (account.id === owner.ownerId) {
+
+      const account = await userByEmail(email);
+
+      if (account?.id === owner.ownerId) {
         return status(400, { error: "The owner is already on the board" });
       }
 
-      await addBoardMember(params.id, account.id);
+      // A blocked account has to be unblocked first: silently lifting the ban by
+      // inviting them again would make "block" a suggestion.
+      if (account && (await isBoardBanned(params.id, account.id))) {
+        return status(409, { error: "That account is blocked from this board" });
+      }
+
+      // An existing account joins immediately; an unknown address gets a link.
+      // Both end up in `board_members`, which is the only access rule.
+      if (account) {
+        await addBoardMember(params.id, account.id);
+
+        return status(201, {
+          status: "member" as const,
+          member: {
+            userId: account.id,
+            name: account.name,
+            email: account.email,
+            avatarUrl: account.avatarUrl,
+            role: "member" as const,
+            addedAt: new Date().toISOString(),
+          },
+        });
+      }
+
+      const board = await getBoard(params.id);
+      const invite = await createBoardInvite({
+        boardId: params.id,
+        email,
+        invitedBy: user.id,
+      });
+
+      const url = `${env.webUrl}/invite/${invite.token}`;
+      const { delivered } = await sendInviteMail({
+        to: email,
+        boardTitle: board?.title ?? "a board",
+        inviterName: user.name,
+        url,
+        expiresAt: invite.expiresAt,
+      });
 
       return status(201, {
-        userId: account.id,
-        name: account.name,
-        email: account.email,
-        avatarUrl: account.avatarUrl,
-        role: "member" as const,
-        addedAt: new Date().toISOString(),
+        status: "invited" as const,
+        email,
+        expiresAt: invite.expiresAt,
+        url,
+        delivered,
       });
     },
     {
       params: t.Object({ id: t.String() }),
       body: t.Object({ email: t.String({ minLength: 3, maxLength: 320 }) }),
-      detail: { summary: "Invite an existing account to a board (owner only)" },
+      detail: {
+        summary: "Grant access by email, or send an invite link (owner only)",
+      },
     },
   )
 
@@ -328,6 +378,169 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
       params: t.Object({ id: t.String() }),
       body: t.Object({ userId: t.String() }),
       detail: { summary: "Block an account from a board (owner only)" },
+    },
+  )
+
+  .get(
+    "/boards/:id/bans",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to see the blocked accounts" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can see the blocked accounts" });
+      }
+
+      return listBoardBans(params.id);
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      detail: { summary: "List the blocked accounts of a board (owner only)" },
+    },
+  )
+
+  .delete(
+    "/boards/:id/bans/:userId",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to unblock someone" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can unblock people" });
+      }
+
+      const removed = await unbanBoardMember(params.id, params.userId);
+      if (!removed) {
+        return status(404, { error: "That account is not blocked" });
+      }
+
+      // Unblocking does not re-grant access: the link works again on a public
+      // board, and on a private one the owner has to invite them.
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String(), userId: t.String() }),
+      detail: { summary: "Lift a block (owner only)" },
+    },
+  )
+
+  .get(
+    "/boards/:id/invites",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to see the invitations" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can see the invitations" });
+      }
+
+      return listBoardInvites(params.id);
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      detail: { summary: "List pending invitations (owner only)" },
+    },
+  )
+
+  .delete(
+    "/boards/:id/invites/:inviteId",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to revoke an invitation" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can revoke invitations" });
+      }
+
+      const revoked = await revokeBoardInvite(params.id, params.inviteId);
+      if (!revoked) {
+        return status(404, { error: "No such invitation" });
+      }
+
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String(), inviteId: t.String() }),
+      detail: { summary: "Revoke a pending invitation (owner only)" },
+    },
+  )
+
+  // --- Redeeming an invitation ------------------------------------------
+  // Public by token: the link is the credential, and the email it was sent to
+  // is the second factor. Nothing here needs a session until acceptance.
+
+  .get(
+    "/invites/:token",
+    async ({ params, status }) => {
+      const invite = await findBoardInvite(params.token);
+      if (!invite) {
+        return status(404, { error: "Invitation not found" });
+      }
+
+      return {
+        boardId: invite.boardId,
+        boardTitle: invite.boardTitle,
+        email: invite.email,
+        expiresAt: invite.expiresAt,
+      };
+    },
+    {
+      params: t.Object({ token: t.String() }),
+      detail: { summary: "Look up an invitation by its token" },
+    },
+  )
+
+  .post(
+    "/invites/:token/accept",
+    async ({ request, params, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to accept this invitation" });
+      }
+
+      const result = await acceptBoardInvite(params.token, user);
+
+      if (!result.ok) {
+        if (result.reason === "email") {
+          return status(403, {
+            error: "This invitation was sent to a different email address",
+          });
+        }
+        if (result.reason === "banned") {
+          return status(403, { error: "You are blocked from this board" });
+        }
+        return status(404, { error: "Invitation not found" });
+      }
+
+      return { boardId: result.boardId };
+    },
+    {
+      params: t.Object({ token: t.String() }),
+      detail: { summary: "Accept an invitation as the signed-in account" },
     },
   )
 

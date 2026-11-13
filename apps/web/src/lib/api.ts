@@ -1,10 +1,14 @@
 import type {
   AccountUser,
+  AddMemberResult,
+  BoardBan,
   BoardListItem,
   BoardMember,
   BoardMeta,
   BoardVisibility,
+  InviteInfo,
   MeResponse,
+  PendingInvite,
 } from "@qqdraw/shared";
 
 /**
@@ -149,10 +153,48 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
       return call<BoardMember[]>(`/api/boards/${id}/members`);
     },
 
-    async inviteBoardMember(id: string, email: string): Promise<BoardMember> {
-      return call<BoardMember>(`/api/boards/${id}/members`, {
+    async inviteBoardMember(
+      id: string,
+      email: string,
+    ): Promise<AddMemberResult> {
+      return call<AddMemberResult>(`/api/boards/${id}/members`, {
         method: "POST",
         body: JSON.stringify({ email }),
+      });
+    },
+
+    async listBoardInvites(id: string): Promise<PendingInvite[]> {
+      return call<PendingInvite[]>(`/api/boards/${id}/invites`);
+    },
+
+    async revokeBoardInvite(id: string, inviteId: string): Promise<void> {
+      await call<{ ok: true }>(`/api/boards/${id}/invites/${inviteId}`, {
+        method: "DELETE",
+      });
+    },
+
+    async listBoardBans(id: string): Promise<BoardBan[]> {
+      return call<BoardBan[]>(`/api/boards/${id}/bans`);
+    },
+
+    async unbanBoardUser(id: string, userId: string): Promise<void> {
+      await call<{ ok: true }>(`/api/boards/${id}/bans/${userId}`, {
+        method: "DELETE",
+      });
+    },
+
+    async getInvite(token: string): Promise<InviteInfo | null> {
+      try {
+        return await call<InviteInfo>(`/api/invites/${token}`);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+
+    async acceptInvite(token: string): Promise<{ boardId: string }> {
+      return call<{ boardId: string }>(`/api/invites/${token}/accept`, {
+        method: "POST",
       });
     },
 
@@ -190,6 +232,13 @@ export const clientApi = createClient(publicApiBase);
  * browser to the gallery with a session cookie. Nothing about that flow can be
  * done from script, which is the point.
  */
-export function googleSignInUrl(base: string = publicApiBase): string {
-  return `${base}/api/auth/google`;
+export function googleSignInUrl(
+  base: string = publicApiBase,
+  next?: string,
+): string {
+  const url = new URL(`${base}/api/auth/google`);
+  // The API stores this in the short-lived OAuth cookie and redirects back to it
+  // after the exchange; it only accepts a relative path on this origin.
+  if (next) url.searchParams.set("next", next);
+  return url.toString();
 }

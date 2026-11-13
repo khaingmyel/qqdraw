@@ -27,6 +27,39 @@ export async function createBoardAction(formData: FormData): Promise<void> {
   redirect(`/b/${board.id}`);
 }
 
+/**
+ * Redeems an invitation for the signed-in account.
+ *
+ * The redirect has to happen outside the `try`: `redirect` signals by throwing,
+ * and a `catch` around it would swallow the navigation. So the call records an
+ * outcome and the redirect is chosen afterwards.
+ */
+export async function acceptInviteAction(formData: FormData): Promise<void> {
+  const token = String(formData.get("token") ?? "");
+  if (token.length === 0) redirect("/boards");
+
+  const api = await serverApi();
+  let boardId: string | null = null;
+  let failure = "accept";
+
+  try {
+    boardId = (await api.acceptInvite(token)).boardId;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 401) failure = "signin";
+      else if (error.status === 404) failure = "invalid";
+      else if (error.status === 403) failure = "account";
+    }
+  }
+
+  if (boardId) {
+    revalidatePath("/boards");
+    redirect(`/b/${boardId}`);
+  }
+
+  redirect(`/invite/${encodeURIComponent(token)}?error=${failure}`);
+}
+
 export async function deleteBoardAction(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   if (id.length === 0) return;

@@ -162,21 +162,26 @@ TypeScript source directly (Bun and Turbopack compile workspace packages).
 A board's `visibility` decides who gets in. **Public** — the default — is open to
 anyone with the link, guests included. **Private** means the owner plus the
 accounts in `board_members`; everyone else gets the same `404` a missing board
-gets. The owner manages that list from the `Members` button in the board header:
-they add someone by the email that person signed in with, and removing them takes
-effect immediately. An invitation is an account, not a link, so the invitee must
-have signed in once — emailed invitations are the next step.
+gets. The owner manages that from the `Members` button in the board header: add
+someone by email and they either join immediately (they already have an account)
+or receive an invitation link.
+
+The link opens `/invite/<token>`, which names the board and the address it was
+sent to and asks for the matching account — the token alone grants nothing, and
+accepting consumes it. Mail goes through Resend when `RESEND_API_KEY` is set;
+without it the link is logged and shown to the owner to pass on, which is how the
+flow works in development.
 
 The same panel is the board's whole people surface, which is why the header no
 longer carries separate presence chips: it merges the access list with the live
 room, marks who is online, and carries follow (and the guest rename). The owner
-can **kick** someone from the session — a disconnect, they may rejoin — or **ban**
-their account, which revokes access and outranks a public link. Guests can be
-kicked but not banned: a ban is keyed on an account.
+can **kick** someone from the session — a disconnect, they may rejoin — **ban**
+their account, which revokes access and outranks a public link, and unblock them
+again. Guests can be kicked but not banned: a ban is keyed on an account.
 
 The rule lives in one place per side: `boardForViewer` on the server, called
 by both `GET /api/boards/:id` and the WebSocket `hello`, and the client treats the
-`4401`/`4403`/`4404` close codes as final rather than retrying.
+`4401`/`4403`/`4404`/`4409` close codes as final rather than retrying.
 
 Excalidraw elements already carry what a last-writer-wins merge needs:
 `version` (monotonic), `versionNonce` (random tie-breaker), `index` (fractional

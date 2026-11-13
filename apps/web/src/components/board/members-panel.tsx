@@ -3,8 +3,10 @@
 import {
   initialsFor,
   presenceColorForId,
+  type BoardBan,
   type BoardMember,
   type Peer,
+  type PendingInvite,
 } from "@qqdraw/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, clientApi } from "@/lib/api";
@@ -84,9 +86,18 @@ export function MembersPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [members, setMembers] = useState<BoardMember[] | null>(null);
+  const [invites, setInvites] = useState<PendingInvite[] | null>(null);
+  const [bans, setBans] = useState<BoardBan[] | null>(null);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  /** The link for the invitation just created, when mail is not configured. */
+  const [lastInvite, setLastInvite] = useState<{
+    url: string;
+    email: string;
+    delivered: boolean;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
   /** Two-step confirm, so a ban is never one stray click. */
   const [banTarget, setBanTarget] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -99,9 +110,18 @@ export function MembersPanel({
   const load = useCallback(async () => {
     if (!canManage) return;
     try {
-      setMembers(await clientApi.listBoardMembers(boardId));
+      const [nextMembers, nextInvites, nextBans] = await Promise.all([
+        clientApi.listBoardMembers(boardId),
+        clientApi.listBoardInvites(boardId),
+        clientApi.listBoardBans(boardId),
+      ]);
+      setMembers(nextMembers);
+      setInvites(nextInvites);
+      setBans(nextBans);
     } catch {
       setMembers([]);
+      setInvites([]);
+      setBans([]);
       setError("Could not load the members.");
     }
   }, [boardId, canManage]);
@@ -144,26 +164,63 @@ export function MembersPanel({
     setError(null);
 
     try {
-      const member = await clientApi.inviteBoardMember(boardId, address);
-      setMembers((current) => {
-        const list = current ?? [];
-        return list.some((entry) => entry.userId === member.userId)
-          ? list
-          : [...list, member];
-      });
+      const result = await clientApi.inviteBoardMember(boardId, address);
+
+      if (result.status === "invited") {
+        setLastInvite({
+          url: result.url,
+          email: result.email,
+          delivered: result.delivered,
+        });
+      }
+
       setEmail("");
+      await load();
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 404) {
+      if (caught instanceof ApiError && caught.status === 409) {
         setError(
-          "No account with that email yet. They need to sign in once, then you can add them.",
+          "That account is blocked. Unblock them below, then invite them again.",
         );
       } else if (caught instanceof ApiError && caught.status === 403) {
         setError("Only the owner can invite people.");
+      } else if (caught instanceof ApiError && caught.status === 400) {
+        setError("That address is not an email, or it is already the owner.");
       } else {
         setError("That invitation did not go through.");
       }
     } finally {
       setPending(false);
+    }
+  }
+
+  async function revoke(inviteId: string) {
+    setError(null);
+    try {
+      await clientApi.revokeBoardInvite(boardId, inviteId);
+      await load();
+    } catch {
+      setError("Could not revoke that invitation.");
+    }
+  }
+
+  async function unblock(userId: string) {
+    setError(null);
+    try {
+      await clientApi.unbanBoardUser(boardId, userId);
+      await load();
+    } catch {
+      setError("Could not unblock them.");
+    }
+  }
+
+  async function copyInviteLink() {
+    if (!lastInvite) return;
+    try {
+      await navigator.clipboard.writeText(lastInvite.url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      window.prompt("Copy this invite link", lastInvite.url);
     }
   }
 
@@ -181,9 +238,7 @@ export function MembersPanel({
     setError(null);
     try {
       await clientApi.banBoardUser(boardId, userId);
-      setMembers((current) =>
-        (current ?? []).filter((entry) => entry.userId !== userId),
-      );
+      await load();
     } catch {
       setError("Could not block them.");
     }
@@ -320,7 +375,7 @@ export function MembersPanel({
         <div
           role="dialog"
           aria-label="Board members"
-          className="absolute top-9 right-0 z-30 w-[300px] rounded-panel border border-line bg-surface p-3 shadow-floating"
+          className="absolute top-9 right-0 z-30 max-h-[calc(100dvh-4rem)] w-[320px] overflow-y-auto rounded-panel border border-line bg-surface p-3 shadow-floating"
         >
           <div className="flex items-baseline justify-between">
             <p className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
@@ -551,6 +606,99 @@ export function MembersPanel({
             </>
           ) : null}
 
+          {canManage && invites && invites.length > 0 ? (
+            <>
+              <p className="mt-3 text-[10px] font-medium tracking-[0.08em] text-muted uppercase">
+                Invited, not accepted
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {invites.map((invite) => (
+                  <li
+                    key={invite.id}
+                    className="flex items-center gap-2 rounded-control border border-line border-dashed bg-surface px-2 py-1.5"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-mono text-[11px] text-secondary">
+                        {invite.email}
+                      </span>
+                      <span className="block font-mono text-[10px] text-muted">
+                        link expires {new Date(invite.expiresAt).toLocaleDateString()}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void revoke(invite.id)}
+                      title={`Revoke the invitation for ${invite.email}`}
+                      className={TINY_BUTTON}
+                    >
+                      Revoke
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+
+          {canManage && bans && bans.length > 0 ? (
+            <>
+              <p className="mt-3 text-[10px] font-medium tracking-[0.08em] text-muted uppercase">
+                Blocked
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {bans.map((entry) => (
+                  <li
+                    key={entry.userId}
+                    className="flex items-center gap-2 rounded-control border border-line bg-surface-subtle px-2 py-1.5"
+                  >
+                    <Avatar id={entry.userId} name={entry.name} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-medium">
+                        {entry.name}
+                      </span>
+                      <span className="block truncate font-mono text-[10px] text-muted">
+                        {entry.email}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void unblock(entry.userId)}
+                      title={`Unblock ${entry.name}`}
+                      className={TINY_BUTTON}
+                    >
+                      Unblock
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+
+          {canManage && lastInvite ? (
+            <div className="mt-3 rounded-control border border-line bg-surface-subtle p-2">
+              <p className="text-[10px] leading-relaxed text-secondary">
+                {lastInvite.delivered
+                  ? `Invitation sent to ${lastInvite.email}.`
+                  : "Email is not configured, so send this link yourself."}
+              </p>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  readOnly
+                  value={lastInvite.url}
+                  aria-label="Invite link"
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="h-6 min-w-0 flex-1 rounded-control border border-line bg-surface px-1.5 font-mono text-[10px] text-secondary outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void copyInviteLink()}
+                  className="h-6 shrink-0 rounded-control border border-line px-1.5 text-[10px] font-medium transition-colors hover:bg-surface-active"
+                >
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {canManage ? (
             <form onSubmit={invite} className="mt-3 flex gap-1.5">
               <label htmlFor="invite-email" className="sr-only">
@@ -586,8 +734,8 @@ export function MembersPanel({
             </p>
           ) : canManage ? (
             <p className="mt-2 text-[10px] leading-relaxed text-muted">
-              They need to have signed in once. Send them the board link
-              yourself.
+              An existing account joins immediately. Any other address gets an
+              invitation link by email.
             </p>
           ) : null}
         </div>

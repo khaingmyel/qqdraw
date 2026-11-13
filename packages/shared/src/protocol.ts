@@ -119,6 +119,46 @@ export type BoardMember = {
   addedAt: string;
 };
 
+/** An invitation that has been sent but not accepted yet. */
+export type PendingInvite = {
+  id: string;
+  email: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
+/** An account the owner has blocked from a board. */
+export type BoardBan = {
+  userId: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  bannedAt: string;
+};
+
+/**
+ * Adding someone by email does one of two things: grants the access now, when
+ * the address already has an account, or sends a link when it does not.
+ */
+export type AddMemberResult =
+  | { status: "member"; member: BoardMember }
+  | {
+      status: "invited";
+      email: string;
+      expiresAt: string;
+      /** The link itself, so the owner can pass it on when mail is not set up. */
+      url: string;
+      delivered: boolean;
+    };
+
+/** What the invite page shows before anything is accepted. */
+export type InviteInfo = {
+  boardId: string;
+  boardTitle: string;
+  email: string;
+  expiresAt: string;
+};
+
 /**
  * What one person can see, in scene coordinates.
  *

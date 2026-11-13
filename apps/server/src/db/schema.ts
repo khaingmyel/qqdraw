@@ -8,6 +8,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -127,6 +128,37 @@ export const boardMembers = pgTable(
 );
 
 /**
+ * Pending invitations, by email.
+ *
+ * The row is the link: `token_hash` is a SHA-256 of a 256-bit token, so a
+ * database leak is not a set of working invitations. One row per (board, email)
+ * means re-inviting replaces the link instead of piling up live ones, and
+ * accepting deletes the row so a link works once.
+ */
+export const boardInvites = pgTable(
+  "board_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    invitedBy: uuid("invited_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("board_invites_board_email_idx").on(table.boardId, table.email),
+    index("board_invites_board_idx").on(table.boardId),
+  ],
+);
+
+/**
  * Accounts the owner has blocked from a board.
  *
  * A ban is keyed on the account, not the connection: a guest has no id to ban,
@@ -178,3 +210,4 @@ export type BoardRow = typeof boards.$inferSelect;
 export type BoardFileRow = typeof boardFiles.$inferSelect;
 export type BoardMemberRow = typeof boardMembers.$inferSelect;
 export type BoardBanRow = typeof boardBans.$inferSelect;
+export type BoardInviteRow = typeof boardInvites.$inferSelect;
