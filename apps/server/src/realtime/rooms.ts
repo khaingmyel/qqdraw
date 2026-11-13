@@ -37,7 +37,7 @@ export type Member = {
  */
 export class Room {
   readonly boardId: string;
-  readonly title: string;
+  private currentTitle: string;
 
   private readonly elements = new Map<string, SceneElement>();
   private readonly files = new Map<string, SceneFile>();
@@ -63,7 +63,7 @@ export class Room {
     scene: { elements: SceneElement[]; files: SceneFile[] },
   ) {
     this.boardId = boardId;
-    this.title = title;
+    this.currentTitle = title;
     // A stored element the canvas cannot render would take the whole board down
     // when it is next painted, so it stops here rather than at the renderer.
     for (const element of renderableElements(scene.elements)) {
@@ -76,6 +76,23 @@ export class Room {
 
   get isEmpty(): boolean {
     return this.members.size === 0;
+  }
+
+  get title(): string {
+    return this.currentTitle;
+  }
+
+  /**
+   * Renames the room and tells everyone inside it.
+   *
+   * The database write is the caller's; this only keeps the in-memory authority
+   * — and therefore every `welcome` — from disagreeing with it. Equal titles are
+   * not broadcast, so a save that changes nothing costs nothing.
+   */
+  setTitle(title: string): void {
+    if (title === this.currentTitle) return;
+    this.currentTitle = title;
+    this.broadcast({ t: "board-title", title });
   }
 
   get elementList(): SceneElement[] {
@@ -372,6 +389,14 @@ export class RoomRegistry {
     if (!room.isEmpty) return;
 
     this.rooms.delete(boardId);
+  }
+
+  /**
+   * Hands a loaded room its new title. A room that is not loaded needs nothing:
+   * it reads the row — already updated — the next time someone joins.
+   */
+  setTitle(boardId: string, title: string): void {
+    this.rooms.get(boardId)?.setTitle(title);
   }
 
   drop(boardId: string): void {

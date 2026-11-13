@@ -1086,6 +1086,47 @@ async function main() {
     );
     console.log("• Two peers joined");
 
+    // A rename must reach the people already inside, not only the next join.
+    const liveRename = await fetch(`${BASE}/api/boards/${boardId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ title: "Renamed live" }),
+    });
+    assert(liveRename.status === 200, "a live rename is accepted");
+    const titleMessage = (await bob.waitFor(
+      "bob receives the new title",
+      (message) => message.t === "board-title",
+    )) as Extract<ServerMessage, { t: "board-title" }>;
+    assert(titleMessage.title === "Renamed live", "the new title is broadcast");
+
+    // A connection that arrives after the rename is handed the room's title,
+    // not the one the page happened to be rendered with.
+    const late = await TestSocket.connect();
+    sockets.push(late);
+    late.send({
+      t: "hello",
+      boardId,
+      user: { userId: "late", name: "Late" },
+    });
+    const lateWelcome = (await late.waitFor(
+      "late welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      lateWelcome.board.title === "Renamed live",
+      "welcome carries the live title",
+    );
+
+    // Leave the room exactly as the later assertions expect it: two peers.
+    late.ws.close();
+    await alice.waitFor(
+      "alice sees the late joiner leave",
+      (message) => message.t === "peer-left" && message.userId === "late",
+    );
+
     // Element accepted and relayed to the other peer.
     alice.send({ t: "elements", elements: [element("rect-1", 1, 100)] });
     const relayed = (await bob.waitFor(

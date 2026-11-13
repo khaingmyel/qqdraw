@@ -220,6 +220,12 @@ sequenceDiagram
 believes the server holds (`id → "version:nonce"`), so only changed elements are
 sent, coalesced into ~40 ms batches.
 
+**Renaming.** Only the owner can rename a board, and the write is an HTTP `PATCH`
+to Postgres. A room that is already loaded is told too (`board-title`), so the
+header of everyone inside updates without a reload, and a late joiner receives
+the current name in `welcome`. Closing a board needs no message: it evicts the
+people who may no longer see it.
+
 **Merging.** The room keeps the authoritative element map in memory and accepts
 an incoming element only if it is newer. Accepted changes are relayed to
 everyone else; rejected ones are echoed back to their author so their optimistic

@@ -149,6 +149,9 @@ export function BoardScreen({
         // older copy over the newer one.
         revealRef.current?.discard();
 
+        // The welcome carries the room's current title, which may be newer than
+        // the one this page was rendered with.
+        setTitle(message.board.title);
         selfSocketRef.current = message.self.socketId;
         presenceRef.current = new Map(
           Object.entries(message.presence).map(([socketId, entry]) => [
@@ -187,6 +190,7 @@ export function BoardScreen({
         enqueue({ kind: "elements", elements });
       },
       onFiles: (files) => enqueue({ kind: "files", files }),
+      onBoardTitle: (nextTitle) => setTitle(nextTitle),
       onPresence: (message) => {
         presenceRef.current.set(message.socketId, {
           userId: message.userId,

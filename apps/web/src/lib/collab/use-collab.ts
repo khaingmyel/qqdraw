@@ -32,6 +32,8 @@ export type CollabSceneHandlers = {
     selectedElementIds: string[];
   }) => void;
   onPeerLeft: (socketId: string) => void;
+  /** The owner renamed the board; the header follows it live. */
+  onBoardTitle?: (title: string) => void;
   onFollow: (message: Extract<ServerMessage, { t: "follow" }>) => void;
   onViewport: (message: Extract<ServerMessage, { t: "viewport" }>) => void;
 };
@@ -133,6 +135,7 @@ export function useCollab(options: {
           }
           handlersRef.current.onPeerLeft(socketId);
         },
+        onBoardTitle: (title) => handlersRef.current.onBoardTitle?.(title),
         onFollow: (message) => handlersRef.current.onFollow(message),
         onViewport: (message) => handlersRef.current.onViewport(message),
         onAgent: (turn) => setAgentTurn(turn),

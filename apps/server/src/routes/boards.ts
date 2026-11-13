@@ -166,6 +166,12 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         roomRegistry.evictExcept(params.id, await boardAudience(params.id));
       }
 
+      // A rename has to reach them too, or the header keeps the old name until
+      // the next reload. The room owns the broadcast; the row is already saved.
+      if (body.title !== undefined) {
+        roomRegistry.setTitle(params.id, board.title);
+      }
+
       return board;
     },
     {
