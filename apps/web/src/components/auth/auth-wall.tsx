@@ -164,8 +164,8 @@ export function AuthWall({
 
           <p className="mt-5 max-w-[46ch] text-sm leading-relaxed text-secondary">
             Signing in keeps a gallery of the boards you make, and gives you the
-            name and colour everyone else in the room sees. Joining a board from
-            a link still needs no account at all.
+            name and colour everyone else in the room sees. Opening a public
+            board from a link still needs no account at all.
           </p>
 
           <dl className="mt-9 border-t border-line">
@@ -188,7 +188,7 @@ export function AuthWall({
               href="/"
               className="text-secondary underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
             >
-              The link works without signing in
+              Public links open without signing in
             </Link>
             .
           </p>

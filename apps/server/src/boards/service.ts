@@ -1,13 +1,14 @@
 import type {
   BoardListItem,
   BoardMeta,
+  BoardVisibility,
   SceneElement,
   SceneFile,
 } from "@qqdraw/shared";
 import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.ts";
-import { boardFiles, boards, type BoardRow } from "../db/schema.ts";
+import { boardFiles, boardMembers, boards, type BoardRow } from "../db/schema.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -17,11 +18,16 @@ export function isUuid(value: string): boolean {
 }
 
 function toMeta(
-  row: Pick<BoardRow, "id" | "title" | "createdAt" | "updatedAt">,
+  row: Pick<
+    BoardRow,
+    "id" | "title" | "visibility" | "ownerId" | "createdAt" | "updatedAt"
+  >,
 ): BoardMeta {
   return {
     id: row.id,
     title: row.title,
+    visibility: row.visibility,
+    ownerId: row.ownerId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -37,6 +43,8 @@ export async function listBoards(ownerId: string): Promise<BoardListItem[]> {
     .select({
       id: boards.id,
       title: boards.title,
+      visibility: boards.visibility,
+      ownerId: boards.ownerId,
       createdAt: boards.createdAt,
       updatedAt: boards.updatedAt,
       elementCount: sql<number>`coalesce(jsonb_array_length(${boards.elements}), 0)`,
@@ -54,10 +62,11 @@ export async function listBoards(ownerId: string): Promise<BoardListItem[]> {
 export async function createBoard(
   title: string | undefined,
   ownerId: string,
+  visibility: BoardVisibility = "public",
 ): Promise<BoardMeta> {
   const [row] = await db
     .insert(boards)
-    .values({ title: normalizeTitle(title), ownerId })
+    .values({ title: normalizeTitle(title), ownerId, visibility })
     .returning();
 
   return toMeta(row!);
@@ -91,15 +100,101 @@ export async function getBoard(id: string): Promise<BoardMeta | null> {
   return row ? toMeta(row) : null;
 }
 
-export async function renameBoard(
+export async function isBoardMember(
+  boardId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!isUuid(boardId) || !isUuid(userId)) return false;
+
+  const [row] = await db
+    .select({ userId: boardMembers.userId })
+    .from(boardMembers)
+    .where(
+      and(
+        eq(boardMembers.boardId, boardId),
+        eq(boardMembers.userId, userId),
+      ),
+    );
+
+  return row !== undefined;
+}
+
+/**
+ * The access rule, in one place.
+ *
+ * `public` is the original product: the link is the invitation and a guest with
+ * no account may open and draw on it. `private` narrows that to the owner plus
+ * anyone with a row in `board_members`.
+ *
+ * A viewer who may not see a private board gets `null` — the same answer as a
+ * board that does not exist. Distinguishing the two would turn this endpoint
+ * into an oracle for "is there a private board with this id", which the ids are
+ * deliberately unguessable to prevent anyway.
+ */
+export async function boardForViewer(
   id: string,
-  title: string,
+  userId: string | null,
 ): Promise<BoardMeta | null> {
   if (!isUuid(id)) return null;
 
+  const [row] = await db.select().from(boards).where(eq(boards.id, id));
+  if (!row) return null;
+  if (row.visibility === "public") return toMeta(row);
+
+  if (userId === null) return null;
+  if (row.ownerId === userId) return toMeta(row);
+  if (await isBoardMember(id, userId)) return toMeta(row);
+
+  return null;
+}
+
+/**
+ * Everyone allowed to stay in a private board's live room: the owner and the
+ * invited members. Used to evict guests the moment a board turns private.
+ */
+export async function boardAudience(id: string): Promise<Set<string>> {
+  const audience = new Set<string>();
+  if (!isUuid(id)) return audience;
+
+  const [board] = await db
+    .select({ ownerId: boards.ownerId })
+    .from(boards)
+    .where(eq(boards.id, id));
+
+  if (board?.ownerId) audience.add(board.ownerId);
+
+  const members = await db
+    .select({ userId: boardMembers.userId })
+    .from(boardMembers)
+    .where(eq(boardMembers.boardId, id));
+
+  for (const member of members) audience.add(member.userId);
+
+  return audience;
+}
+
+type BoardPatch = {
+  title?: string;
+  visibility?: BoardVisibility;
+};
+
+/**
+ * Metadata writes. Every patch bumps `updatedAt` so the gallery's ordering
+ * reflects the last thing that actually happened to the board.
+ */
+export async function updateBoard(
+  id: string,
+  patch: BoardPatch,
+): Promise<BoardMeta | null> {
+  if (!isUuid(id)) return null;
+
+  const set: Partial<typeof boards.$inferInsert> = { updatedAt: new Date() };
+  if (patch.title !== undefined) set.title = normalizeTitle(patch.title);
+  if (patch.visibility !== undefined) set.visibility = patch.visibility;
+
   const [row] = await db
     .update(boards)
-    .set({ title: normalizeTitle(title), updatedAt: new Date() })
+    .set(set)
     .where(eq(boards.id, id))
     .returning();
 

@@ -11,8 +11,9 @@ export default function NotFound() {
           This board isn&rsquo;t here
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-secondary">
-          It may have been deleted, or the link is missing a character. The
-          board list is a safe place to start again.
+          It may have been deleted, or the link is missing a character. A private
+          board only opens for its owner and the people they invited — sign in
+          and open the link again if you were expecting to see it.
         </p>
         <Link
           href="/boards"

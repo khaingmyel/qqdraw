@@ -72,9 +72,28 @@ export type PresenceEntry = PresenceState & {
   userId: string;
 };
 
+/**
+ * Who can open a board.
+ *
+ * - `public`: the link is the invitation. Guests open it and draw; that is the
+ *   product's original behaviour and stays the default.
+ * - `private`: the owner and invited members only. A guest — or a signed-in
+ *   stranger — is told the board does not exist.
+ */
+export const BOARD_VISIBILITIES = ["public", "private"] as const;
+
+export type BoardVisibility = (typeof BOARD_VISIBILITIES)[number];
+
+export function isBoardVisibility(value: unknown): value is BoardVisibility {
+  return value === "public" || value === "private";
+}
+
 export type BoardMeta = {
   id: string;
   title: string;
+  visibility: BoardVisibility;
+  /** Null only for boards created before accounts existed. */
+  ownerId: string | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -7,6 +7,7 @@ import {
   type ServerMessage,
 } from "@qqdraw/shared";
 import { sessionUser } from "../auth/session.ts";
+import { boardForViewer } from "../boards/service.ts";
 import { roomRegistry } from "./rooms.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -260,6 +261,23 @@ async function handleHello(
   session: Session,
   message: HelloMessage,
 ): Promise<void> {
+  // The account decides access, not anything the client sent: `hello.user` is
+  // the per-connection identity a guest picked, and must never be able to claim
+  // membership of a private board.
+  const account = await session.account;
+  const viewerId = account?.id ?? null;
+
+  const board = await boardForViewer(message.boardId, viewerId);
+  if (!board) {
+    send(session, {
+      t: "error",
+      code: "not-found",
+      message: "Board not found",
+    });
+    closeQuietly(session, 4404, "Board not found");
+    return;
+  }
+
   const room = await roomRegistry.join(message.boardId);
 
   if (!room) {
@@ -275,7 +293,6 @@ async function handleHello(
   // Signed in: the account decides, and `hello.user` is ignored. Guests keep the
   // per-connection identity the client made, which is what makes two tabs two
   // cursors and two presence entries.
-  const account = await session.account;
   const userId = account?.id ?? message.user.userId;
   const name = account?.name ?? message.user.name;
 

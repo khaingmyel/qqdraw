@@ -2,6 +2,7 @@
 
 import type {
   BoardMeta,
+  BoardVisibility,
   Peer,
   PresenceState,
   SceneElement,
@@ -45,11 +46,20 @@ function deliver(stage: StageHandle, message: SceneMessage): void {
   }
 }
 
-export function BoardScreen({ board }: { board: BoardMeta }) {
+export function BoardScreen({
+  board,
+  canManage,
+}: {
+  board: BoardMeta;
+  /** Owner-only: title and visibility are the owner's call. */
+  canManage: boolean;
+}) {
   const router = useRouter();
   const { identity, rename } = useIdentity();
 
   const [title, setTitle] = useState(board.title);
+  const [visibility, setVisibility] = useState(board.visibility);
+  const [visibilityPending, setVisibilityPending] = useState(false);
   const [hasScene, setHasScene] = useState(false);
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
@@ -222,11 +232,36 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
     if (trimmed === board.title) return;
 
     try {
-      const updated = await clientApi.renameBoard(board.id, trimmed);
+      const updated = await clientApi.updateBoard(board.id, { title: trimmed });
       setTitle(updated.title);
       router.refresh();
     } catch {
       setTitle(board.title);
+    }
+  }
+
+  /**
+   * Flipping visibility is one PATCH; the server also evicts anyone who is no
+   * longer allowed, so this only has to keep the local chip honest. A failure
+   * leaves the state untouched rather than showing a lie.
+   */
+  async function commitVisibility() {
+    if (!canManage || visibilityPending) return;
+
+    const next: BoardVisibility =
+      visibility === "private" ? "public" : "private";
+
+    setVisibilityPending(true);
+    try {
+      const updated = await clientApi.updateBoard(board.id, {
+        visibility: next,
+      });
+      setVisibility(updated.visibility);
+      router.refresh();
+    } catch {
+      // Keep the previous chip; the board did not change.
+    } finally {
+      setVisibilityPending(false);
     }
   }
 
@@ -243,6 +278,10 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
         onRenameSelf={rename}
         followingUserId={followingUserId}
         onFollowUser={followUser}
+        visibility={visibility}
+        canManage={canManage}
+        visibilityPending={visibilityPending}
+        onToggleVisibility={() => void commitVisibility()}
       />
 
       <main className="relative min-h-0 flex-1">

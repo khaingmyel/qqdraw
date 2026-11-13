@@ -66,11 +66,11 @@ DATABASE_URL=postgres://localhost:5432/qqdraw
 
 The web app has three routes, and they exist because a board is shareable:
 
-| Route     | Who it is for | What it is                                                      |
-| --------- | ------------- | --------------------------------------------------------------- |
-| `/`       | anyone        | the landing page — public, static, no account needed to read it |
-| `/boards` | you           | your gallery; signed out, the auth wall                         |
-| `/b/<id>` | anyone        | the board itself; a link is the invitation, account or not      |
+| Route     | Who it is for | What it is                                                            |
+| --------- | ------------- | --------------------------------------------------------------------- |
+| `/`       | anyone        | the landing page — public, static, no account needed to read it       |
+| `/boards` | you           | your gallery; signed out, the auth wall                               |
+| `/b/<id>` | link holders  | the board itself; open by link when public, members only when private |
 
 ### The landing page
 
@@ -158,6 +158,13 @@ TypeScript source directly (Bun and Turbopack compile workspace packages).
 ---
 
 ## How collaboration works
+
+A board's `visibility` decides who gets in. **Public** — the default — is open to
+anyone with the link, guests included. **Private** means the owner plus the
+accounts in `board_members`; everyone else gets the same `404` a missing board
+gets. The rule lives in one place per side: `boardForViewer` on the server, called
+by both `GET /api/boards/:id` and the WebSocket `hello`, and the client treats the
+`4401`/`4403`/`4404` close codes as final rather than retrying.
 
 Excalidraw elements already carry what a last-writer-wins merge needs:
 `version` (monotonic), `versionNonce` (random tie-breaker), `index` (fractional

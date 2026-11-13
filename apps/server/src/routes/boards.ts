@@ -1,12 +1,16 @@
 import { Elysia, t } from "elysia";
-import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
 import {
+  BOARD_VISIBILITIES,
+  MAX_BOARD_TITLE_LENGTH,
+} from "@qqdraw/shared";
+import {
+  boardAudience,
+  boardForViewer,
   boardOwner,
   createBoard,
   deleteBoard,
-  getBoard,
   listBoards,
-  renameBoard,
+  updateBoard,
 } from "../boards/service.ts";
 import { sessionUser } from "../auth/session.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
@@ -21,6 +25,10 @@ const titleSchema = t.String({
  * "Untitled board". Renaming, on the other hand, must say something.
  */
 const createTitleSchema = t.String({ maxLength: MAX_BOARD_TITLE_LENGTH });
+
+const visibilitySchema = t.Union(
+  BOARD_VISIBILITIES.map((value) => t.Literal(value)),
+);
 
 export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
   .get("/health", () => ({ ok: true, uptime: process.uptime() }), {
@@ -49,13 +57,14 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         return status(401, { error: "Sign in to create a board" });
       }
 
-      const board = await createBoard(body?.title, user.id);
+      const board = await createBoard(body?.title, user.id, body?.visibility);
       return status(201, board);
     },
     {
       body: t.Optional(
         t.Object({
           title: t.Optional(createTitleSchema),
+          visibility: t.Optional(visibilitySchema),
         }),
       ),
       detail: { summary: "Create a board you own" },
@@ -64,10 +73,13 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
 
   .get(
     "/boards/:id",
-    async ({ params, status }) => {
-      // Deliberately open: a board link is the invitation. Tenancy scopes the
-      // gallery and the metadata writes, not who may look at a shared board.
-      const board = await getBoard(params.id);
+    async ({ request, params, status }) => {
+      // Public boards are open by link, guests included. Private boards only
+      // answer to their owner and invited members — and answer "not found" to
+      // everyone else, so the endpoint cannot be used to discover them.
+      const user = await sessionUser(request);
+      const board = await boardForViewer(params.id, user?.id ?? null);
+
       if (!board) {
         return status(404, { error: "Board not found" });
       }
@@ -75,7 +87,7 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
     },
     {
       params: t.Object({ id: t.String() }),
-      detail: { summary: "Fetch a single board (open by link)" },
+      detail: { summary: "Fetch a single board (open by link when public)" },
     },
   )
 
@@ -84,7 +96,11 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
     async ({ request, params, body, status }) => {
       const user = await sessionUser(request);
       if (!user) {
-        return status(401, { error: "Sign in to rename a board" });
+        return status(401, { error: "Sign in to change this board" });
+      }
+
+      if (body.title === undefined && body.visibility === undefined) {
+        return status(400, { error: "Nothing to update" });
       }
 
       const owner = await boardOwner(params.id);
@@ -92,19 +108,35 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         return status(404, { error: "Board not found" });
       }
       if (owner.ownerId !== user.id) {
-        return status(403, { error: "Only the owner can rename this board" });
+        return status(403, {
+          error: "Only the owner can change this board",
+        });
       }
 
-      const board = await renameBoard(params.id, body.title);
+      const board = await updateBoard(params.id, {
+        title: body.title,
+        visibility: body.visibility,
+      });
       if (!board) {
         return status(404, { error: "Board not found" });
       }
+
+      // Closing a board has to reach the people already inside it: a live room
+      // keeps its own member list and would otherwise let a guest who joined
+      // while the board was public keep drawing after it turned private.
+      if (board.visibility === "private") {
+        roomRegistry.evictExcept(params.id, await boardAudience(params.id));
+      }
+
       return board;
     },
     {
       params: t.Object({ id: t.String() }),
-      body: t.Object({ title: titleSchema }),
-      detail: { summary: "Rename a board (owner only)" },
+      body: t.Object({
+        title: t.Optional(titleSchema),
+        visibility: t.Optional(visibilitySchema),
+      }),
+      detail: { summary: "Rename or change visibility (owner only)" },
     },
   )
 

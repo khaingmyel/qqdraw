@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { BoardScreen } from "@/components/board/board-screen";
 import { serverApi } from "@/lib/server-api";
+import { currentSession } from "@/lib/session";
 
 /**
  * The board identity is only known per request, and an unknown board should
@@ -14,7 +15,12 @@ export default async function BoardPage({ params }: PageProps<"/b/[id]">) {
   const api = await serverApi();
   const board = await api.getBoard(id);
 
+  // `getBoard` already answers "not found" for a private board we may not see,
+  // so this is the same 404 a missing id gets — no existence leak.
   if (!board) notFound();
 
-  return <BoardScreen board={board} />;
+  const { user } = await currentSession();
+  const canManage = user !== null && board.ownerId === user.id;
+
+  return <BoardScreen board={board} canManage={canManage} />;
 }

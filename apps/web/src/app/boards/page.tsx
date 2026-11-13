@@ -44,7 +44,7 @@ async function Workspace({
     <>
       <Intro
         title="Your boards"
-        body="Boards belong to your account. Anyone with a board link can join and draw, signed in or not."
+        body="Boards belong to your account. A public board opens for anyone with the link; a private board opens only for you and the members you invite."
       />
 
       <CreateBoardForm />
@@ -131,7 +131,8 @@ export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
         </Suspense>
 
         <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
-          Anyone with a board link can join and edit. Everything is saved to
+          Anyone with the link can join a public board and edit it. Private
+          boards stay with you and your invited members. Everything is saved to
           Postgres as you draw.
         </footer>
       </div>

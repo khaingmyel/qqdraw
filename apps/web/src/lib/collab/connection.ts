@@ -95,10 +95,22 @@ export class CollabConnection {
       }
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       this.stopPing();
       this.socket = null;
-      if (!this.disposed && !this.fatal) this.scheduleReconnect();
+
+      // These mean "this socket may not be here", not "the network blinked":
+      // 4401 no session, 4403 evicted after the board turned private, 4404 no
+      // such board. Reconnecting would just be refused again, forever.
+      if (event.code === 4401 || event.code === 4403 || event.code === 4404) {
+        this.fatal = true;
+      }
+
+      if (!this.disposed && !this.fatal) {
+        this.scheduleReconnect();
+      } else {
+        this.setStatus("closed");
+      }
     };
 
     socket.onerror = () => {
