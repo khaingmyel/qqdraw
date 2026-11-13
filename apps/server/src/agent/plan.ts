@@ -10,10 +10,21 @@
  * path (`nodes[3].label`) so a repair pass can be told exactly what to fix.
  */
 
+/**
+ * How a node renders, and the only thing `kind` is allowed to decide.
+ *
+ * The list is deliberately plain rather than technical: a diagram may be a
+ * software architecture, a study plan, an essay outline or a recipe, and a
+ * student should not have to call a revision step a "service" to get a box.
+ * Several kinds share a shape, which is fine — `kind` is a hint, and the label is
+ * what a reader actually reads.
+ */
 export const PLAN_NODE_KINDS = [
   "service",
+  "step",
   "store",
   "queue",
+  "decision",
   "actor",
   "note",
 ] as const;
@@ -61,7 +72,7 @@ function text(value: unknown, max: number): string | null {
 
 function kindOf(value: unknown): PlanNodeKind {
   // An unknown kind is a rendering hint we cannot honour, not a reason to throw
-  // away a node: fall back to the plainest one.
+  // away a node: fall back to the plainest shape there is.
   return typeof value === "string" &&
     (PLAN_NODE_KINDS as readonly string[]).includes(value)
     ? (value as PlanNodeKind)

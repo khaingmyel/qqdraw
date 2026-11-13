@@ -41,6 +41,18 @@ and how they connect. It never sees or produces coordinates, sizes, colours or
 z-order. Geometry is computed in code from the plan, which is why boxes do not
 overlap and arrows leave a border instead of disappearing under a shape.
 
+The vocabulary is deliberately plain, because the same planner serves a software
+architecture, a study plan, an essay outline and a recipe. A node is a `step`, a
+`decision`, a `service`, a `store`, a `queue`, an `actor` or a `note`; several of
+those draw as the same shape, so the label is what a reader actually reads. The
+prompt is told not to assume the request is about software, and a test holds it
+to that: a prompt that assumed it would bend every answer towards services and
+queues.
+
+A region gets as many nodes as it needs and no more. The prompt does not reward a
+fuller diagram, because a model asked for "two to six nodes" answers six every
+time — which is what the first runs of this looked like.
+
 Answers are validated before anything is drawn. When an answer is unusable, the
 model is told the exact failing path — `nodes[3].label` — and gets one chance to
 correct it.
@@ -72,6 +84,10 @@ Two different models do two different jobs, and their settings are separate:
 `AGENT_PLANNER=stub` draws a fixed three-region diagram and never calls a model,
 which is the fastest way to watch the wave and to tell a drawing bug apart from a
 prompting one.
+
+One account may start `AGENT_ASKS_PER_HOUR` turns an hour, 12 by default. It is
+counted on the account rather than the board, so opening another board does not
+buy more, and a refusal says when there will be room again.
 
 The planner's base URL is a host root while the judgement URL is a full endpoint.
 That is not an inconsistency to fix: Jev's SDK appends its own path, and the

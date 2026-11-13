@@ -103,6 +103,23 @@ describe("buildDiagram", () => {
     expect(find(built, "req-1-checkout-n-q").type).toBe("diamond");
   });
 
+  test("draws a decision as a diamond, the same way a queue is drawn", () => {
+    const parsed = parsePlan({
+      title: "Decide",
+      nodes: [
+        { id: "a", label: "Enough sources?", kind: "decision" },
+        { id: "b", label: "Draft", kind: "step" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const built = buildDiagram(layoutPlan(parsed.plan), OPTIONS);
+
+    expect(find(built, "req-1-checkout-n-a").type).toBe("diamond");
+    expect(find(built, "req-1-checkout-n-b").type).toBe("rectangle");
+  });
+
   test("binds an arrow to both ends, so dragging a box keeps the edge attached", () => {
     const elements = build();
     const from = find(elements, "req-1-checkout-n-web");

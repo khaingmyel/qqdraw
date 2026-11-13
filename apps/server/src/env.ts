@@ -119,6 +119,20 @@ const agentPlanner: "stub" | "llm" =
       ? "llm"
       : "stub";
 
+/**
+ * How many turns one account may start in an hour.
+ *
+ * A turn costs money, so the limit is a budget rather than a rate: a person who
+ * has used their hour should be told when they may ask again, not throttled into
+ * a retry loop.
+ */
+const rawAsksPerHour = Number(process.env.AGENT_ASKS_PER_HOUR ?? 12);
+if (!Number.isInteger(rawAsksPerHour) || rawAsksPerHour <= 0) {
+  throw new Error(
+    `Invalid AGENT_ASKS_PER_HOUR: ${process.env.AGENT_ASKS_PER_HOUR} (expected a positive whole number)`,
+  );
+}
+
 export const env = {
   port,
   databaseUrl:
@@ -178,6 +192,7 @@ export const env = {
   agentLlmApiKey,
   agentLlmBaseUrl,
   agentLlmModel,
+  agentAsksPerHour: rawAsksPerHour,
 
   /**
    * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:

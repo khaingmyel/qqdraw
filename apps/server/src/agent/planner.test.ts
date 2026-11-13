@@ -104,6 +104,16 @@ describe("createLlmPlanner", () => {
     expect(requests[0]!.model).toBe("test-model");
     expect(requests[0]!.messages[0]!.role).toBe("system");
     expect(requests[0]!.messages[0]!.content).toContain("Never give positions");
+
+    // The planner is not an architecture tool: the same prompt has to serve a
+    // study plan and a recipe, and a prompt that assumes software quietly bends
+    // every answer towards services and queues.
+    expect(requests[0]!.messages[0]!.content).toContain(
+      "Do not assume it is about software",
+    );
+    expect(requests[0]!.messages[0]!.content).toContain("step");
+    expect(requests[0]!.messages[0]!.content).toContain("decision");
+
     expect(requests[0]!.messages[1]).toEqual({
       role: "user",
       content: "the architecture of Shopify",
