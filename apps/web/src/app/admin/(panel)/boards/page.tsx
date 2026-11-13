@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { BoardsTable } from "@/components/admin/boards-table";
-import { ListSkeleton } from "@/components/admin/list-skeleton";
+import { BoardsSkeleton } from "@/components/admin/admin-skeletons";
 import { PageHeading } from "@/components/admin/page-heading";
 import { adminListHref } from "@/lib/admin-href";
 import { type AdminSearchParams, positiveInt, single } from "@/lib/admin-params";
@@ -70,7 +70,7 @@ export default function BoardsPage({
         title="Boards"
         description="Every board across the platform, most recently edited first. Search by title or owner, filter by visibility, or remove a board outright."
       />
-      <Suspense fallback={<ListSkeleton />}>
+      <Suspense fallback={<BoardsSkeleton />}>
         <BoardsData searchParams={searchParams} />
       </Suspense>
     </div>

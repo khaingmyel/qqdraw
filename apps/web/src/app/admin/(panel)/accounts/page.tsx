@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { ListSkeleton } from "@/components/admin/list-skeleton";
+import { AccountsSkeleton } from "@/components/admin/admin-skeletons";
 import { PageHeading } from "@/components/admin/page-heading";
 import { UsersTable } from "@/components/admin/users-table";
 import { adminListHref } from "@/lib/admin-href";
@@ -55,7 +55,7 @@ export default function AccountsPage({
         title="Accounts"
         description="Everyone who has signed in, newest first, with the boards each account owns. Deleting an account cascades its boards, files and sessions."
       />
-      <Suspense fallback={<ListSkeleton />}>
+      <Suspense fallback={<AccountsSkeleton />}>
         <AccountsData searchParams={searchParams} />
       </Suspense>
     </div>

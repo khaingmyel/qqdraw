@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminPanelSkeleton } from "@/components/admin/admin-skeletons";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
 import { cachedAdminStats } from "@/lib/admin-data";
 import { currentAdmin } from "@/lib/admin-session";
@@ -41,25 +42,6 @@ async function Panel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function PanelSkeleton() {
-  return (
-    <div className="flex flex-1 gap-10 py-8" aria-hidden="true">
-      <aside className="hidden w-[196px] shrink-0 lg:block">
-        <div className="h-3 w-16 rounded-card bg-surface-subtle" />
-        <div className="mt-3 space-y-2">
-          {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="h-8 rounded-control bg-surface-subtle" />
-          ))}
-        </div>
-      </aside>
-      <div className="min-w-0 flex-1">
-        <div className="h-6 w-44 rounded-card bg-surface-active" />
-        <div className="mt-3 h-4 w-72 rounded-card bg-surface-subtle" />
-      </div>
-    </div>
-  );
-}
-
 export default function AdminPanelLayout({
   children,
 }: {
@@ -69,7 +51,7 @@ export default function AdminPanelLayout({
     <div className="grid-surface min-h-dvh bg-canvas">
       <div className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col px-5 pb-10 sm:px-8">
         <AdminHeader />
-        <Suspense fallback={<PanelSkeleton />}>
+        <Suspense fallback={<AdminPanelSkeleton />}>
           <Panel>{children}</Panel>
         </Suspense>
         <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">

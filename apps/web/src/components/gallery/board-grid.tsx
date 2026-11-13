@@ -1,6 +1,7 @@
 import type { BoardListItem } from "@qqdraw/shared";
 import Link from "next/link";
 import { deleteBoardAction } from "@/app/actions";
+import { Skeleton } from "@/components/skeleton";
 import { formatRelativeTime } from "@/lib/format";
 
 function BoardCard({ board }: { board: BoardListItem }) {
@@ -95,11 +96,21 @@ export function BoardGrid({ boards }: { boards: BoardListItem[] }) {
 export function BoardGridSkeleton() {
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
-      {[0, 1, 2].map((index) => (
+      {[0, 1, 2, 3, 4, 5].map((index) => (
         <li
           key={index}
-          className="h-[132px] animate-pulse rounded-card border border-line bg-surface"
-        />
+          className="flex h-[132px] flex-col justify-between rounded-card border border-line bg-surface p-4 shadow-card"
+        >
+          <div className="space-y-1.5">
+            <Skeleton className="h-3.5 w-3/4 rounded-card" />
+            <Skeleton className="h-3.5 w-1/2 rounded-card" />
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <Skeleton className="h-2.5 w-16 rounded-card" />
+            <Skeleton className="h-2.5 w-10 rounded-card" />
+          </div>
+        </li>
       ))}
     </ul>
   );
