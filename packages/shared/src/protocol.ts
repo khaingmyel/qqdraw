@@ -20,6 +20,19 @@ export type PresenceState = {
   selectedElementIds: string[];
 };
 
+/**
+ * Presence belongs to a **connection**, not to a user.
+ *
+ * Two tabs of one browser share a user id, and each of them deserves its own
+ * cursor. Keying presence by `socketId` (the server's connection id) is what
+ * makes that possible; `userId` stays on the entry so the client can still
+ * resolve a name and the identity colour.
+ */
+export type PresenceEntry = PresenceState & {
+  socketId: string;
+  userId: string;
+};
+
 export type BoardMeta = {
   id: string;
   title: string;
@@ -50,17 +63,18 @@ export type ServerMessage =
   | {
       t: "welcome";
       board: { id: string; title: string };
-      self: Peer;
+      self: Peer & { socketId: string };
       elements: SceneElement[];
       files: SceneFile[];
       peers: Peer[];
-      presence: Record<string, PresenceState>;
+      /** Keyed by socket id, so every connection is a cursor. */
+      presence: Record<string, PresenceEntry>;
     }
   | { t: "elements"; elements: SceneElement[]; from: string }
   | { t: "files"; files: SceneFile[]; from: string }
-  | ({ t: "presence"; userId: string } & PresenceState)
-  | { t: "peer-joined"; peer: Peer }
-  | { t: "peer-left"; userId: string }
+  | ({ t: "presence"; socketId: string; userId: string } & PresenceState)
+  | { t: "peer-joined"; peer: Peer; socketId: string }
+  | { t: "peer-left"; userId: string; socketId: string }
   | { t: "error"; code: string; message: string }
   | { t: "pong" };
 

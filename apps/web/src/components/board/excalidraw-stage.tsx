@@ -39,6 +39,9 @@ const SCENE_BACKGROUND = { light: "#f5f5f3", dark: "#ffffff" } as const;
 const SCENE_INK = "#111111";
 
 export type CollaboratorView = {
+  /** Connection id: the key of Excalidraw's collaborator map. */
+  socketId: string;
+  /** Person id: chooses the colour, so tabs of one user share it. */
   userId: string;
   name: string;
   pointer: PresenceState["pointer"];
@@ -91,6 +94,7 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
 
   const collaboratorsRef = useRef<CollaboratorView[]>([]);
   const collaboratorsFrameRef = useRef<number | null>(null);
+  const loggedCursorsRef = useRef("");
   const lastPointerRef = useRef<PresenceState["pointer"]>(null);
   const selectedIdsRef = useRef<string[]>([]);
 
@@ -246,9 +250,9 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       const selectedElementIds: Record<string, true> = {};
       for (const id of view.selectedElementIds) selectedElementIds[id] = true;
 
-      map.set(view.userId as SocketId, {
+      map.set(view.socketId as SocketId, {
         id: view.userId,
-        socketId: view.userId as SocketId,
+        socketId: view.socketId as SocketId,
         username: view.name,
         // Same palette as the presence chips, so an avatar and a cursor are
         // recognisably the same person. Honoured by the fork's
@@ -270,6 +274,18 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       collaborators: map,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
+
+    // Presence is invisible when it stops working, so say what reached the
+    // canvas whenever the set of remote cursors changes. Dev only.
+    if (process.env.NODE_ENV !== "production") {
+      const summary = collaboratorsRef.current
+        .map((view) => `${view.name}@${view.socketId.slice(0, 8)}`)
+        .join(", ");
+      if (summary !== loggedCursorsRef.current) {
+        loggedCursorsRef.current = summary;
+        console.debug(`[qqdraw] remote cursors: ${summary || "none"}`);
+      }
+    }
   }, []);
 
   const setCollaborators = useCallback(

@@ -20,8 +20,8 @@ export type CollabHandlers = {
   onElements(elements: SceneElement[], from: string): void;
   onFiles(files: SceneFile[], from: string): void;
   onPresence(message: Extract<ServerMessage, { t: "presence" }>): void;
-  onPeerJoined(peer: Peer): void;
-  onPeerLeft(userId: string): void;
+  onPeerJoined(peer: Peer, socketId: string): void;
+  onPeerLeft(userId: string, socketId: string): void;
 };
 
 export type CollabOptions = {
@@ -184,11 +184,11 @@ export class CollabConnection {
         break;
       }
       case "peer-joined": {
-        this.handlers.onPeerJoined(message.peer);
+        this.handlers.onPeerJoined(message.peer, message.socketId);
         break;
       }
       case "peer-left": {
-        this.handlers.onPeerLeft(message.userId);
+        this.handlers.onPeerLeft(message.userId, message.socketId);
         break;
       }
       case "error": {

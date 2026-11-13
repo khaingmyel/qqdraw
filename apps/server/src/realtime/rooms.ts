@@ -2,6 +2,7 @@ import {
   mergeElements,
   sortByFractionalIndex,
   type Peer,
+  type PresenceEntry,
   type PresenceState,
   type SceneElement,
   type SceneFile,
@@ -71,16 +72,12 @@ export class Room {
     this.members.set(member.socketId, member);
   }
 
-  removeMember(socketId: string): { userId: string; stillPresent: boolean } | null {
+  removeMember(socketId: string): { userId: string; socketId: string } | null {
     const member = this.members.get(socketId);
     if (!member) return null;
 
     this.members.delete(socketId);
-    const stillPresent = [...this.members.values()].some(
-      (other) => other.userId === member.userId,
-    );
-
-    return { userId: member.userId, stillPresent };
+    return { userId: member.userId, socketId: member.socketId };
   }
 
   peers(): Peer[] {
@@ -98,10 +95,18 @@ export class Room {
     return [...byUser.values()];
   }
 
-  presenceSnapshot(): Record<string, PresenceState> {
-    const snapshot: Record<string, PresenceState> = {};
+  /**
+   * One entry per open connection. A user with two tabs has two entries, which
+   * is what lets both of their cursors survive a reload or a late join.
+   */
+  presenceSnapshot(): Record<string, PresenceEntry> {
+    const snapshot: Record<string, PresenceEntry> = {};
     for (const member of this.members.values()) {
-      snapshot[member.userId] = member.presence;
+      snapshot[member.socketId] = {
+        socketId: member.socketId,
+        userId: member.userId,
+        ...member.presence,
+      };
     }
     return snapshot;
   }

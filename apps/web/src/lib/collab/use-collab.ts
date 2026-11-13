@@ -21,11 +21,13 @@ export type CollabSceneHandlers = {
   onElements: (elements: SceneElement[], from: string) => void;
   onFiles: (files: SceneFile[], from: string) => void;
   onPresence: (message: {
+    socketId: string;
     userId: string;
     pointer: PresenceState["pointer"];
     button: PresenceState["button"];
     selectedElementIds: string[];
   }) => void;
+  onPeerLeft: (socketId: string) => void;
 };
 
 /**
@@ -46,6 +48,10 @@ export function useCollab(options: {
   const connectionRef = useRef<CollabConnection | null>(null);
   const handlersRef = useRef(handlers);
 
+  /** socketId → userId, so a departing socket only drops a person when it was
+   * their last connection. */
+  const socketsRef = useRef(new Map<string, string>());
+
   useEffect(() => {
     handlersRef.current = handlers;
   }, [handlers]);
@@ -63,6 +69,13 @@ export function useCollab(options: {
       handlers: {
         onStatus: setStatus,
         onWelcome: (message) => {
+          socketsRef.current = new Map(
+            Object.values(message.presence).map((entry) => [
+              entry.socketId,
+              entry.userId,
+            ]),
+          );
+          socketsRef.current.set(message.self.socketId, message.self.userId);
           setPeers(message.peers);
           handlersRef.current.onWelcome(message);
         },
@@ -71,22 +84,29 @@ export function useCollab(options: {
         onFiles: (files, from) => handlersRef.current.onFiles(files, from),
         onPresence: (message) => {
           handlersRef.current.onPresence({
+            socketId: message.socketId,
             userId: message.userId,
             pointer: message.pointer,
             button: message.button,
             selectedElementIds: message.selectedElementIds,
           });
         },
-        onPeerJoined: (peer) => {
+        onPeerJoined: (peer, socketId) => {
+          socketsRef.current.set(socketId, peer.userId);
           setPeers((current) => [
             ...current.filter((entry) => entry.userId !== peer.userId),
             peer,
           ]);
         },
-        onPeerLeft: (leftUserId) => {
-          setPeers((current) =>
-            current.filter((entry) => entry.userId !== leftUserId),
-          );
+        onPeerLeft: (leftUserId, socketId) => {
+          socketsRef.current.delete(socketId);
+          const stillHere = [...socketsRef.current.values()].includes(leftUserId);
+          if (!stillHere) {
+            setPeers((current) =>
+              current.filter((entry) => entry.userId !== leftUserId),
+            );
+          }
+          handlersRef.current.onPeerLeft(socketId);
         },
       },
     });

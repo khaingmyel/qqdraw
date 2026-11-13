@@ -201,6 +201,11 @@ async function main() {
       (message) => message.t === "welcome",
     )) as Extract<ServerMessage, { t: "welcome" }>;
     assert(welcomeA.board.title === "Renamed board", "Welcome carries the title");
+    assert(
+      typeof welcomeA.self.socketId === "string" &&
+        welcomeA.self.socketId.length > 0,
+      "Welcome identifies this connection, not just this user",
+    );
 
     const bob = await TestSocket.connect();
     sockets.push(bob);
@@ -273,6 +278,10 @@ async function main() {
       (message) => message.t === "presence" && message.userId === "alice",
     )) as Extract<ServerMessage, { t: "presence" }>;
     assert(presence.pointer?.x === 12, "Pointer coordinates are relayed");
+    assert(
+      presence.socketId === welcomeA.self.socketId,
+      "Presence is attributed to the connection that sent it",
+    );
 
     // Files.
     const file: SceneFile = {
@@ -322,6 +331,75 @@ async function main() {
     await alice.waitFor(
       "alice sees bob leave",
       (message) => message.t === "peer-left" && message.userId === "bob",
+    );
+
+    // Presence is per connection, not per user: two tabs of the same browser
+    // must be two cursors, because they share one user id.
+    const daveA = await TestSocket.connect();
+    sockets.push(daveA);
+    daveA.send({
+      t: "hello",
+      boardId,
+      user: { userId: "dave", name: "Dave" },
+    });
+    const welcomeDaveA = (await daveA.waitFor(
+      "dave tab A welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+
+    const daveB = await TestSocket.connect();
+    sockets.push(daveB);
+    daveB.send({
+      t: "hello",
+      boardId,
+      user: { userId: "dave", name: "Dave" },
+    });
+    const welcomeDaveB = (await daveB.waitFor(
+      "dave tab B welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      welcomeDaveA.self.socketId !== welcomeDaveB.self.socketId,
+      "Two connections of one user are two sockets",
+    );
+    assert(
+      welcomeDaveB.presence[welcomeDaveA.self.socketId]?.userId === "dave",
+      "A tab sees the other tab of the same user in the presence snapshot",
+    );
+
+    daveA.send({
+      t: "presence",
+      pointer: { x: 7, y: 9 },
+      button: "up",
+      selectedElementIds: [],
+    });
+    const sibling = (await daveB.waitFor(
+      "tab B receives tab A cursor",
+      (message) =>
+        message.t === "presence" &&
+        message.socketId === welcomeDaveA.self.socketId,
+    )) as Extract<ServerMessage, { t: "presence" }>;
+    assert(sibling.pointer?.x === 7, "Cursors cross between tabs of one user");
+
+    // Closing one tab removes that cursor without evicting the person.
+    daveA.close();
+    await daveB.waitFor(
+      "tab B sees tab A leave",
+      (message) =>
+        message.t === "peer-left" &&
+        message.socketId === welcomeDaveA.self.socketId,
+    );
+
+    const eve = await TestSocket.connect();
+    sockets.push(eve);
+    eve.send({ t: "hello", boardId, user: { userId: "eve", name: "Eve" } });
+    const welcomeE = (await eve.waitFor(
+      "eve welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      welcomeE.peers.filter((entry) => entry.userId === "dave").length === 1,
+      "A user still present in another tab keeps one roster slot",
     );
     console.log("• Realtime protocol OK");
 
