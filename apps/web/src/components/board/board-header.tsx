@@ -64,7 +64,7 @@ export function BoardHeader({
   return (
     <header className="z-20 flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
       <Link
-        href="/"
+        href="/boards"
         className="grid size-7 shrink-0 place-items-center rounded-control border border-line text-secondary transition-colors hover:bg-surface-active hover:text-ink"
         aria-label="Back to all boards"
       >
