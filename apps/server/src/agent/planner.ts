@@ -1,5 +1,10 @@
 import { env } from "../env.ts";
 import {
+  decideDomain,
+  domainGuidance,
+  type DomainHint,
+} from "./domain.ts";
+import {
   decideDialect,
   dialectHintText,
   type DialectHint,
@@ -125,7 +130,7 @@ Answer with regions, each holding a title and a Mermaid diagram — a flowchart,
   - At most ${MAX_MATH_STEPS} steps. A derivation on a board is a handful of lines that each do one thing, not a page of algebra.
 - One region is one diagram. Do not put a sequence inside a flowchart region or mix the two in one answer's text.
 - Give a region as many nodes as it genuinely needs and no more. Two is a fine answer. Do not pad a small region to match a large one.
-- Never use "subgraph": a group is a region, and regions are drawn side by side rather than nested.
+- A boundary is written "subgraph id[Label]" on one line, the boxes inside it, then "end" on its own line. It draws a labelled rectangle around those boxes, and arrows may cross it. Use one when the request is about where things run or which boundary they sit in — a network, a cluster, a deployment. Never use one to group a topic in a diagram about ideas: that is a region, and regions are drawn side by side.
 - Never use "&", "style", "classDef", "click" or "linkStyle", and no diagram type other than "flowchart", "sequenceDiagram", "erDiagram" or "stateDiagram-v2".
 - Regions must be independent. Never draw an edge from one region into another.
 - Never give positions, sizes, colours, coordinates or counts in this mode. Geometry is computed from what you say.
@@ -745,6 +750,42 @@ async function dialectHint(
 }
 
 /**
+ * Decides which extra section a request needs, if any.
+ *
+ * A seam like `DialectDecider`, and for the same reasons: the planner stays
+ * testable without a key, and a stub ignores it entirely.
+ */
+export type DomainDecider = (
+  prompt: string,
+  signal: AbortSignal,
+) => Promise<DomainHint | null>;
+
+/**
+ * The judged domain, or nothing.
+ *
+ * Silence on failure, because a judge that is down must not stop a drawing the
+ * planner can still make: the section is an assist, and the failure is logged
+ * rather than swallowed so a wrong key does not look like a request with no
+ * domain.
+ */
+async function judgedDomain(
+  prompt: string,
+  signal: AbortSignal,
+  decide: DomainDecider | undefined,
+): Promise<DomainHint | null> {
+  if (!decide || signal.aborted) return null;
+
+  try {
+    return await decide(prompt, signal);
+  } catch (error) {
+    if (process.env.AGENT_DEBUG) {
+      console.error(`[agent] domain hint failed: ${String(error)}`);
+    }
+    return null;
+  }
+}
+
+/**
  * Asks a model for a partition, repairs it once, and gives up.
  *
  * The repair carries the exact failing path, which is the whole reason the plan
@@ -756,13 +797,27 @@ export function createLlmPlanner(options: {
   transport: ChatTransport;
   /** Absent when TypeSafe is not configured: the planner then chooses alone. */
   dialect?: DialectDecider;
+  /** Absent when there is no judge: no section is added and nothing changes. */
+  domain?: DomainDecider;
 }): Planner {
   return {
     async partition({ prompt, signal, boardInventory }) {
-      // Judged before the request is sent, because the hint belongs in the same
+      // Judged before the request is sent, because both belong in the same
       // message. A second turn to ask "and which kind?" would cost a round trip
-      // and a chance for the answer to disagree with itself.
-      const hint = await dialectHint(prompt, signal, options.dialect);
+      // and a chance for the answer to disagree with itself; the two questions
+      // are asked together for the same reason.
+      const [hint, domain] = await Promise.all([
+        dialectHint(prompt, signal, options.dialect),
+        judgedDomain(prompt, signal, options.domain),
+      ]);
+
+      // The section goes in the system prompt rather than beside the request,
+      // because it changes the vocabulary the answer is written in — boundaries,
+      // shapes, what an arrow carries — and that is a standing instruction rather
+      // than something to weigh against the words of one request.
+      const system = domain
+        ? `${SYSTEM_PROMPT}\n\n${domainGuidance(domain.domain)}`
+        : SYSTEM_PROMPT;
 
       // The inventory is appended rather than put in the system prompt: it
       // changes every turn, and a model that sees it next to the request treats
@@ -778,7 +833,7 @@ export function createLlmPlanner(options: {
         .join("\n\n");
 
       const messages: ChatMessage[] = [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: system },
         { role: "user", content: userContent },
       ];
 
@@ -837,6 +892,13 @@ export type PlannerSettings = {
    * then chooses a dialect exactly as it did before this existed.
    */
   dialect?: DialectDecider;
+  /**
+   * Asked what vocabulary a request needs, before the planner answers.
+   *
+   * Optional for the same reason as `dialect`: no judge, no section, and the
+   * prompt is byte-for-byte what it was before this existed.
+   */
+  domain?: DomainDecider;
 };
 
 /** The one place that decides which planner a turn gets. */
@@ -859,11 +921,16 @@ export function createPlanner(settings: PlannerSettings): Planner {
     model: settings.model,
     transport,
     dialect: settings.dialect,
+    domain: settings.domain,
   });
 }
 
 export function plannerFromEnv(
-  deps: { transport?: ChatTransport; dialect?: DialectDecider } = {},
+  deps: {
+    transport?: ChatTransport;
+    dialect?: DialectDecider;
+    domain?: DomainDecider;
+  } = {},
 ): Planner {
   return createPlanner({
     kind: env.agentPlanner,
@@ -873,6 +940,7 @@ export function plannerFromEnv(
     transport: deps.transport,
     // No key, no judge: the hint is only wired when there is something to ask.
     dialect: deps.dialect ?? (env.typesafeEnabled ? decideDialect : undefined),
+    domain: deps.domain ?? (env.typesafeEnabled ? decideDomain : undefined),
   });
 }
 
