@@ -5,10 +5,22 @@ Ask for a diagram and a small team draws it on the board while you watch.
 There is one supervisor and up to five workers. The supervisor decides what the
 request is made of, reserves the space, and then the workers fill it in.
 
+## Asking from a board
+
+A signed-in person types a request into the dock at the bottom left of the
+board. The rail above it appears while the turn runs and goes away when the
+diagram is finished; a turn that could not finish stays until it is dismissed.
+
+A guest can draw on a public board but cannot ask the agent, because a turn
+costs money and takes seconds. One turn runs per room at a time: a second asker
+is told the agent is still drawing rather than queueing behind someone else.
+
+If the asker disconnects, the turn stops. What was already drawn stays.
+
 ## What happens in one turn
 
 1. **Think.** The request goes to a planner. Nothing appears on the board yet.
-2. **Partition.** The planner answers with up to five *regions* — independent
+2. **Partition.** The planner answers with up to five _regions_ — independent
    parts of one diagram, each with a short role such as `checkout` or `data`.
 3. **Reserve.** The supervisor draws one frame per region. The frame is the
    reservation: it tells you where the agents are about to work before anything
@@ -47,15 +59,15 @@ a late joiner should see them where they are. They are still not people:
 
 Two different models do two different jobs, and their settings are separate:
 
-| Variable | Job | Default |
-| --- | --- | --- |
-| `TYPESAFE_API_KEY` | What a person's label means | none; labels are then resolved in code only |
-| `TYPESAFE_MODEL` | The judgement model, pinned | `jev-latest` |
-| `TYPESAFE_SYSTEM_ONE_URL` | The judgement endpoint (a full path) | `https://api.typesafe.ai/v1/systemone` |
-| `AGENT_LLM_API_KEY` | The planner (an OpenAI-compatible chat model) | none |
-| `AGENT_LLM_BASE_URL` | The planner host root; `/chat/completions` is appended | `https://api.openai.com/v1` |
-| `AGENT_LLM_MODEL` | The planner model | `gpt-4o-mini` |
-| `AGENT_PLANNER` | `stub` or `llm` | follows the key: `llm` when one is set, `stub` otherwise |
+| Variable                  | Job                                                    | Default                                                  |
+| ------------------------- | ------------------------------------------------------ | -------------------------------------------------------- |
+| `TYPESAFE_API_KEY`        | What a person's label means                            | none; labels are then resolved in code only              |
+| `TYPESAFE_MODEL`          | The judgement model, pinned                            | `jev-latest`                                             |
+| `TYPESAFE_SYSTEM_ONE_URL` | The judgement endpoint (a full path)                   | `https://api.typesafe.ai/v1/systemone`                   |
+| `AGENT_LLM_API_KEY`       | The planner (an OpenAI-compatible chat model)          | none                                                     |
+| `AGENT_LLM_BASE_URL`      | The planner host root; `/chat/completions` is appended | `https://api.openai.com/v1`                              |
+| `AGENT_LLM_MODEL`         | The planner model                                      | `gpt-4o-mini`                                            |
+| `AGENT_PLANNER`           | `stub` or `llm`                                        | follows the key: `llm` when one is set, `stub` otherwise |
 
 `AGENT_PLANNER=stub` draws a fixed three-region diagram and never calls a model,
 which is the fastest way to watch the wave and to tell a drawing bug apart from a

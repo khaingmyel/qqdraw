@@ -8,6 +8,8 @@ import {
 } from "@qqdraw/shared";
 import { sessionUser } from "../auth/session.ts";
 import { boardForViewer } from "../boards/service.ts";
+import { plannerFromEnv } from "../agent/planner.ts";
+import { LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { roomRegistry } from "./rooms.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -36,6 +38,13 @@ type Session = {
   boardId: string | null;
   userId: string | null;
   /**
+   * The signed-in account behind this connection, if there is one.
+   *
+   * Kept apart from `userId` because a guest also has an id — one the client
+   * chose — and the two must not be confused by anything that costs money.
+   */
+  accountId: string | null;
+  /**
    * The account behind this upgrade, resolved once from the session cookie and
    * kept as a promise: `open` may return before the lookup does, and `hello`
    * must never race it.
@@ -45,6 +54,15 @@ type Session = {
 };
 
 const sessions = new Map<string, Session>();
+
+/**
+ * The agent turn a socket asked for, so it can be stopped when that socket goes.
+ *
+ * One request per connection, not per room: a room's turn already refuses a
+ * second asker, so this map answers "who is still waiting", which is what
+ * `close` needs.
+ */
+const turns = new Map<string, AbortController>();
 
 function toTransport(raw: unknown): SocketTransport {
   return raw as SocketTransport;
@@ -80,6 +98,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       joined: false,
       boardId: null,
       userId: null,
+      accountId: null,
       // The browser sends the session cookie with the upgrade, so the server
       // can decide who this is without asking the client. A failed lookup is a
       // guest, not a broken socket.
@@ -216,6 +235,58 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         break;
       }
 
+      case "ask": {
+        // An agent turn costs money and takes seconds, so it belongs to someone
+        // accountable rather than to whoever happened to open the link.
+        if (!session.accountId) {
+          send(session, {
+            t: "error",
+            code: "sign-in-required",
+            message: "Sign in to ask the agent",
+          });
+          break;
+        }
+
+        if (room.turnInFlight) {
+          send(session, {
+            t: "error",
+            code: "agent-busy",
+            message: "The agent is still drawing the last request",
+          });
+          break;
+        }
+
+        const controller = new AbortController();
+        turns.set(session.socketId, controller);
+
+        // Deliberately not awaited: a turn lasts seconds, and holding the message
+        // handler open would stall this socket's presence for the whole of it.
+        void new LocalOrchestrator()
+          .run({
+            board: roomBoard(room),
+            planner: plannerFromEnv(),
+            prompt: message.prompt,
+            by: session.userId,
+            requestId: crypto.randomUUID(),
+            signal: controller.signal,
+          })
+          .catch((error) => {
+            console.error(`[room ${room.boardId}] agent turn failed`, error);
+          })
+          .finally(() => {
+            if (turns.get(session.socketId) === controller) {
+              turns.delete(session.socketId);
+            }
+
+            // Agent seats are members, so the room looks occupied while a turn
+            // runs even if every person has gone. The close handler already
+            // asked whether the room was empty and was told no; now that the
+            // seats are released, ask again or the room never idle out.
+            if (room.isEmpty) roomRegistry.markEmpty(room.boardId);
+          });
+        break;
+      }
+
       case "ping": {
         send(session, { t: "pong" });
         break;
@@ -229,6 +300,14 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
 
     sessions.delete(ws.id);
     if (session.helloTimeout) clearTimeout(session.helloTimeout);
+
+    // The person who asked has gone; stop drawing on their behalf rather than
+    // spending the rest of the turn on a board they are no longer watching.
+    const turn = turns.get(ws.id);
+    if (turn) {
+      turn.abort();
+      turns.delete(ws.id);
+    }
 
     if (!session.joined || !session.boardId) return;
 
@@ -304,6 +383,7 @@ async function handleHello(
   session.joined = true;
   session.boardId = message.boardId;
   session.userId = userId;
+  session.accountId = account?.id ?? null;
 
   const joinedAt = Date.now();
 

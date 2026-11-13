@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AgentTurn,
   FollowAction,
   Peer,
   PresenceState,
@@ -51,6 +52,18 @@ export function useCollab(options: {
   const [peers, setPeers] = useState<Peer[]>([]);
   /** Who the server says this connection is — the account id when signed in. */
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
+  /**
+   * The turn the room is running, or the last one it finished.
+   *
+   * State rather than an imperative handle: a late joiner receives it in
+   * `welcome`, and everyone else receives a whole snapshot whenever it changes,
+   * so there is one code path for both.
+   */
+  const [agentTurn, setAgentTurn] = useState<AgentTurn | null>(null);
+  /** A refusal worth showing: "still drawing", "sign in", "too long". */
+  const [notice, setNotice] = useState<{ code: string; message: string } | null>(
+    null,
+  );
   /** The close code behind a fatal stop, so the chrome can explain it. */
   const [closedCode, setClosedCode] = useState<number | null>(null);
 
@@ -87,6 +100,7 @@ export function useCollab(options: {
           socketsRef.current.set(message.self.socketId, message.self.userId);
           setPeers(message.peers);
           setSelfUserId(message.self.userId);
+          setAgentTurn(message.agent ?? null);
           setClosedCode(null);
           handlersRef.current.onWelcome(message);
         },
@@ -121,6 +135,8 @@ export function useCollab(options: {
         },
         onFollow: (message) => handlersRef.current.onFollow(message),
         onViewport: (message) => handlersRef.current.onViewport(message),
+        onAgent: (turn) => setAgentTurn(turn),
+        onError: (message) => setNotice(message),
         onClosed: (code) => setClosedCode(code),
       },
     });
@@ -141,6 +157,9 @@ export function useCollab(options: {
     peers,
     selfUserId,
     closedCode,
+    agentTurn,
+    notice,
+    dismissNotice: () => setNotice(null),
     /**
      * The connection id behind a person, for actions that are per connection
      * (following a cursor). `null` when they have no live socket.
@@ -161,5 +180,6 @@ export function useCollab(options: {
       connectionRef.current?.sendFollow(target, action),
     sendViewport: (bounds: ViewportBounds) =>
       connectionRef.current?.sendViewport(bounds),
+    sendAsk: (prompt: string) => connectionRef.current?.sendAsk(prompt),
   };
 }

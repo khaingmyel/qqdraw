@@ -73,4 +73,19 @@ describe("Room agent turn", () => {
     expect(byId.get("user-s1")).toBe("human");
     expect(byId.get("agent:board-1:lead")).toBe("agent");
   });
+
+  test("knows whether someone is still working", () => {
+    const subject = room();
+    expect(subject.turnInFlight).toBe(false);
+
+    subject.setAgentTurn(turn);
+    expect(subject.turnInFlight).toBe(true);
+
+    // A finished turn is kept so a late arrival can see what just happened, so
+    // "there is a turn" and "someone is busy" are different questions.
+    for (const state of ["done", "failed", "cancelled"] as const) {
+      subject.setAgentTurn({ ...turn, state });
+      expect(subject.turnInFlight).toBe(false);
+    }
+  });
 });

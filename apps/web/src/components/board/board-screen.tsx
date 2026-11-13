@@ -18,6 +18,7 @@ import { useIdentity } from "@/lib/identity";
 import { useStoredFlag } from "@/lib/preferences";
 import { BoardCanvas } from "./board-canvas";
 import { BoardHeader } from "./board-header";
+import { AgentDock } from "./agent-dock";
 import { BoardMinimap } from "./board-minimap";
 import type { CollaboratorView, StageHandle } from "./excalidraw-stage";
 
@@ -305,6 +306,19 @@ export function BoardScreen({
           open={minimapOpen}
           onToggle={() => setMinimapOpen(!minimapOpen)}
         />
+
+        {/*
+          Docked opposite the minimap and above Excalidraw's own footer, so the
+          two overlays never fight for the same corner.
+        */}
+        <div className="absolute bottom-16 left-3 z-10 flex justify-start">
+          <AgentDock
+            turn={collab.agentTurn}
+            notice={collab.notice}
+            onAsk={collab.sendAsk}
+            onDismissNotice={collab.dismissNotice}
+          />
+        </div>
 
         {!hasScene && collab.status !== "closed" ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">

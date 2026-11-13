@@ -248,6 +248,15 @@ export type AgentTurn = {
 export const MAX_AGENT_NODES = 6;
 export const MAX_AGENT_ROLE_LENGTH = 32;
 
+/**
+ * A request is a sentence or two.
+ *
+ * Past this the model is being asked to invent, not to read: a long brief is a
+ * conversation, and a conversation belongs in the prompt field of whatever
+ * surface grows one, not in a single message a board has to carry.
+ */
+export const MAX_AGENT_PROMPT_LENGTH = 400;
+
 /** Whether a follow message starts a subscription or ends one. */
 export type FollowAction = "follow" | "unfollow";
 
@@ -268,6 +277,14 @@ export type ClientMessage =
    */
   | { t: "follow"; target: string; action: FollowAction }
   | { t: "viewport"; bounds: ViewportBounds }
+  /**
+   * Asks the room to draw something.
+   *
+   * No request id: the server makes one, so two people asking at once cannot
+   * collide in the element ids a turn derives from it, and a client cannot pick
+   * an id that would overwrite someone else's work.
+   */
+  | { t: "ask"; prompt: string }
   | { t: "ping" };
 
 /* -------------------------------------------------------------------------- */
@@ -477,6 +494,27 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
 
     case "presence": {
       return { ok: true, value: { t: "presence", ...parsePresence(payload) } };
+    }
+
+    case "ask": {
+      if (typeof payload.prompt !== "string") {
+        return { ok: false, error: "ask needs a prompt" };
+      }
+
+      // Collapsed on the way in: a prompt is one sentence, and whitespace a
+      // client chose to send would otherwise count against the cap.
+      const prompt = payload.prompt.replace(/\s+/g, " ").trim();
+      if (prompt.length === 0) {
+        return { ok: false, error: "ask needs a prompt" };
+      }
+      if (prompt.length > MAX_AGENT_PROMPT_LENGTH) {
+        return {
+          ok: false,
+          error: `prompt is too long (max ${MAX_AGENT_PROMPT_LENGTH})`,
+        };
+      }
+
+      return { ok: true, value: { t: "ask", prompt } };
     }
 
     case "follow": {

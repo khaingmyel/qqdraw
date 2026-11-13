@@ -2,6 +2,7 @@ import {
   type AgentNode,
   type AgentTurn,
   type AgentTurnState,
+  type PointerTool,
   type SceneElement,
 } from "@qqdraw/shared";
 import { buildDiagram } from "./build.ts";
@@ -36,7 +37,17 @@ export type Point = { x: number; y: number };
  */
 export type AgentBoard = {
   /** Seats a cursor. The same id is used as its user id, so one agent is one peer. */
-  seat(input: { id: string; userId: string; name: string; at: Point }): void;
+  seat(input: {
+    id: string;
+    userId: string;
+    name: string;
+    at: Point;
+    /**
+     * The tool the cursor wears, which is how a viewer tells a supervisor
+     * holding a frame apart from a worker holding a rectangle without colour.
+     */
+    tool?: PointerTool;
+  }): void;
   move(id: string, at: Point | null): void;
   unseat(id: string): void;
   add(elements: SceneElement[], from: string): void;
@@ -221,7 +232,14 @@ export class LocalOrchestrator implements Orchestrator {
       };
 
       const lead = agentUserId(requestId, LEAD_ROLE);
-      board.seat({ id: lead, userId: lead, name: LEAD_ROLE, at: centre });
+      board.seat({
+        id: lead,
+        userId: lead,
+        name: LEAD_ROLE,
+        at: centre,
+        // A supervisor holds the frame it is carving regions with.
+        tool: "frame",
+      });
       seated.add(lead);
 
       // Frames first, in one batch. The frame is the reservation: it tells a
@@ -334,7 +352,13 @@ export class LocalOrchestrator implements Orchestrator {
 
     // Workers emerge from the supervisor rather than materialising at their
     // frame, which is what makes the turn read as one agent directing others.
-    board.seat({ id, userId: id, name: region.role, at: centre });
+    board.seat({
+      id,
+      userId: id,
+      name: region.role,
+      at: centre,
+      tool: "rectangle",
+    });
     seated.add(id);
 
     await this.travel(
@@ -463,9 +487,15 @@ export class LocalOrchestrator implements Orchestrator {
  * inventing a connection that does not exist.
  */
 export function roomBoard(room: Room): AgentBoard {
+  // The tool a cursor wears for the whole turn, so a move does not have to
+  // repeat it: `AgentBoard.move` is called dozens of times per agent.
+  const tools = new Map<string, PointerTool>();
+
   return {
-    seat({ id, userId, name, at }) {
+    seat({ id, userId, name, at, tool }) {
       const joinedAt = Date.now();
+      if (tool) tools.set(id, tool);
+
       room.addMember({
         socketId: id,
         userId,
@@ -473,7 +503,7 @@ export function roomBoard(room: Room): AgentBoard {
         joinedAt,
         kind: "agent",
         presence: {
-          pointer: { x: at.x, y: at.y },
+          pointer: { x: at.x, y: at.y, ...(tool ? { tool } : {}) },
           button: "up",
           selectedElementIds: [],
         },
@@ -488,10 +518,12 @@ export function roomBoard(room: Room): AgentBoard {
     },
 
     move(id, at) {
-      room.moveCursor(id, at);
+      const tool = tools.get(id);
+      room.moveCursor(id, at ? { ...at, ...(tool ? { tool } : {}) } : null);
     },
 
     unseat(id) {
+      tools.delete(id);
       const left = room.removeMember(id);
       if (!left) return;
       room.broadcast({
