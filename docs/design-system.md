@@ -166,10 +166,26 @@ bottom-right; a mono `W × H` pill in `selection`/`surface` 6px below.
 40px tall bar, 8px radius, `glass` + `backdrop-filter: blur(10px)`, 1px `border`,
 `shadowFloating`. Active tool: `textPrimary` background with `surface` icon.
 
-**Inspector**
+**Canvas properties panel (the inspector)**
 
-Fixed 260px column, `surface`, 1px left border, sections divided by hairlines,
-labels at 11–12px, values mono. No card-inside-card nesting.
+The board's settings island (`App-menu__left`) is the product's inspector, and the
+place where the system is most legible at once: a floating panel — 208px, 8px
+radius, one hairline, `shadowFloating` — never a card inside a card.
+
+- **Sections are the unit.** No loose gaps: a 10px padding over a hairline rule
+  separates Stroke, Background, Stroke width, Stroke style and the rest.
+- **Captions are the canvas chrome's micro label:** mono 10px, uppercase,
+  `0.08em`, `textMuted` — the same as the minimap header and the help sheet, so
+  a control label never reads as body copy.
+- **Every option is a 28px cell** at the 4px control radius: `surfaceSubtle` with a
+  hairline at rest, `surfaceActive` on hover, and the chosen one is the _same ink
+  pill as the active tool_ (surface-coloured glyph). Choosing "bold" and choosing
+  "arrow" should feel like one kind of decision.
+- **Swatches are 22px marks**; the current colour is promoted to a 28px cell
+  because it is the control that opens the palette. The palette is another 8px
+  island on a 5 × 28px grid, captions in the same mono micro label.
+- **Values are mono, not prose.** Opacity is a 3px track with an ink fill and a
+  12px ink thumb, and its value is a 10px tabular readout — no bubble.
 
 **Minimap**
 
@@ -362,6 +378,13 @@ while `src/lib/board-overview.ts` owns the union/pad/fit/map↔scene maths, and
 `useSyncExternalStore` for the same reason the theme does (the server cannot know
 them, and a default rendered first would flash).
 
+Canvas _chrome_ is themed in two places, deliberately. The fork's token map
+supplies the canvas variables and the tool island; `globals.css` restyles the
+surfaces the fork composes out of its own components — the properties panel, the
+colour palette, the help sheet. The fork is a separate repository, so anything
+expressible as an override stays on this side of the line, and `globals.css`
+always goes one class deeper than upstream rather than editing it.
+
 ### Canvas fork (`vendor/excalidraw/packages/excalidraw/qqdraw`)
 
 Excalidraw's chrome is driven by its own CSS variables, so the design tokens are
@@ -409,7 +432,7 @@ the mapping is explicit:
 | Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                          |
 | Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall.   |
 | Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.       |
-| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                       |
+| Inspector column             | The canvas properties panel (`App-menu__left`), restyled in `globals.css` — see §5.        |
 | Help dialog                  | Excalidraw's shortcut sheet, opened from `board-help-button.tsx`, themed in `globals.css`. |
 | Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                  |
 | Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                       |
