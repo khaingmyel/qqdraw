@@ -15,6 +15,7 @@
     "test": "bun run --filter '@qqdraw/shared' test",
     "smoke": "bun run --filter '@qqdraw/server' smoke",
     "presence:check": "bun scripts/presence-check.ts",
+    "landing:check": "bun scripts/landing-check.ts",
     "canvas:install": "env YARN_IGNORE_ENGINES=1 corepack yarn --cwd vendor/excalidraw install",
     "canvas:build": "bun scripts/canvas.ts",
     "canvas:watch": "bun scripts/canvas.ts --watch",

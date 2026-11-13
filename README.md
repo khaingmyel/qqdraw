@@ -62,16 +62,58 @@ DATABASE_URL=postgres://localhost:5432/qqdraw
 
 ---
 
+## Two front doors
+
+The web app has three routes, and they exist because a board is shareable:
+
+| Route     | Who it is for | What it is                                                      |
+| --------- | ------------- | --------------------------------------------------------------- |
+| `/`       | anyone        | the landing page — public, static, no account needed to read it |
+| `/boards` | you           | your gallery; signed out it is the sign-in page                 |
+| `/b/<id>` | anyone        | the board itself; a link is the invitation, account or not      |
+
+### The landing page
+
+The page is written in the product's own design system rather than a marketing
+skin bolted on: the same hairlines, the same mono instrumentation, the same
+tokens, and colour only where the product spends it (collaborator identity).
+The hero is the actual artefact — a board with cards, a selection, a minimap and
+a toolbar, built from the same vocabulary the canvas uses, not a stock
+screenshot.
+
+[Lenis](https://github.com/darkroomengineering/lenis) smooths the wheel and
+scrubs two sections:
+
+- **Collaboration** — three cursors travel to the reference they are discussing
+  and a selection appears around it.
+- **Persistence** — a wire log fills in row by row, the way the scene actually
+  flushes to Postgres.
+
+Both are CSS driven by one custom property, `--p`, which
+`components/landing/smooth-scroll.tsx` writes once per frame from each
+`[data-scene]`'s position. Transforms and opacity only, one rAF loop, no React
+render per frame. `--p` defaults to `1`, so without JavaScript — and under
+`prefers-reduced-motion` — the page is complete and still, with no Lenis at all.
+
+`bun run landing:check` drives it in Chromium: no sideways scroll at 1440, 1024,
+768 and 390; the board's cards stay inside their frame; the hero fits the first
+screen; Lenis attaches and detaches across a client-side navigation; both scenes
+reach the end of their scrub; the log fills in order; and the reduced-motion
+path leaves everything visible with nothing attached.
+
+---
+
 ## Layout
 
 ```
 apps/
   web/                  Next.js app
-    src/app/            routes: gallery (/) and board (/b/[id]), server actions
+    src/app/            routes: landing (/), boards (/boards), board (/b/[id])
     src/components/
       board/            canvas stage, header, presence bar
       gallery/          board grid, create form
       auth/             sign-in panel, account menu, sign-out
+      landing/          Lenis driver, board mock, the two scroll scenes
     src/lib/
       api.ts            typed client for the Elysia API
       server-api.ts     same client, forwarding the request cookie (RSC)
@@ -92,6 +134,7 @@ packages/
   canvas/               generated: our fork's build artifact + manifest (do not edit)
 scripts/
   canvas.ts             fork build → packages/canvas bridge (build + watch)
+  landing-check.ts      real browser: layout, Lenis, both scroll scenes
 docs/
   design-system.md      tokens, typography, components, implementation map
   fork.md               fork operations, decisions, merge runbook
@@ -415,6 +458,7 @@ different feature with a different home: a server table plus a message type in
 | `bun test`               | unit tests for merge rules and protocol validation  |
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
 | `bun run presence:check` | real browser: cursors, follow, minimap, library     |
+| `bun run landing:check`  | real browser: landing layout, Lenis, scroll scenes  |
 | `bun run db:generate`    | generate a migration after editing the schema       |
 | `bun run db:migrate`     | apply pending migrations                            |
 | `bun run db:studio`      | Drizzle Studio                                      |

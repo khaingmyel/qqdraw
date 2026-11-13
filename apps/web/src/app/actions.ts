@@ -19,11 +19,11 @@ export async function createBoardAction(formData: FormData): Promise<void> {
     // The form is only rendered for a signed-in user, so a 401 means the session
     // expired between the render and the submit. Send them to sign in rather
     // than to an error page.
-    if (error instanceof ApiError && error.status === 401) redirect("/");
+    if (error instanceof ApiError && error.status === 401) redirect("/boards");
     throw error;
   }
 
-  revalidatePath("/");
+  revalidatePath("/boards");
   redirect(`/b/${board.id}`);
 }
 
@@ -38,9 +38,9 @@ export async function deleteBoardAction(formData: FormData): Promise<void> {
     // surfaces as the error boundary rather than a silent no-op.
     await api.deleteBoard(id);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) redirect("/");
+    if (error instanceof ApiError && error.status === 401) redirect("/boards");
     throw error;
   }
 
-  revalidatePath("/");
+  revalidatePath("/boards");
 }

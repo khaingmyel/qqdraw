@@ -15,7 +15,7 @@ export default function NotFound() {
           board list is a safe place to start again.
         </p>
         <Link
-          href="/"
+          href="/boards"
           className="mt-6 inline-flex h-8 items-center rounded-control bg-ink px-4 text-xs font-medium text-surface transition-opacity hover:opacity-90"
         >
           Back to boards

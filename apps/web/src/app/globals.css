@@ -125,3 +125,104 @@
 .excalidraw {
   --ui-font: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
+
+/* ==========================================================================
+ * Landing page
+ *
+ * The marketing page is the same system at a larger size: hairlines, mono
+ * instrumentation, no colour except collaborator identity. Two sections are
+ * scrubbed by scroll; both are pure CSS driven by a single custom property,
+ * `--p`, which `SmoothScroll` writes once per frame. `--p` defaults to 1 so the
+ * page is complete without JavaScript and under reduced motion.
+ * ========================================================================== */
+
+/* Lenis (the library's own recommended base rules, inlined rather than
+   imported so the page does not depend on its dist path). */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+.lenis.lenis-smooth iframe {
+  pointer-events: none;
+}
+
+/* Container units let the board mock scale as one picture: every size inside it
+   is expressed as a fraction of its own width. */
+.board-mock {
+  container-type: inline-size;
+}
+
+/* The cursor field needs both axes, so its height is fixed, not intrinsic. */
+.scene-field {
+  container-type: size;
+}
+
+/* A cursor travels `--dx`% of the field's width and `--dy`% of its height. */
+.scene-cursor {
+  transform: translate(
+    calc(var(--dx, 0) * var(--p, 1) * 1cqw),
+    calc(var(--dy, 0) * var(--p, 1) * 1cqh)
+  );
+  will-change: transform;
+}
+
+/* Selection only exists once the scroll has brought people together. */
+.scene-selection {
+  opacity: clamp(0, calc((var(--p, 1) - 0.55) * 3), 1);
+}
+
+/* A log fills in row by row: row `--i` of `--n` goes live as progress passes
+   it, and rests at 0.14 rather than disappearing so the block is never empty. */
+.ledger-row {
+  opacity: clamp(0.14, calc((var(--p, 1) * var(--n, 6) - var(--i, 0)) * 1.35), 1);
+}
+
+.ledger-live {
+  opacity: clamp(0, calc((var(--p, 1) - 0.82) * 8), 1);
+}
+
+/* Nav hairline: how far through the page you are. */
+#page-progress {
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+@keyframes landing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-enter {
+    animation: landing-rise 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .landing-enter-2 {
+    animation-delay: 90ms;
+  }
+
+  .landing-enter-3 {
+    animation-delay: 180ms;
+  }
+}
