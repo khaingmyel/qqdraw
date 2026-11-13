@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ApiError, clientApi, googleSignInUrl } from "@/lib/api";
+import { GoogleOneTap } from "./google-one-tap";
 
 /**
  * The way in.
@@ -199,6 +200,10 @@ export function AuthWall({
             <p className="font-mono text-[10px] tracking-[0.08em] text-muted uppercase">
               Sign in
             </p>
+
+            {methods.google && methods.googleClientId ? (
+              <GoogleOneTap clientId={methods.googleClientId} />
+            ) : null}
 
             {methods.google ? (
               <a

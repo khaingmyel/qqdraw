@@ -24,6 +24,7 @@ import {
   fetchProfile,
   redirectUri,
   sameSecret,
+  verifyGoogleIdToken,
 } from "../auth/google.ts";
 import { env } from "../env.ts";
 import { aiCapabilityFor } from "../platform/settings.ts";
@@ -78,7 +79,11 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
       // form.
       return {
         user,
-        methods: { dev: env.authDevEnabled, google: env.googleEnabled },
+        methods: {
+          dev: env.authDevEnabled,
+          google: env.googleEnabled,
+          googleClientId: env.googleEnabled ? env.googleClientId : null,
+        },
         ai,
       };
     },
@@ -187,6 +192,47 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
     },
     {
       detail: { summary: "Google's redirect target: exchange the code, sign in" },
+    },
+  )
+
+  .post(
+    "/auth/google/one-tap",
+    async ({ request, body, cookie, status }) => {
+      // Same rule as the redirect flow: without credentials the surface does not
+      // exist, so there is no half-configured One Tap to call.
+      if (!env.googleEnabled) return status(404, { error: "Not found" });
+
+      try {
+        // The credential is a signed ID token. It is verified against Google's
+        // keys before a single claim is trusted.
+        const profile = await verifyGoogleIdToken(body.credential);
+        const user = await findOrCreateGoogleUser(profile);
+        const session = await createSession(
+          user.id,
+          request.headers.get("user-agent"),
+        );
+        setSessionCookie(cookie, session.token, session.maxAge);
+
+        return { user };
+      } catch (error) {
+        if (error instanceof UnverifiedEmailError) {
+          return status(403, {
+            error: "That Google account has no verified email address",
+          });
+        }
+        if (error instanceof EmailInUseError) {
+          return status(409, {
+            error: "That email already belongs to a different Google account",
+          });
+        }
+        return status(401, { error: "Google sign-in could not be verified" });
+      }
+    },
+    {
+      body: t.Object({
+        credential: t.String({ minLength: 20, maxLength: 8192 }),
+      }),
+      detail: { summary: "Sign in with a Google One Tap ID token" },
     },
   )
 
