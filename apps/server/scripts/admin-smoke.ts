@@ -1,0 +1,374 @@
+/**
+ * End-to-end check for the platform administration API.
+ *
+ *   bun run --cwd apps/server admin:smoke
+ *
+ * Boots a scratch API with an environment-seeded administrator and drives the
+ * dashboard routes: the anonymous door, a failed and a successful sign-in, the
+ * data reads, administrator creation and removal, and sign-out. Migrations must
+ * already be applied (`bun run db:migrate`).
+ */
+import postgres from "postgres";
+
+const PORT = Number(process.env.ADMIN_SMOKE_PORT ?? 3988);
+const BASE = `http://127.0.0.1:${PORT}`;
+const DATABASE_URL =
+  process.env.DATABASE_URL ?? "postgres://qqdraw:qqdraw@localhost:5432/qqdraw";
+
+const USERNAME = "smoke-admin";
+const PASSWORD = "smoke-admin-password";
+const SECOND_USERNAME = "smoke-second";
+const SECOND_PASSWORD = "smoke-second-password";
+const AI_USER_EMAIL = "smoke-ai-user@example.com";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`Assertion failed: ${message}`);
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForServer(): Promise<void> {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const response = await fetch(`${BASE}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // not up yet
+    }
+    await sleep(200);
+  }
+  throw new Error("API did not become healthy in time");
+}
+
+async function json(path: string, cookie?: string): Promise<unknown> {
+  const response = await fetch(`${BASE}${path}`, {
+    headers: cookie ? { cookie } : undefined,
+  });
+  assert(response.ok, `GET ${path} returned ${response.status}`);
+  return response.json();
+}
+
+async function main() {
+  const server = Bun.spawn(["bun", "src/index.ts"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      // The known password is forced so an interrupted previous run cannot make
+      // this one fail. Both accounts are removed in `finally`.
+      PLATFORM_ADMIN_USERNAME: USERNAME,
+      PLATFORM_ADMIN_PASSWORD: PASSWORD,
+      PLATFORM_ADMIN_RESET_PASSWORD: "1",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const sql = postgres(DATABASE_URL, { max: 2, onnotice: () => {} });
+
+  // The settings row is global, so remember what this database had before the
+  // run and put it back afterwards; a smoke test must not flip a real switch.
+  // The snapshot flag keeps `finally` from touching settings when the run never
+  // reached the database.
+  let snapshotTaken = false;
+  let originalSettings:
+    | {
+        ai_enabled: boolean;
+        ai_access: string;
+        default_board_visibility: string;
+        max_boards_per_account: number;
+      }
+    | undefined;
+
+  try {
+    await waitForServer();
+
+    await sql`delete from platform_admins where username = ${SECOND_USERNAME}`;
+    await sql`delete from users where email = ${AI_USER_EMAIL}`;
+
+    originalSettings = (
+      await sql`
+        select ai_enabled, ai_access, default_board_visibility, max_boards_per_account
+        from platform_settings where id = 'global'
+      `
+    )[0] as typeof originalSettings;
+    snapshotTaken = true;
+
+    const [aiUser] = await sql`
+      insert into users (email, name)
+      values (${AI_USER_EMAIL}, 'Smoke AI User')
+      returning id
+    `;
+    assert(aiUser?.id, "a fixture account is available for the allow-list");
+
+    // --- The door -------------------------------------------------------
+    const anonymous = (await json("/api/admin/auth/me")) as {
+      admin: unknown;
+      available: boolean;
+    };
+    assert(anonymous.admin === null, "an anonymous caller is not an admin");
+    assert(anonymous.available, "a seeded admin makes the door available");
+
+    const noSession = await fetch(`${BASE}/api/admin/stats`);
+    assert(noSession.status === 401, "stats require an admin session");
+
+    const wrong = await fetch(`${BASE}/api/admin/auth/sign-in`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: USERNAME, password: "not-the-password" }),
+    });
+    assert(wrong.status === 401, "a wrong password is refused");
+
+    const signIn = await fetch(`${BASE}/api/admin/auth/sign-in`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: USERNAME.toUpperCase(), password: PASSWORD }),
+    });
+    assert(signIn.status === 200, `sign-in returned ${signIn.status}`);
+
+    const setCookie = signIn.headers.getSetCookie()[0];
+    assert(setCookie, "sign-in sets a cookie");
+    const cookie = setCookie.split(";")[0]!;
+    assert(
+      cookie.startsWith("qqdraw_admin_session="),
+      `expected an admin cookie, got ${cookie.slice(0, 32)}`,
+    );
+
+    const me = (await json("/api/admin/auth/me", cookie)) as {
+      admin: { id: string; username: string } | null;
+    };
+    assert(me.admin?.username === USERNAME, "username is case-insensitive");
+
+    // --- Data -----------------------------------------------------------
+    const stats = (await json("/api/admin/stats", cookie)) as {
+      users: number;
+      boards: number;
+      admins: number;
+    };
+    assert(Number.isInteger(stats.users), "stats report an account count");
+    assert(Number.isInteger(stats.boards), "stats report a board count");
+    assert(stats.admins >= 1, "stats count administrators");
+
+    const users = (await json(
+      "/api/admin/users?page=1&pageSize=2",
+      cookie,
+    )) as {
+      items: unknown[];
+      total: number;
+      page: number;
+      pageSize: number;
+    };
+    assert(Array.isArray(users.items), "users is a list");
+    assert(users.items.length <= 2, "pageSize caps the account page");
+    assert(users.page === 1 && users.pageSize === 2, "pagination is echoed");
+    assert(
+      Number.isInteger(users.total) && users.total >= users.items.length,
+      "the account total is a count",
+    );
+
+    const boards = (await json(
+      "/api/admin/boards?page=1&pageSize=2",
+      cookie,
+    )) as {
+      items: unknown[];
+      total: number;
+    };
+    assert(Array.isArray(boards.items), "boards is a list");
+    assert(boards.items.length <= 2, "pageSize caps the board page");
+
+    const privateBoards = (await json(
+      "/api/admin/boards?visibility=private&pageSize=5",
+      cookie,
+    )) as { items: { visibility: string }[] };
+    assert(
+      privateBoards.items.every((board) => board.visibility === "private"),
+      "the visibility filter is applied",
+    );
+
+    const searched = (await json(
+      `/api/admin/users?q=${encodeURIComponent("no-such-address")}`,
+      cookie,
+    )) as { items: unknown[]; total: number };
+    assert(
+      searched.items.length === 0 && searched.total === 0,
+      "search filters the list",
+    );
+
+    // --- Settings -------------------------------------------------------
+    const initial = (await json("/api/admin/settings", cookie)) as {
+      settings: {
+        aiEnabled: boolean;
+        aiAccess: string;
+        defaultBoardVisibility: string;
+        maxBoardsPerAccount: number;
+      };
+      whitelist: unknown[];
+    };
+    assert(typeof initial.settings.aiEnabled === "boolean", "aiEnabled is a boolean");
+    assert(
+      initial.settings.aiAccess === "everyone" ||
+        initial.settings.aiAccess === "whitelist",
+      "aiAccess is a known mode",
+    );
+    assert(Array.isArray(initial.whitelist), "the allow-list is a list");
+
+    const anonymousSettings = await fetch(`${BASE}/api/admin/settings`);
+    assert(
+      anonymousSettings.status === 401,
+      "settings require an admin session",
+    );
+
+    const disable = await fetch(`${BASE}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ aiEnabled: false }),
+    });
+    assert(disable.status === 200, `disable returned ${disable.status}`);
+    const disabled = (await disable.json()) as { aiEnabled: boolean };
+    assert(disabled.aiEnabled === false, "the global switch turns off");
+
+    const afterDisable = (await json("/api/admin/settings", cookie)) as {
+      settings: { aiEnabled: boolean };
+    };
+    assert(afterDisable.settings.aiEnabled === false, "the switch is persisted");
+
+    const enable = await fetch(`${BASE}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ aiEnabled: true }),
+    });
+    assert(enable.status === 200, "the switch turns back on");
+
+    const added = await fetch(`${BASE}/api/admin/settings/ai/whitelist`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ email: AI_USER_EMAIL }),
+    });
+    assert(added.status === 201, `allow-list add returned ${added.status}`);
+
+    // Adding twice is idempotent rather than an error.
+    const reAdded = await fetch(`${BASE}/api/admin/settings/ai/whitelist`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ email: AI_USER_EMAIL }),
+    });
+    assert(reAdded.status === 201, "a repeated add is accepted");
+
+    const listed = (await json("/api/admin/settings", cookie)) as {
+      whitelist: { userId: string; email: string }[];
+    };
+    const entry = listed.whitelist.find((item) => item.email === AI_USER_EMAIL);
+    assert(entry?.email === AI_USER_EMAIL, "the account is on the allow-list");
+    assert(
+      listed.whitelist.filter((item) => item.email === AI_USER_EMAIL).length === 1,
+      "the allow-list holds the account once",
+    );
+
+    const unknownAccount = await fetch(
+      `${BASE}/api/admin/settings/ai/whitelist`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ email: "no-such-account@example.com" }),
+      },
+    );
+    assert(unknownAccount.status === 404, "unknown addresses are refused");
+
+    const removed = await fetch(
+      `${BASE}/api/admin/settings/ai/whitelist/${entry.userId}`,
+      { method: "DELETE", headers: { cookie } },
+    );
+    assert(removed.status === 200, "the account can be removed");
+
+    const afterRemove = (await json("/api/admin/settings", cookie)) as {
+      whitelist: { userId: string }[];
+    };
+    assert(
+      !afterRemove.whitelist.some((item) => item.userId === entry.userId),
+      "the removed account is gone from the allow-list",
+    );
+
+    const removedAgain = await fetch(
+      `${BASE}/api/admin/settings/ai/whitelist/${entry.userId}`,
+      { method: "DELETE", headers: { cookie } },
+    );
+    assert(removedAgain.status === 404, "removing twice is a not-found");
+
+    // --- Administrators -------------------------------------------------
+    const created = await fetch(`${BASE}/api/admin/admins`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        username: SECOND_USERNAME,
+        password: SECOND_PASSWORD,
+      }),
+    });
+    assert(created.status === 201, `create admin returned ${created.status}`);
+    const second = (await created.json()) as { id: string };
+
+    const duplicate = await fetch(`${BASE}/api/admin/admins`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        username: SECOND_USERNAME,
+        password: SECOND_PASSWORD,
+      }),
+    });
+    assert(duplicate.status === 409, "a duplicate username is refused");
+
+    const selfRemoval = await fetch(`${BASE}/api/admin/admins/${me.admin.id}`, {
+      method: "DELETE",
+      headers: { cookie },
+    });
+    assert(selfRemoval.status === 400, "you cannot remove yourself");
+
+    const removal = await fetch(`${BASE}/api/admin/admins/${second.id}`, {
+      method: "DELETE",
+      headers: { cookie },
+    });
+    assert(removal.status === 200, "another administrator can be removed");
+
+    // --- Sign out -------------------------------------------------------
+    const signOut = await fetch(`${BASE}/api/admin/auth/sign-out`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    assert(signOut.status === 200, "sign-out succeeds");
+
+    const after = (await json("/api/admin/auth/me", cookie)) as {
+      admin: unknown;
+    };
+    assert(after.admin === null, "the revoked cookie is signed out");
+
+    console.log("admin-smoke: all checks passed");
+  } finally {
+    // Leave no labelled fixture behind, whether the run passed or failed.
+    try {
+      await sql`delete from users where email = ${AI_USER_EMAIL}`;
+      await sql`delete from platform_admins where username in (${USERNAME}, ${SECOND_USERNAME})`;
+
+      if (snapshotTaken) {
+        if (originalSettings) {
+          await sql`
+            update platform_settings set
+              ai_enabled = ${originalSettings.ai_enabled},
+              ai_access = ${originalSettings.ai_access},
+              default_board_visibility = ${originalSettings.default_board_visibility},
+              max_boards_per_account = ${originalSettings.max_boards_per_account},
+              updated_at = now()
+            where id = 'global'
+          `;
+        } else {
+          await sql`delete from platform_settings where id = 'global'`;
+        }
+      }
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+    server.kill();
+  }
+}
+
+await main();

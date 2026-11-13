@@ -152,6 +152,58 @@ if (
   );
 }
 
+/**
+ * Platform administration.
+ *
+ * The default administrator is seeded from the environment on boot (and by
+ * `bun run admin:seed`). Both halves are required together: a username without
+ * a password is a half-configured door, and the seed would otherwise create an
+ * account nobody can sign in to. Usernames are lower-cased because sign-in is
+ * case-insensitive.
+ *
+ * The password is only written when the account does not exist, so a normal
+ * boot never silently resets a rotated password. `PLATFORM_ADMIN_RESET_PASSWORD=1`
+ * opts into resetting the seeded account on the next boot, which is how a
+ * forgotten password is recovered without a database prompt.
+ */
+const platformAdminUsername = (
+  process.env.PLATFORM_ADMIN_USERNAME ?? ""
+)
+  .trim()
+  .toLowerCase();
+const platformAdminPassword = process.env.PLATFORM_ADMIN_PASSWORD ?? "";
+const platformAdminResetPassword =
+  process.env.PLATFORM_ADMIN_RESET_PASSWORD === "1";
+
+if ((platformAdminUsername === "") !== (platformAdminPassword === "")) {
+  throw new Error(
+    "PLATFORM_ADMIN_USERNAME and PLATFORM_ADMIN_PASSWORD must be set together",
+  );
+}
+
+if (platformAdminUsername !== "") {
+  if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(platformAdminUsername)) {
+    throw new Error(
+      `Invalid PLATFORM_ADMIN_USERNAME: "${platformAdminUsername}" (3-64 chars: letters, digits, dot, underscore, hyphen)`,
+    );
+  }
+  if (platformAdminPassword.length < 8 || platformAdminPassword.length > 200) {
+    throw new Error(
+      "Invalid PLATFORM_ADMIN_PASSWORD (expected 8-200 characters)",
+    );
+  }
+}
+
+/** How long an administrator session lives. Shorter than a user session by design. */
+const rawAdminSessionTtlHours = Number(
+  process.env.PLATFORM_ADMIN_SESSION_TTL_HOURS ?? 12,
+);
+if (!Number.isFinite(rawAdminSessionTtlHours) || rawAdminSessionTtlHours <= 0) {
+  throw new Error(
+    `Invalid PLATFORM_ADMIN_SESSION_TTL_HOURS: ${process.env.PLATFORM_ADMIN_SESSION_TTL_HOURS} (expected a positive number)`,
+  );
+}
+
 export const env = {
   port,
   databaseUrl:
@@ -227,6 +279,19 @@ export const env = {
    * when the API sits behind something that rewrites `Host`.
    */
   googleRedirectUri: process.env.GOOGLE_REDIRECT_URI?.trim() ?? "",
+
+  /**
+   * The platform-admin door (`/admin`). `platformAdminEnabled` is false until a
+   * username and password are configured; the seed then creates the account and
+   * the routes work. Without it the dashboard renders "not configured" rather
+   * than an empty login form.
+   */
+  platformAdminUsername,
+  platformAdminPassword,
+  platformAdminResetPassword,
+  platformAdminEnabled:
+    platformAdminUsername !== "" && platformAdminPassword !== "",
+  platformAdminSessionTtlHours: rawAdminSessionTtlHours,
   /**
    * How long a room may sit in memory without clients before it is flushed and
    * dropped. Rooms are rebuilt from Postgres on the next join.

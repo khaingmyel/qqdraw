@@ -1,8 +1,10 @@
 import type { SceneElement } from "@qqdraw/shared";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
+  integer,
   jsonb,
   pgTable,
   primaryKey,
@@ -204,6 +206,121 @@ export const boardFiles = pgTable(
   ],
 );
 
+/**
+ * Platform administrators.
+ *
+ * Deliberately a separate identity from `users`: an administrator signs in with
+ * a username and password at `/admin`, not with Google or a board account, and
+ * must not inherit a board owner's gallery or ownership. The default account is
+ * seeded from the environment (`PLATFORM_ADMIN_USERNAME`/`..._PASSWORD`); every
+ * other admin is created from the dashboard.
+ *
+ * `password_hash` is a Bun.password (argon2id) hash. `username` is stored
+ * lower case so sign-in is case-insensitive and the unique index is meaningful.
+ */
+export const platformAdmins = pgTable("platform_admins", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  username: text("username").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+});
+
+/**
+ * Administrator session cookies.
+ *
+ * The same shape and reasoning as `sessions`: `id` is the SHA-256 of the opaque
+ * cookie token, so a database leak is not a set of working admin logins. It is a
+ * separate table from `sessions` because an admin is not a `users` row — mixing
+ * them would make a user id a candidate admin credential.
+ */
+export const platformAdminSessions = pgTable(
+  "platform_admin_sessions",
+  {
+    id: text("id").primaryKey(),
+    adminId: uuid("admin_id")
+      .notNull()
+      .references(() => platformAdmins.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    userAgent: text("user_agent"),
+  },
+  (table) => [index("platform_admin_sessions_admin_idx").on(table.adminId)],
+);
+
+/**
+ * Platform-wide settings.
+ *
+ * One row, `id = 'global'`. A single row rather than a key/value table because
+ * every field here is typed and wired to behaviour: a new setting is a column
+ * and a migration, which is the point at which it should be reviewed.
+ *
+ * `max_boards_per_account = 0` means unlimited. `updated_at` is informational.
+ */
+export const platformSettings = pgTable(
+  "platform_settings",
+  {
+    id: text("id").primaryKey().default("global"),
+    aiEnabled: boolean("ai_enabled").notNull().default(true),
+    aiAccess: text("ai_access", { enum: ["everyone", "whitelist"] })
+      .notNull()
+      .default("everyone"),
+    defaultBoardVisibility: text("default_board_visibility", {
+      enum: ["public", "private"],
+    })
+      .notNull()
+      .default("public"),
+    maxBoardsPerAccount: integer("max_boards_per_account")
+      .notNull()
+      .default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "platform_settings_ai_access_check",
+      sql`${table.aiAccess} in ('everyone', 'whitelist')`,
+    ),
+    check(
+      "platform_settings_visibility_check",
+      sql`${table.defaultBoardVisibility} in ('public', 'private')`,
+    ),
+    check(
+      "platform_settings_max_boards_check",
+      sql`${table.maxBoardsPerAccount} >= 0`,
+    ),
+  ],
+);
+
+/**
+ * Accounts allowed to use the agent when `platform_settings.ai_access` is
+ * `'whitelist'`.
+ *
+ * Keyed on the account with a cascade delete: removing an account must not leave
+ * an allow-list row that could be re-attached to a later identity. `added_by` is
+ * the administrator who added it, and goes null if that administrator is
+ * removed — the row is about the user, not about who added it.
+ */
+export const platformAiWhitelist = pgTable("platform_ai_whitelist", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  addedBy: uuid("added_by").references(() => platformAdmins.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
@@ -211,3 +328,9 @@ export type BoardFileRow = typeof boardFiles.$inferSelect;
 export type BoardMemberRow = typeof boardMembers.$inferSelect;
 export type BoardBanRow = typeof boardBans.$inferSelect;
 export type BoardInviteRow = typeof boardInvites.$inferSelect;
+export type PlatformAdminRow = typeof platformAdmins.$inferSelect;
+export type PlatformAdminSessionRow =
+  typeof platformAdminSessions.$inferSelect;
+export type PlatformSettingsRow = typeof platformSettings.$inferSelect;
+export type PlatformAiWhitelistRow =
+  typeof platformAiWhitelist.$inferSelect;

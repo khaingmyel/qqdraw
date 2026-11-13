@@ -6,6 +6,8 @@
  * the seam exists before billing does — today it is always `"free"`.
  */
 
+import type { AiCapability } from "./platform";
+
 export type AccountUser = {
   id: string;
   email: string;
@@ -29,4 +31,9 @@ export type AuthMethods = {
 export type MeResponse = {
   user: AccountUser | null;
   methods: AuthMethods;
+  /**
+   * Whether the agent is on for this caller. The board renders the dock from
+   * this, and the WS handler re-checks it when a turn is asked for.
+   */
+  ai: AiCapability;
 };

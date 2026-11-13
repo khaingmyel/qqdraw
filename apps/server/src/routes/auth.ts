@@ -26,6 +26,7 @@ import {
   sameSecret,
 } from "../auth/google.ts";
 import { env } from "../env.ts";
+import { aiCapabilityFor } from "../platform/settings.ts";
 
 /**
  * Sign-in, sign-out, and "who am I".
@@ -69,12 +70,16 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
     "/auth/me",
     async ({ request }): Promise<MeResponse> => {
       const user = await sessionUser(request);
+      // The board's agent dock and the WS handler must answer the same question;
+      // both read the platform switch and the allow-list through this function.
+      const ai = await aiCapabilityFor(user?.id ?? null);
       // The surfaces render whichever buttons this reports, so a provider that
       // is not configured is invisible rather than a 404 behind a real-looking
       // form.
       return {
         user,
         methods: { dev: env.authDevEnabled, google: env.googleEnabled },
+        ai,
       };
     },
     {

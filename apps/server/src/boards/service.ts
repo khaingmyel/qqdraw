@@ -73,6 +73,21 @@ export async function listBoards(ownerId: string): Promise<BoardListItem[]> {
   }));
 }
 
+/**
+ * How many boards an account owns. Used by the platform board limit; the count
+ * is a cheap indexed aggregate, not a scene read.
+ */
+export async function countBoardsOwnedBy(ownerId: string): Promise<number> {
+  if (!isUuid(ownerId)) return 0;
+
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(boards)
+    .where(eq(boards.ownerId, ownerId));
+
+  return Number(row?.n ?? 0);
+}
+
 export async function createBoard(
   title: string | undefined,
   ownerId: string,

@@ -12,6 +12,7 @@ import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { revertTurn } from "../agent/revert.ts";
 import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
+import { aiCapabilityFor } from "../platform/settings.ts";
 import { env } from "../env.ts";
 import { roomRegistry } from "./rooms.ts";
 
@@ -246,6 +247,27 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             t: "error",
             code: "sign-in-required",
             message: "Sign in to ask the agent",
+          });
+          break;
+        }
+
+        // The platform switch and the allow-list. A refusal here costs no budget
+        // and starts no turn; the dashboard's toggle is the same table the dock
+        // read, so the UI and this check cannot drift.
+        const capability = await aiCapabilityFor(session.accountId);
+        if (!capability.enabled) {
+          send(session, {
+            t: "error",
+            code: "ai-disabled",
+            message: "The agent is turned off on this platform",
+          });
+          break;
+        }
+        if (!capability.allowed) {
+          send(session, {
+            t: "error",
+            code: "ai-not-allowed",
+            message: "The agent is not enabled for this account",
           });
           break;
         }
