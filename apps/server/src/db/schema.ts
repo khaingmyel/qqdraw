@@ -126,6 +126,32 @@ export const boardMembers = pgTable(
   ],
 );
 
+/**
+ * Accounts the owner has blocked from a board.
+ *
+ * A ban is keyed on the account, not the connection: a guest has no id to ban,
+ * so guests can only be kicked. It survives the membership row, so banning and
+ * re-inviting someone is two deliberate acts rather than one.
+ */
+export const boardBans = pgTable(
+  "board_bans",
+  {
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.boardId, table.userId] }),
+    index("board_bans_user_idx").on(table.userId),
+  ],
+);
+
 export const boardFiles = pgTable(
   "board_files",
   {
@@ -151,3 +177,4 @@ export type SessionRow = typeof sessions.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type BoardFileRow = typeof boardFiles.$inferSelect;
 export type BoardMemberRow = typeof boardMembers.$inferSelect;
+export type BoardBanRow = typeof boardBans.$inferSelect;

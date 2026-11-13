@@ -171,6 +171,11 @@ export function BoardScreen({
 
   const collab = useCollab({ boardId: board.id, identity, handlers });
 
+  // The server replaces a guest's per-tab id with the account id once signed in,
+  // so an unchanged id means this connection is anonymous.
+  const isGuest =
+    collab.selfUserId !== null && collab.selfUserId === identity?.userId;
+
   useEffect(() => {
     peersRef.current = collab.peers;
     pushCollaborators();
@@ -269,12 +274,15 @@ export function BoardScreen({
     <div className="flex h-dvh flex-col bg-canvas">
       <BoardHeader
         boardId={board.id}
+        ownerId={board.ownerId}
         title={title}
         onTitleChange={setTitle}
         onTitleCommit={() => void commitTitle()}
         status={collab.status}
         peers={collab.peers}
-        self={identity}
+        selfUserId={collab.selfUserId}
+        isGuest={isGuest}
+        selfName={identity?.name ?? "Guest"}
         onRenameSelf={rename}
         followingUserId={followingUserId}
         onFollowUser={followUser}
@@ -309,6 +317,21 @@ export function BoardScreen({
           <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
             <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
               Connection lost — reconnecting…
+            </p>
+          </div>
+        ) : null}
+
+        {/* A stopped socket that will not retry has a reason worth naming. */}
+        {collab.closedCode === 4409 ? (
+          <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
+            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
+              Removed from this session — reload to rejoin
+            </p>
+          </div>
+        ) : collab.closedCode === 4403 ? (
+          <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
+            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
+              You no longer have access to this board
             </p>
           </div>
         ) : null}

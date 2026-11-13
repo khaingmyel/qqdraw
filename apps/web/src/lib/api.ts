@@ -161,6 +161,22 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
         method: "DELETE",
       });
     },
+
+    /** A disconnect, not a revocation: the membership stays. */
+    async kickBoardUser(id: string, userId: string): Promise<void> {
+      await call<{ ok: true }>(`/api/boards/${id}/kick`, {
+        method: "POST",
+        body: JSON.stringify({ userId }),
+      });
+    },
+
+    /** Revokes access and drops the membership row. */
+    async banBoardUser(id: string, userId: string): Promise<void> {
+      await call<{ ok: true }>(`/api/boards/${id}/bans`, {
+        method: "POST",
+        body: JSON.stringify({ userId }),
+      });
+    },
   };
 }
 

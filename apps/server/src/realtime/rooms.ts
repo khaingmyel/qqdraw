@@ -322,6 +322,32 @@ export class RoomRegistry {
     if (room.isEmpty) this.markEmpty(boardId);
   }
 
+  /**
+   * Disconnects one person's connections, leaving their access alone.
+   *
+   * A kick is deliberately not a ban: the row stays, so they can come back. The
+   * code is distinct from 4403 so the client can tell "you were removed for a
+   * moment" from "you no longer have access".
+   */
+  evictUser(
+    boardId: string,
+    userId: string,
+    code = 4409,
+    reason = "Removed from this session",
+  ): number {
+    const room = this.rooms.get(boardId);
+    if (!room) return 0;
+
+    const count = room.evict(
+      (member) => member.userId === userId,
+      code,
+      reason,
+    );
+
+    if (room.isEmpty) this.markEmpty(boardId);
+    return count;
+  }
+
   async flushAll(): Promise<void> {
     await Promise.all([...this.rooms.values()].map((room) => room.flush()));
   }

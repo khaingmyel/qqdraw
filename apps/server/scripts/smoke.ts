@@ -690,6 +690,151 @@ async function main() {
       "• Visibility OK: public by link, private by membership, eviction on close",
     );
 
+    // --- Administration: kick and ban -------------------------------------
+    // The board is public again, so this also proves a ban outranks the link.
+    const kickedGuest = await TestSocket.connect();
+    sockets.push(kickedGuest);
+    const kickedGuestClosed = new Promise<number>((resolve) => {
+      kickedGuest.ws.addEventListener("close", (event) => {
+        resolve((event as CloseEvent).code);
+      });
+    });
+    kickedGuest.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "kick-me", name: "Kick Me" },
+    });
+    await kickedGuest.waitFor(
+      "guest welcome",
+      (message) => message.t === "welcome",
+    );
+
+    const kicked = await fetch(`${BASE}/api/boards/${scopeId}/kick`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ userId: "kick-me" }),
+    });
+    assert(kicked.status === 200, `kick returned ${kicked.status}`);
+
+    const kickCode = await Promise.race([
+      kickedGuestClosed,
+      sleep(3_000).then(() => -1),
+    ]);
+    assert(
+      kickCode === 4409,
+      `a kicked guest closed with ${kickCode}, expected 4409`,
+    );
+
+    // A kick is a disconnect, not a revocation: the same identity may rejoin.
+    const rejoinedGuest = await TestSocket.connect();
+    sockets.push(rejoinedGuest);
+    rejoinedGuest.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "kick-me", name: "Kick Me" },
+    });
+    await rejoinedGuest.waitFor(
+      "kicked guest may rejoin",
+      (message) => message.t === "welcome",
+    );
+
+    const memberKick = await fetch(`${BASE}/api/boards/${scopeId}/kick`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: bobAccount.cookie,
+      },
+      body: JSON.stringify({ userId: "kick-me" }),
+    });
+    assert(
+      memberKick.status === 403,
+      `a non-owner kick returned ${memberKick.status}`,
+    );
+
+    const selfKick = await fetch(`${BASE}/api/boards/${scopeId}/kick`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ userId: aliceAccount.user.id }),
+    });
+    assert(selfKick.status === 400, `kicking yourself returned ${selfKick.status}`);
+
+    const ownerBan = await fetch(`${BASE}/api/boards/${scopeId}/bans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ userId: aliceAccount.user.id }),
+    });
+    assert(ownerBan.status === 400, `banning the owner returned ${ownerBan.status}`);
+
+    // Re-invite bob so the ban has a membership row to remove.
+    const reinvited = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ email: "bob@smoke.test" }),
+    });
+    assert(reinvited.status === 201, `re-invite returned ${reinvited.status}`);
+    const beforeBan = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(beforeBan.status === 200, "the re-invited account is back in");
+
+    const banned = await fetch(`${BASE}/api/boards/${scopeId}/bans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ userId: bobAccount.user.id }),
+    });
+    assert(banned.status === 200, `ban returned ${banned.status}`);
+
+    const afterBan = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      afterBan.status === 404,
+      `a banned account still saw a public board (${afterBan.status})`,
+    );
+
+    // The ban is per account, not a lockdown of the board.
+    const stillPublic = await fetch(`${BASE}/api/boards/${scopeId}`);
+    assert(
+      stillPublic.status === 200,
+      "a ban leaves the board open to everyone else",
+    );
+
+    const membersAfterBan = await fetch(
+      `${BASE}/api/boards/${scopeId}/members`,
+      { headers: { cookie: aliceAccount.cookie } },
+    );
+    const rowsAfterBan = (await membersAfterBan.json()) as {
+      userId: string;
+      role: string;
+    }[];
+    assert(
+      !rowsAfterBan.some((row) => row.userId === bobAccount.user.id),
+      "a banned account leaves the member list",
+    );
+    assert(
+      rowsAfterBan.some((row) => row.role === "owner"),
+      "the member list includes the owner",
+    );
+
+    console.log(
+      "• Administration OK: kick is temporary, ban survives the public link",
+    );
+
     // --- WebSocket --------------------------------------------------------
     const alice = await TestSocket.connect();
     sockets.push(alice);

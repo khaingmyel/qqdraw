@@ -167,6 +167,13 @@ they add someone by the email that person signed in with, and removing them take
 effect immediately. An invitation is an account, not a link, so the invitee must
 have signed in once — emailed invitations are the next step.
 
+The same panel is the board's whole people surface, which is why the header no
+longer carries separate presence chips: it merges the access list with the live
+room, marks who is online, and carries follow (and the guest rename). The owner
+can **kick** someone from the session — a disconnect, they may rejoin — or **ban**
+their account, which revokes access and outranks a public link. Guests can be
+kicked but not banned: a ban is keyed on an account.
+
 The rule lives in one place per side: `boardForViewer` on the server, called
 by both `GET /api/boards/:id` and the WebSocket `hello`, and the client treats the
 `4401`/`4403`/`4404` close codes as final rather than retrying.

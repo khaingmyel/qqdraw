@@ -49,6 +49,10 @@ export function useCollab(options: {
 
   const [status, setStatus] = useState<CollabStatus>("connecting");
   const [peers, setPeers] = useState<Peer[]>([]);
+  /** Who the server says this connection is — the account id when signed in. */
+  const [selfUserId, setSelfUserId] = useState<string | null>(null);
+  /** The close code behind a fatal stop, so the chrome can explain it. */
+  const [closedCode, setClosedCode] = useState<number | null>(null);
 
   const connectionRef = useRef<CollabConnection | null>(null);
   const handlersRef = useRef(handlers);
@@ -82,6 +86,8 @@ export function useCollab(options: {
           );
           socketsRef.current.set(message.self.socketId, message.self.userId);
           setPeers(message.peers);
+          setSelfUserId(message.self.userId);
+          setClosedCode(null);
           handlersRef.current.onWelcome(message);
         },
         onElements: (elements, from) =>
@@ -115,6 +121,7 @@ export function useCollab(options: {
         },
         onFollow: (message) => handlersRef.current.onFollow(message),
         onViewport: (message) => handlersRef.current.onViewport(message),
+        onClosed: (code) => setClosedCode(code),
       },
     });
 
@@ -132,6 +139,8 @@ export function useCollab(options: {
   return {
     status,
     peers,
+    selfUserId,
+    closedCode,
     /**
      * The connection id behind a person, for actions that are per connection
      * (following a cursor). `null` when they have no live socket.

@@ -4,10 +4,8 @@ import type { BoardVisibility, Peer } from "@qqdraw/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
-import type { Identity } from "@/lib/identity";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { MembersPanel } from "./members-panel";
-import { PresenceBar } from "./presence-bar";
 
 /**
  * Status is text plus a small square, never a coloured dot — the design system
@@ -74,12 +72,15 @@ function GlobeGlyph() {
 
 export function BoardHeader({
   boardId,
+  ownerId,
   title,
   onTitleChange,
   onTitleCommit,
   status,
   peers,
-  self,
+  selfUserId,
+  isGuest,
+  selfName,
   onRenameSelf,
   followingUserId,
   onFollowUser,
@@ -89,12 +90,16 @@ export function BoardHeader({
   onToggleVisibility,
 }: {
   boardId: string;
+  ownerId: string | null;
   title: string;
   onTitleChange: (title: string) => void;
   onTitleCommit: () => void;
   status: CollabStatus;
   peers: Peer[];
-  self: Identity | null;
+  /** The id the server assigned this connection: account id when signed in. */
+  selfUserId: string | null;
+  isGuest: boolean;
+  selfName: string;
   onRenameSelf: (name: string) => void;
   followingUserId: string | null;
   onFollowUser: (userId: string) => void;
@@ -179,16 +184,19 @@ export function BoardHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <PresenceBar
+        {/* Presence and access live in one panel: the header keeps its space. */}
+        <MembersPanel
+          boardId={boardId}
+          ownerId={ownerId}
+          canManage={canManage}
           peers={peers}
-          self={self}
-          onRenameSelf={onRenameSelf}
+          selfUserId={selfUserId}
+          isGuest={isGuest}
           followingUserId={followingUserId}
           onFollowUser={onFollowUser}
+          onRenameSelf={onRenameSelf}
+          selfName={selfName}
         />
-
-        {/* The member list is the access rule, so only the owner sees it. */}
-        {canManage ? <MembersPanel boardId={boardId} /> : null}
 
         {canManage ? (
           <button
