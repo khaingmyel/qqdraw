@@ -37,7 +37,7 @@ const ACCOUNT_GIVES = [
   },
   {
     term: "Live saves",
-    detail: "Everything is written to Postgres as you draw.",
+    detail: "Everything is written to the cloud as you draw.",
   },
 ];
 

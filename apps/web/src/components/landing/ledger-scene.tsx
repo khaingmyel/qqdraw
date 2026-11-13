@@ -6,7 +6,7 @@ const ROWS = [
   { at: "19:41:06", op: "presence", detail: "Ada · 318, 204", meta: "ptr" },
   { at: "19:41:07", op: "files", detail: "image/png · 184 KB", meta: "+1" },
   { at: "19:41:09", op: "elements", detail: "frame · deleted · v7", meta: "−1" },
-  { at: "19:41:11", op: "flush", detail: "postgres · 6 elements", meta: "1.5s" },
+  { at: "19:41:11", op: "flush", detail: "cloud · 6 elements", meta: "1.5s" },
 ];
 
 /**

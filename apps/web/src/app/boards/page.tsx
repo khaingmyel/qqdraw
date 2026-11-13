@@ -159,7 +159,7 @@ export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
         <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
           Anyone with the link can join a public board and edit it. Private
           boards stay with you and your invited members. Everything is saved to
-          Postgres as you draw.
+          the cloud as you draw.
         </footer>
       </div>
     </div>

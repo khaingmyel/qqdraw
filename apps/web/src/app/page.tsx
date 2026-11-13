@@ -237,7 +237,7 @@ export default function LandingPage() {
                   <RevealItem>
                     <p className="mt-5 max-w-[46ch] text-[14px] leading-relaxed text-secondary">
                       There is no save button. Elements merge into the room and
-                      flush to Postgres on a short debounce, so a reload
+                      flush to the cloud on a short debounce, so a reload
                       rebuilds the scene exactly as it was left.
                     </p>
                   </RevealItem>
@@ -421,7 +421,7 @@ export default function LandingPage() {
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-5 py-6 text-[11px] text-muted sm:flex-row sm:items-center sm:justify-between">
             <p>
               qqdraw &mdash; a shared mood board. Built on a fork of Excalidraw;
-              scenes are kept in Postgres.
+              scenes are kept in the cloud.
             </p>
             <p className="font-mono">free while it is being built</p>
           </div>
