@@ -304,7 +304,15 @@ export type ServerMessage =
       /** A turn already in flight, so a late join sees "drawing 3 of 5". */
       agent?: AgentTurn | null;
     }
-  | { t: "elements"; elements: SceneElement[]; from: string }
+  /**
+   * A batch of elements, and whether an agent authored it.
+   *
+   * `from` is a user id, and a guest chooses their own id, so it cannot answer
+   * this: a person who named themselves `agent:x` would otherwise be drawn
+   * progressively like an agent's artifact. The server knows which it is, so it
+   * says so.
+   */
+  | { t: "elements"; elements: SceneElement[]; from: string; agent?: boolean }
   | { t: "files"; files: SceneFile[]; from: string }
   | ({ t: "presence"; socketId: string; userId: string } & PresenceState)
   | { t: "peer-joined"; peer: Peer; socketId: string }

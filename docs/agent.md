@@ -34,6 +34,14 @@ A diagram that could not be drawn leaves nothing behind: the failed region's
 frame is removed. Whatever was already drawn stays, so stopping early leaves you
 something to keep editing rather than an empty board.
 
+The room sends a worker's region as one batch, because authorising a whole region
+in one go is what keeps writes from colliding. The browser then hands that batch
+to the canvas a little at a time — frame, node, its label, edge, its label — so a
+region reads as being drawn rather than pasted. Only agent batches are paced: a
+person's own edit arrives as the small change they just made, and delaying it
+would be a lie about their own canvas. The server says which is which, because
+the id alone cannot: a guest chooses their own id.
+
 ## What the model is and is not asked
 
 The planner is asked for meaning only: what the boxes are, what kind each one is,

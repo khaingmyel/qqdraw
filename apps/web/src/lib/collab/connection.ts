@@ -19,7 +19,7 @@ export type WelcomeMessage = Extract<ServerMessage, { t: "welcome" }>;
 export type CollabHandlers = {
   onStatus(status: CollabStatus): void;
   onWelcome(message: WelcomeMessage): void;
-  onElements(elements: SceneElement[], from: string): void;
+  onElements(elements: SceneElement[], from: string, agent?: boolean): void;
   onFiles(files: SceneFile[], from: string): void;
   onPresence(message: Extract<ServerMessage, { t: "presence" }>): void;
   onPeerJoined(peer: Peer, socketId: string): void;
@@ -216,7 +216,7 @@ export class CollabConnection {
         break;
       }
       case "elements": {
-        this.handlers.onElements(message.elements, message.from);
+        this.handlers.onElements(message.elements, message.from, message.agent);
         break;
       }
       case "files": {

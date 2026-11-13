@@ -22,7 +22,7 @@ const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:3001/ws";
 
 export type CollabSceneHandlers = {
   onWelcome: (message: WelcomeMessage) => void;
-  onElements: (elements: SceneElement[], from: string) => void;
+  onElements: (elements: SceneElement[], from: string, agent?: boolean) => void;
   onFiles: (files: SceneFile[], from: string) => void;
   onPresence: (message: {
     socketId: string;
@@ -104,8 +104,8 @@ export function useCollab(options: {
           setClosedCode(null);
           handlersRef.current.onWelcome(message);
         },
-        onElements: (elements, from) =>
-          handlersRef.current.onElements(elements, from),
+        onElements: (elements, from, agent) =>
+          handlersRef.current.onElements(elements, from, agent),
         onFiles: (files, from) => handlersRef.current.onFiles(files, from),
         onPresence: (message) => {
           handlersRef.current.onPresence({

@@ -536,7 +536,9 @@ export function roomBoard(room: Room): AgentBoard {
     add(elements, from) {
       const { accepted } = room.applyElements(elements);
       if (accepted.length === 0) return;
-      room.broadcast({ t: "elements", elements: accepted, from });
+      // `agent` is what lets a client draw the batch in rather than paste it;
+      // the id alone cannot say so, because guests choose their own ids.
+      room.broadcast({ t: "elements", elements: accepted, from, agent: true });
     },
 
     publish(turn) {
