@@ -1,5 +1,12 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { SceneElement } from "@qqdraw/shared";
+import {
+  STICKY_FILL,
+  STICKY_FONT,
+  STICKY_INSET,
+  STICKY_STROKE,
+  noteElements,
+  type SceneElement,
+} from "@qqdraw/shared";
 import { frameIdFor, frameIndexFor } from "./build.ts";
 import type { Point } from "./run.ts";
 
@@ -18,7 +25,16 @@ import type { Point } from "./run.ts";
  * hallucinated positions — without dictating that every drawing is a graph.
  */
 
-export const SKETCH_SHAPES = ["rectangle", "ellipse", "diamond"] as const;
+/**
+ * The primitives a sketch is made of.
+ *
+ * `note` is not a fourth primitive: it is the note the board's own button makes,
+ * so an agent asked to "add a sticky saying X" draws the same object a person
+ * would, and it can be typed into afterwards. That is why it is built by the
+ * shared recipe rather than by this file's shape builder — see the note branch in
+ * `buildSketch`.
+ */
+export const SKETCH_SHAPES = ["rectangle", "ellipse", "diamond", "note"] as const;
 export type SketchShape = (typeof SKETCH_SHAPES)[number];
 
 /** Relative size, in fractions of what the asker can see. */
@@ -1205,6 +1221,33 @@ export function resolveSketch(
 
   for (const [index, action] of sketch.actions.entries()) {
     const prefix = `${options.requestId}-${workerId}-${action.id}`;
+
+    if (action.op === "shape" && action.shape === "note") {
+      // A note is the board's note, not a rectangle wearing one: same builder as
+      // the note button, so the two are indistinguishable on a canvas and either
+      // can be typed into. Its words go in the middle, which is why it ignores
+      // the alignment a rectangle's label would use.
+      const rect = rectFor(action, viewport, flows.get(index));
+      const note = noteElements({
+        shapeId: `${prefix}-s`,
+        labelId: `${prefix}-t`,
+        rect,
+        text: action.label ?? "",
+        fill: STICKY_FILL,
+        stroke: STICKY_STROKE,
+        fontSize: STICKY_FONT,
+        inset: STICKY_INSET,
+        frameId,
+        customData,
+        now,
+      });
+
+      built.push({
+        at: centreOfRect(rect),
+        elements: [note.shape, note.label],
+      });
+      continue;
+    }
 
     if (action.op === "shape") {
       const rect = rectFor(action, viewport, flows.get(index));

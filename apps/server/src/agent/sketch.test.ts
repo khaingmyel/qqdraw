@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readAgentProvenance, type SceneElement } from "@qqdraw/shared";
+import {
+  STICKY_FILL,
+  isSticky,
+  readAgentProvenance,
+  type SceneElement,
+} from "@qqdraw/shared";
 import { parseAgentPlan } from "./partition";
 import { parseSketch, resolveSketch, type Sketch } from "./sketch";
 import { agentUserId, LocalOrchestrator, type AgentBoard, type Point } from "./run";
@@ -958,5 +963,57 @@ describe("text as a heading or a paragraph", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toContain("actions[0].align");
+  });
+});
+
+/**
+ * A sticky note, drawn by the agent.
+ *
+ * The point of `note` among the sketch's primitives is parity: "add a sticky
+ * saying X" must produce the object the board's own note button produces, not a
+ * rectangle that looks like one.
+ */
+describe("a note", () => {
+  function draw(value: unknown) {
+    return resolveSketch(parsed(value), { ...OPTIONS, viewport: VIEWPORT })
+      .stops.flatMap((stop) => stop.elements);
+  }
+
+  test("is the board's note, not a rectangle wearing one", () => {
+    const elements = draw({
+      actions: [{ op: "shape", shape: "note", label: "buy milk" }],
+    });
+
+    expect(elements.map((element) => element.type)).toEqual(["rectangle", "text"]);
+    expect(isSticky(elements[0])).toBe(true);
+    expect(isSticky(elements[1])).toBe(true);
+    expect(elements[0]!.backgroundColor).toBe(STICKY_FILL);
+  });
+
+  test("binds its words inside it, so they can be typed into", () => {
+    const [shape, label] = draw({
+      actions: [{ op: "shape", shape: "note", label: "buy milk" }],
+    });
+
+    expect(shape!.boundElements).toEqual([{ type: "text", id: label!.id }]);
+    expect(label!.containerId).toBe(shape!.id);
+    expect(label!.text).toBe("buy milk");
+    // Written in the middle: a note is written in, not read from the left.
+    expect(label!.textAlign).toBe("center");
+  });
+
+  test("draws an empty note when the person gave it no words", () => {
+    // A blank note is still useful: it is the thing someone types into next.
+    const [shape, label] = draw({ actions: [{ op: "shape", shape: "note" }] });
+    expect(isSticky(shape)).toBe(true);
+    expect(label!.text).toBe("");
+  });
+
+  test("belongs to the turn, so it reverts with the rest", () => {
+    for (const element of draw({
+      actions: [{ op: "shape", shape: "note", label: "buy milk" }],
+    })) {
+      expect(readAgentProvenance(element)?.requestId).toBe("req-1");
+    }
   });
 });
