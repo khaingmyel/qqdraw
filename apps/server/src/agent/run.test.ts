@@ -9,9 +9,11 @@ import {
 import { stubPartition } from "./partition";
 import {
   askOrigin,
+  clearPlacement,
   DRAW_BUDGET_MS,
   LocalOrchestrator,
   paceWave,
+  PLACEMENT_GAP,
   roomBoard,
   routeArrows,
   type AgentBoard,
@@ -1064,5 +1066,216 @@ describe("askOrigin", () => {
 
   test("starts at the origin on an empty board", () => {
     expect(askOrigin({})).toEqual({ x: 40, y: 0 });
+  });
+});
+
+/** An element with a real box, which is all placement ever looks at. */
+function block(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  extra: Record<string, unknown> = {},
+): SceneElement {
+  return {
+    id: `${x}:${y}`,
+    type: "rectangle",
+    x,
+    y,
+    width,
+    height,
+    version: 1,
+    versionNonce: 1,
+    isDeleted: false,
+    ...extra,
+  } as unknown as SceneElement;
+}
+
+/** An element's box, which `SceneElement` keeps as untyped extras. */
+function boxOf(element: SceneElement): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  return element as unknown as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}
+
+/** Whether two boxes share ground at all — what a person sees as overlap. */
+function overlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return !(
+    a.x + a.width <= b.x ||
+    b.x + b.width <= a.x ||
+    a.y + a.height <= b.y ||
+    b.y + b.height <= a.y
+  );
+}
+
+describe("clearPlacement", () => {
+  test("keeps the preferred spot on an empty board", () => {
+    expect(
+      clearPlacement({
+        at: { x: 12, y: 34 },
+        size: { width: 100, height: 100 },
+        elements: [],
+      }),
+    ).toEqual({ x: 12, y: 34 });
+  });
+
+  test("steps off an element instead of drawing over it", () => {
+    const occupied = { x: 0, y: 0, width: 200, height: 200 };
+    const size = { width: 100, height: 100 };
+    const spot = clearPlacement({
+      at: { x: 0, y: 0 },
+      size,
+      elements: [block(0, 0, 200, 200)],
+    });
+
+    expect(overlap({ ...spot, ...size }, occupied)).toBe(false);
+    // Beside it, not off in the distance: one small thing in the way must not
+    // send the drawing to the far side of the board.
+    expect(Math.hypot(spot.x, spot.y)).toBeLessThan(400);
+  });
+
+  test("treats a tombstone as empty ground", () => {
+    // An undone turn gave that space back, so the next ask may use it.
+    expect(
+      clearPlacement({
+        at: { x: 0, y: 0 },
+        size: { width: 100, height: 100 },
+        elements: [block(0, 0, 200, 200, { isDeleted: true })],
+      }),
+    ).toEqual({ x: 0, y: 0 });
+  });
+
+  test("clears a row of elements", () => {
+    const elements = [
+      block(0, 0, 200, 200),
+      block(200, 0, 200, 200),
+      block(400, 0, 200, 200),
+    ];
+    const size = { width: 100, height: 100 };
+    const spot = clearPlacement({ at: { x: 0, y: 0 }, size, elements });
+
+    for (const element of elements) {
+      expect(overlap({ ...spot, ...size }, boxOf(element))).toBe(false);
+    }
+  });
+
+  test("clears a zero-width box, like a vertical arrow", () => {
+    // A vertical arrow has a zero-width box and is still something to draw
+    // beside, so an extent is never less than a unit.
+    const arrow = block(150, 0, 0, 300);
+    const size = { width: 100, height: 100 };
+    const spot = clearPlacement({ at: { x: 150, y: 0 }, size, elements: [arrow] });
+
+    expect(overlap({ ...spot, ...size }, boxOf(arrow))).toBe(false);
+  });
+});
+
+describe("where a turn lands", () => {
+  /** The frame a previous turn left exactly where this one wants to draw. */
+  const OCCUPIED = { x: 0, y: 0, width: 600, height: 400 };
+
+  test("draws a diagram beside what is already in the asker's view", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: { ...recorded.board, elements: () => [block(0, 0, 600, 400)] },
+      planner: STUB,
+      prompt: "the architecture of Shopify",
+      by: "user-alice",
+      requestId: "req-1",
+      origin: { x: 0, y: 0 },
+    });
+
+    const frames = recorded.batches
+      .flatMap((batch) => batch.elements)
+      .filter((element) => element.type === "frame");
+
+    expect(frames.length).toBeGreaterThan(0);
+    // Covering someone's work with the agent's own is the failure this prevents.
+    for (const frame of frames) {
+      expect(overlap(boxOf(frame), OCCUPIED)).toBe(false);
+    }
+  });
+
+  test("moves a sketch, view and all, off what is in the way", async () => {
+    const recorded = recordingBoard();
+    await orchestrator().run({
+      board: {
+        ...recorded.board,
+        // Everything the asker can see is covered, so the only way out is past it.
+        elements: () => [block(-5_000, -5_000, 10_000, 10_000)],
+      },
+      planner: {
+        partition: async () => ({
+          mode: "sketch",
+          sketch: {
+            title: "One shape",
+            actions: [
+              { op: "shape", id: "s1", shape: "ellipse", at: { anchor: "center" } },
+            ],
+          },
+        }),
+      },
+      prompt: "a circle",
+      by: "user-alice",
+      requestId: "req-sketch",
+      origin: { x: 0, y: 0 },
+      viewport: { x: 0, y: 0, width: 800, height: 600 },
+    });
+
+    const frame = recorded.batches
+      .flatMap((batch) => batch.elements)
+      .find((element) => element.type === "frame")!;
+
+    // The sketch is anchored to the view, so clearing the view is what moves it:
+    // translating the elements alone would leave "centre" where it was.
+    expect(frame.x).toBeGreaterThanOrEqual(5_000 + PLACEMENT_GAP);
+  });
+
+  test("does not move a sketch when the ground is free", async () => {
+    async function frameBeside(elements: SceneElement[]) {
+      const recorded = recordingBoard();
+      await orchestrator().run({
+        board: { ...recorded.board, elements: () => elements },
+        planner: {
+          partition: async () => ({
+            mode: "sketch",
+            sketch: {
+              title: "One shape",
+              actions: [
+                { op: "shape", id: "s1", shape: "ellipse", at: { anchor: "center" } },
+              ],
+            },
+          }),
+        },
+        prompt: "a circle",
+        by: "user-alice",
+        requestId: "req-sketch",
+        origin: { x: 0, y: 0 },
+        viewport: { x: 0, y: 0, width: 800, height: 600 },
+      });
+
+      return recorded.batches
+        .flatMap((batch) => batch.elements)
+        .find((element) => element.type === "frame")!;
+    }
+
+    const empty = await frameBeside([]);
+    const far = await frameBeside([block(5_000, 5_000, 100, 100)]);
+
+    // Nothing overlaps, so the sketch lands where it asked to: a placement step
+    // that nudged a free drawing would be a bug in its own right.
+    expect(far.x).toBe(empty.x);
+    expect(far.y).toBe(empty.y);
   });
 });

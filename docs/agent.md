@@ -794,10 +794,24 @@ placed at its pointer instead, and an ask with neither goes past the right edge 
 what is already on the board rather than to the origin, so a second ask cannot
 land on top of the first.
 
-The known tradeoff: asking while looking at existing content still draws over it.
-The agent does not nudge around what is there or pan the asker's view — both are
-more intrusive than the overlap they would prevent. Draw somewhere clear, or
-scroll the new plan aside afterwards.
+Looking somewhere is a preference, not an instruction to draw over it. Once the
+turn's size is known, its top-left corner is moved clear of every live element,
+leaving `PLACEMENT_GAP` — sixty scene units — between the new drawing and
+anything it would have touched. The drawing steps past the nearest thing in the
+way, so one small shape under the corner moves the plan beside it rather than to
+the far side of the board. This runs after planning, because only then does the
+drawing have a size, and it reads the board again rather than the inventory the
+model was shown, because people keep drawing while a model thinks.
+
+A sketch is placed by moving the view it is anchored to: "centre" and "large"
+are fractions of what the asker can see, so shifting the elements alone would
+leave every anchor where it was and the drawing would not move at all. Shifting
+the view and resolving again keeps the sketch identical, just somewhere it covers
+nothing.
+
+Tombstones hold no space. An undone turn gave that ground back, and the next ask
+is free to use it. If the walk ever cannot settle, the drawing goes to the right
+of everything, which is where a second ask went before placement existed.
 
 ## What the model is and is not asked
 
