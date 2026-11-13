@@ -1,22 +1,16 @@
-import { noul } from "@typesafe-ai/sdk";
-import { env } from "../env.ts";
-import { fetchSystemOne, type SystemOneTransport } from "./system-one.ts";
-
 /**
  * What kind of drawing a request needs, judged before the planner answers.
  *
- * The dialect router chooses *which diagram*, and it is enough for a request
- * about a process, a schema or a lifecycle. It is not enough for a cloud
- * architecture: a network diagram is a flowchart by dialect and needs a
- * vocabulary of its own — boundaries, what belongs inside them, which shapes say
- * "this holds data" — that would be noise in every other request. So the domain
- * is judged separately and code injects the section that matches it.
+ * The dialect router chooses *which diagram*; this chooses which *vocabulary*.
+ * A cloud architecture is a flowchart by dialect and still needs its own rules —
+ * boundaries, what belongs inside them, which shapes say "this holds data" —
+ * that would be noise in every other request. So the domain is judged separately
+ * and code injects the section that matches it.
  *
  * Jev judges; code decides. The model is asked what the request describes, never
- * what to draw about it, and the table below turns that answer into text the
- * planner reads. An unknown or doubtful answer yields nothing at all: a wrong
- * section bends every region of the answer at once, the same tradeoff as a wrong
- * dialect hint, and silence is the better mistake.
+ * what to draw about it. The judgement itself is made once, with the tool and the
+ * strategy, in `brief.ts`; what lives here is the vocabulary that answer is
+ * turned into.
  */
 
 /**
@@ -33,7 +27,7 @@ export type DrawingDomain = "cloud";
 export const CLOUD_PROBABILITY = 0.7;
 
 /**
- * Requests that name the domain outright, settled in code without a call.
+ * Requests that name the domain outright, settled in code without a judgement.
  *
  * Deliberately product names and infrastructure nouns rather than words with a
  * second life: "lambda" is a calculus as often as a function, and "region" is
@@ -43,53 +37,9 @@ export const CLOUD_PROBABILITY = 0.7;
 const NAMED =
   /\b(?:aws|amazon web services|azure|gcp|google cloud|cloud architecture|cloud infrastructure|vpc|subnet|kubernetes|k8s|eks|ecs|gke|aks|s3|rds|dynamodb|cloudfront|load balancer|api gateway|availability zone|autoscaling|terraform|cloudformation|infrastructure as code|deployment topology|network diagram)\b/i;
 
-export type DomainHint = {
-  domain: DrawingDomain;
-  /** The probability the answer is right: 1 when the request named it. */
-  probability: number;
-  /** Traced because a wrong section is a bug in code or in the model, not both. */
-  source: "named" | "model";
-};
-
-export type DomainDeps = { transport?: SystemOneTransport };
-
-/**
- * The domain a request needs a section for, or null for none.
- *
- * Never throws for a doubtful answer. Whether the *endpoint* is reachable is the
- * caller's problem — it catches and carries on without a section, because a
- * judge that is down must not stop a drawing the planner can make alone.
- */
-export async function decideDomain(
-  prompt: string,
-  signal?: AbortSignal,
-  deps: DomainDeps = {},
-): Promise<DomainHint | null> {
-  if (NAMED.test(prompt)) {
-    return { domain: "cloud", probability: 1, source: "named" };
-  }
-  if (signal?.aborted) return null;
-
-  const transport = deps.transport ?? fetchSystemOne;
-  const result = await transport.systemOne({
-    model: env.typesafeModel,
-    state: { request: prompt },
-    questions: {
-      // A Noul rather than a Choice: "not this domain" is an answer, and a Choice
-      // would have to pick a domain anyway and let code guess at the confidence.
-      cloud: noul(
-        "Does `request` describe deployed infrastructure — what runs where, and inside which network, cluster or account — rather than the parts inside one program, a process people follow, or the data a system keeps?",
-      ),
-    },
-  });
-
-  const answer = result.answers.cloud;
-  if (answer?.type !== "noul") {
-    throw new Error("The model did not answer the domain question.");
-  }
-  if (answer.noul < CLOUD_PROBABILITY) return null;
-
-  return { domain: "cloud", probability: answer.noul, source: "model" };
+/** The domain a request names, or null when it names none. */
+export function namedDomain(prompt: string): DrawingDomain | null {
+  return NAMED.test(prompt) ? "cloud" : null;
 }
 
 /**

@@ -1,14 +1,10 @@
 import { env } from "../env.ts";
 import {
-  decideDomain,
-  domainGuidance,
-  type DomainHint,
-} from "./domain.ts";
-import {
-  decideDialect,
-  dialectHintText,
-  type DialectHint,
-} from "./dialect.ts";
+  briefGuidance,
+  briefHintText,
+  decideBrief,
+  type Brief,
+} from "./brief.ts";
 import { MAX_MERMAID_LENGTH } from "./mermaid.ts";
 import {
   MAX_PLAN_EDGES,
@@ -19,6 +15,13 @@ import {
 } from "./plan.ts";
 import { MAX_EDITS } from "./edit.ts";
 import { MAX_MATH_NOTE, MAX_MATH_STEPS, MAX_MATH_TEX } from "./math.ts";
+import {
+  MAX_SCAFFOLD_ITEM,
+  MAX_SCAFFOLD_ITEMS,
+  MAX_SCAFFOLD_LABEL,
+  MAX_SCAFFOLD_SECTIONS,
+  SCAFFOLDS,
+} from "./scaffold.ts";
 import {
   MAX_PARTITION_REGIONS,
   parseAgentPlan,
@@ -70,9 +73,18 @@ const REQUEST_TIMEOUT_MS = 60_000;
 /** One repair is worth it; a third attempt is just paying twice for the same answer. */
 const MAX_ATTEMPTS = 2;
 
+/**
+ * The template names the prompt lists.
+ *
+ * Derived from the catalog rather than written out, so a template cannot exist in
+ * the builders and be missing from the prompt the model reads — which would make
+ * it a template nobody could ever ask for.
+ */
+const SCAFFOLD_TEMPLATES = SCAFFOLDS.map((entry) => entry.id).join(" | ");
+
 const SYSTEM_PROMPT = `You are the drawing hand on a shared whiteboard. Someone asks for something and you draw it, the way a person standing at the board would.
 
-You answer in one of two modes. Pick by what was asked, not by habit.
+You answer in one of four modes. Pick by what was asked, not by habit.
 
 ## mode "sketch" — a picture
 Use it when the request names something a person would draw: a shape, an object, a scene, a figure, a few words. "a big circle in the centre", "a cat", "a sun over some clouds", "write hello".
@@ -94,6 +106,17 @@ Give a shape a "label" only when those words belong inside the shape.
 Draw the thing, not a diagram of it. Asked for a circle, answer with one ellipse — not three boxes and two arrows. Compose when the picture needs it: a cat is a circle for the head, two diamonds for the ears, an ellipse for the body, two small ellipses for eyes. Parts you place must not overlap unless the picture means them to. Add nothing nobody asked for — no frame, no legend, no heading. A sketch is capped at ${MAX_SKETCH_ACTIONS} actions; a good drawing rarely needs more than a dozen.
 
 A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses.
+
+## mode "scaffold" — a place to think
+Use it when the request is for something to fill in rather than a picture of a result: a retrospective, a board of ideas, a 2x2 to sort things into, a mind map, a roadmap, a set of things grouped by theme, a problem chased to its root cause, options compared. Also use it when the request names a template and gives no content: "draw an empty retro".
+Answer with a scaffold:
+- "template": one of ${SCAFFOLD_TEMPLATES}. The template is the shape of the board; pick the one whose description matches what the person wants to think about.
+- "title": the board's heading, in the person's words, at most ${MAX_PLAN_TITLE_LENGTH} characters. Leave it out when the person named no subject; the template's own name is used then.
+- "sections": the columns, branches, quadrants or bones, in the order they should be read. { "label": "Went well", "items": ["shipped the import", "no incidents"] }. At most ${MAX_SCAFFOLD_SECTIONS} sections and ${MAX_SCAFFOLD_ITEMS} items in each; a label is at most ${MAX_SCAFFOLD_LABEL} characters.
+- Leave "sections" out entirely when the person asked for the template and nothing else. Code fills the headings in from the template, which is what makes an empty board draw instantly.
+- For a 2x2, each section may carry "at": one of tl, tr, bl, br. Name the quadrants in the person's terms when you know them, and leave "axes" as {"x": ["low effort", "high effort"], "y": ["low impact", "high impact"]} when the measures were given. Two measures the person did not give are worse than the template's defaults.
+- Never give positions, sizes, colours or coordinates. Geometry is computed from what you say.
+- Put a thing in exactly one place. A note that appears in two columns is a note nobody can move on.
 
 ## mode "diagram" — a system
 - Use it when the request is a system, a process, a plan, an outline or a comparison: things made of parts and the relationships between them. "the architecture of Shopify", "how a bill becomes law", "a study plan for calculus".
@@ -147,7 +170,8 @@ Answer with edits. Each edit names exactly one handle as "target":
 Prefer the selected element when the request says "this", "it", "that", or names nothing to go on. Otherwise pick the handle whose label and type fit the words. Use only handles from the list. If what was asked for is not on the board, draw it instead — do not bend the nearest thing into it. "Bigger" is a scale of about 1.3; "twice as big" is 2; "a bit smaller" is 0.8.
 
 ## Choosing
-A change to something that already exists is an edit. A picture is a sketch. A structure with parts that connect is a diagram. Something laid out in rows and columns — a periodic table, a timetable, a calendar — is a sketch with one grid, not a diagram and not a handful of boxes naming its regions. A single word or phrase is a sketch with one text action. If it is genuinely ambiguous, do what a person at a whiteboard would do.
+A change to something that already exists is an edit. A picture is a sketch. A request for somewhere to put your thinking is a scaffold. A structure with parts that connect is a diagram. Something laid out in rows and columns — a periodic table, a timetable, a calendar — is a sketch with one grid, not a diagram and not a handful of boxes naming its regions. A single word or phrase is a sketch with one text action. If it is genuinely ambiguous, do what a person at a whiteboard would do.
+A scaffold is empty boxes to fill in; a diagram is the answer already worked out. "A retro" is a scaffold. "How our release process works" is a diagram. "A retro of our release process" is a scaffold with the person's own notes in it — they want the board, not your conclusions about their project.
 Within a diagram, the question is what the drawing is about. Parts that exist together and connect is a flowchart: an architecture, an outline, a plan. Messages between parties in an order is a sequence diagram: a handshake, a request flow, a conversation. Things that hold data and are linked to other things is an entity-relationship diagram: customers and orders, tables and keys. One thing moving between its conditions is a state diagram: an order's life, a ticket's stages, a connection's states. Two services on one page are a flowchart; the same two services exchanging three calls are a sequence, because the calls are the thing being explained; the tables behind both are an ERD; one order travelling through those services is a state diagram, because the condition is the thing that changes. When the request asks both — how the parts fit and how a call travels through them — answer with two regions, one of each.
 A quantity worked out line by line is a math region: an equation to solve, a formula to derive, a value to compute. It is not a flowchart of the method — the numbers are what was asked for, and the steps are the working a person would write down to get them.
 Never turn a request for one shape into a plan of boxes. Never turn a request for an architecture into a loose scatter of shapes — use the diagram, which lays it out properly.
@@ -156,6 +180,15 @@ This is used for any kind of request: a software architecture, a study plan, an 
 
 Example: "draw a big circle in the center" answers
 {"mode":"sketch","sketch":{"title":"Circle","actions":[{"op":"shape","id":"c1","shape":"ellipse","at":{"anchor":"center"},"size":"large"}]}}
+
+Example: "draw an empty retro" answers
+{"mode":"scaffold","scaffold":{"template":"retro"}}
+
+Example: "a retro for sprint 12: we shipped the import, but the migration script broke" answers
+{"mode":"scaffold","scaffold":{"template":"retro","title":"Sprint 12 retro","sections":[{"label":"Went well","items":["shipped the import"]},{"label":"Didn't work","items":["the migration script broke"]},{"label":"Try next"}]}}
+
+Example: "a 2x2 for these features by impact and effort" answers
+{"mode":"scaffold","scaffold":{"template":"matrix","axes":{"x":["low effort","high effort"],"y":["low impact","high impact"]},"sections":[{"label":"Quick wins","at":"tl","items":["rename the button"]},{"label":"Big bets","at":"tr","items":["rebuild search"]},{"label":"Fill-ins","at":"bl"},{"label":"Thankless","at":"br","items":["migrate the cron"]}]}}
 
 Example: "how a bill becomes law" answers
 {"mode":"diagram","regions":[{"role":"passage","title":"How a bill becomes law","mermaid":"flowchart TD\\n  draft[Drafted] --> vote{Passes?}\\n  vote -->|yes| law[Signed]\\n  vote -->|no| amend[Amended]\\n  amend --> vote"}]}
@@ -487,12 +520,49 @@ const REGION_SCHEMA = {
   },
 } as const;
 
+const SCAFFOLD_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["template"],
+  properties: {
+    template: { type: "string", enum: SCAFFOLDS.map((entry) => entry.id) },
+    title: { type: "string", maxLength: MAX_PLAN_TITLE_LENGTH },
+    sections: {
+      type: "array",
+      maxItems: MAX_SCAFFOLD_SECTIONS,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label"],
+        properties: {
+          label: { type: "string", maxLength: MAX_SCAFFOLD_LABEL },
+          items: {
+            type: "array",
+            maxItems: MAX_SCAFFOLD_ITEMS,
+            items: { type: "string", maxLength: MAX_SCAFFOLD_ITEM },
+          },
+          at: { type: "string", enum: ["tl", "tr", "bl", "br"] },
+        },
+      },
+    },
+    axes: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        x: { type: "array", minItems: 2, maxItems: 2, items: { type: "string" } },
+        y: { type: "array", minItems: 2, maxItems: 2, items: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
 export const PARTITION_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["mode"],
   properties: {
-    mode: { type: "string", enum: ["sketch", "diagram", "edit"] },
+    mode: { type: "string", enum: ["sketch", "scaffold", "diagram", "edit"] },
+    scaffold: SCAFFOLD_SCHEMA,
     sketch: {
       type: "object",
       additionalProperties: false,
@@ -714,72 +784,37 @@ export function extractJson(text: string): unknown {
 }
 
 /**
- * Decides which kind of diagram a request is asking for.
+ * Decides what the request is asking for, before the planner answers.
  *
  * A seam rather than a direct call so `createLlmPlanner` stays testable without
  * a key, and so the stub planner can ignore it entirely.
  */
-export type DialectDecider = (
+export type BriefDecider = (
   prompt: string,
   signal: AbortSignal,
-) => Promise<DialectHint | null>;
+) => Promise<Brief | null>;
 
 /**
- * The dialect hint, or nothing.
+ * The judged brief, or nothing.
  *
  * A hint is an assist, never a gate: a judgement endpoint that is down must not
  * stop a drawing the planner can still make on its own. The failure is logged
  * rather than swallowed, because a wrong key would otherwise look exactly like a
- * request with no hint.
+ * request with no judgement — and it is logged once, because the brief is one
+ * call where there used to be two.
  */
-async function dialectHint(
+async function judgedBrief(
   prompt: string,
   signal: AbortSignal,
-  decide: DialectDecider | undefined,
-): Promise<DialectHint | null> {
+  decide: BriefDecider | undefined,
+): Promise<Brief | null> {
   if (!decide || signal.aborted) return null;
 
   try {
     return await decide(prompt, signal);
   } catch (error) {
     if (process.env.AGENT_DEBUG) {
-      console.error(`[agent] dialect hint failed: ${String(error)}`);
-    }
-    return null;
-  }
-}
-
-/**
- * Decides which extra section a request needs, if any.
- *
- * A seam like `DialectDecider`, and for the same reasons: the planner stays
- * testable without a key, and a stub ignores it entirely.
- */
-export type DomainDecider = (
-  prompt: string,
-  signal: AbortSignal,
-) => Promise<DomainHint | null>;
-
-/**
- * The judged domain, or nothing.
- *
- * Silence on failure, because a judge that is down must not stop a drawing the
- * planner can still make: the section is an assist, and the failure is logged
- * rather than swallowed so a wrong key does not look like a request with no
- * domain.
- */
-async function judgedDomain(
-  prompt: string,
-  signal: AbortSignal,
-  decide: DomainDecider | undefined,
-): Promise<DomainHint | null> {
-  if (!decide || signal.aborted) return null;
-
-  try {
-    return await decide(prompt, signal);
-  } catch (error) {
-    if (process.env.AGENT_DEBUG) {
-      console.error(`[agent] domain hint failed: ${String(error)}`);
+      console.error(`[agent] brief failed: ${String(error)}`);
     }
     return null;
   }
@@ -796,35 +831,32 @@ export function createLlmPlanner(options: {
   model: string;
   transport: ChatTransport;
   /** Absent when TypeSafe is not configured: the planner then chooses alone. */
-  dialect?: DialectDecider;
-  /** Absent when there is no judge: no section is added and nothing changes. */
-  domain?: DomainDecider;
+  brief?: BriefDecider;
 }): Planner {
   return {
     async partition({ prompt, signal, boardInventory }) {
-      // Judged before the request is sent, because both belong in the same
-      // message. A second turn to ask "and which kind?" would cost a round trip
-      // and a chance for the answer to disagree with itself; the two questions
-      // are asked together for the same reason.
-      const [hint, domain] = await Promise.all([
-        dialectHint(prompt, signal, options.dialect),
-        judgedDomain(prompt, signal, options.domain),
-      ]);
+      // Judged before the request is sent, because the judgement belongs in the
+      // same message. A second turn to ask "and which kind?" would cost a round
+      // trip and a chance for the answer to disagree with itself; one question
+      // set is asked for the same reason.
+      const brief = await judgedBrief(prompt, signal, options.brief);
 
-      // The section goes in the system prompt rather than beside the request,
-      // because it changes the vocabulary the answer is written in — boundaries,
-      // shapes, what an arrow carries — and that is a standing instruction rather
+      // The sections go in the system prompt rather than beside the request,
+      // because they change the vocabulary the answer is written in — boundaries,
+      // shapes, what a note may be — and that is a standing instruction rather
       // than something to weigh against the words of one request.
-      const system = domain
-        ? `${SYSTEM_PROMPT}\n\n${domainGuidance(domain.domain)}`
+      const guidance = brief ? briefGuidance(brief) : "";
+      const system = guidance.length > 0
+        ? `${SYSTEM_PROMPT}\n\n${guidance}`
         : SYSTEM_PROMPT;
 
-      // The inventory is appended rather than put in the system prompt: it
-      // changes every turn, and a model that sees it next to the request treats
-      // "the wheel" as a thing in front of it rather than a general concept.
+      // The hints and the inventory are appended rather than put in the system
+      // prompt: they change every turn, and a model that sees them next to the
+      // request treats "the wheel" as a thing in front of it rather than a
+      // general concept.
       const userContent = [
         prompt,
-        hint ? dialectHintText(hint) : null,
+        brief ? briefHintText(brief) : null,
         boardInventory
           ? `Board, one element per line, with a handle:\n${boardInventory}`
           : null,
@@ -886,19 +918,12 @@ export type PlannerSettings = {
   /** Injected by a test; the default reaches the network. */
   transport?: ChatTransport;
   /**
-   * Asked which kind of diagram a request is, before the planner answers.
+   * Asked what a request is for, before the planner answers.
    *
-   * Optional on purpose: without TypeSafe there is no judge, and the planner
-   * then chooses a dialect exactly as it did before this existed.
+   * Optional on purpose: without TypeSafe there is no judgement, and the planner
+   * then chooses a mode exactly as it did before this existed.
    */
-  dialect?: DialectDecider;
-  /**
-   * Asked what vocabulary a request needs, before the planner answers.
-   *
-   * Optional for the same reason as `dialect`: no judge, no section, and the
-   * prompt is byte-for-byte what it was before this existed.
-   */
-  domain?: DomainDecider;
+  brief?: BriefDecider;
 };
 
 /** The one place that decides which planner a turn gets. */
@@ -920,16 +945,14 @@ export function createPlanner(settings: PlannerSettings): Planner {
   return createLlmPlanner({
     model: settings.model,
     transport,
-    dialect: settings.dialect,
-    domain: settings.domain,
+    brief: settings.brief,
   });
 }
 
 export function plannerFromEnv(
   deps: {
     transport?: ChatTransport;
-    dialect?: DialectDecider;
-    domain?: DomainDecider;
+    brief?: BriefDecider;
   } = {},
 ): Planner {
   return createPlanner({
@@ -938,9 +961,8 @@ export function plannerFromEnv(
     apiKey: env.agentLlmApiKey,
     model: env.agentLlmModel,
     transport: deps.transport,
-    // No key, no judge: the hint is only wired when there is something to ask.
-    dialect: deps.dialect ?? (env.typesafeEnabled ? decideDialect : undefined),
-    domain: deps.domain ?? (env.typesafeEnabled ? decideDomain : undefined),
+    // No key, no judgement: the brief is only wired when there is something to ask.
+    brief: deps.brief ?? (env.typesafeEnabled ? decideBrief : undefined),
   });
 }
 
