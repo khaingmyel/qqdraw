@@ -32,6 +32,12 @@ import {
   ElementMotion,
   type ElementBox,
 } from "@/lib/collab/element-motion";
+import {
+  unionBox,
+  type BoardBox,
+  type BoardOverview,
+  type OverviewElement,
+} from "@/lib/board-overview";
 
 /**
  * Canvas surface and default ink, authored for a *light* canvas in both modes:
@@ -65,6 +71,14 @@ export type StageHandle = {
   applyRemoteElements(elements: SceneElement[]): void;
   applyRemoteFiles(files: SceneFile[]): void;
   setCollaborators(collaborators: CollaboratorView[]): void;
+  /**
+   * Feeds the minimap. The listener is called immediately with the current
+   * geometry, then whenever the scene or the viewport changes. Returns an
+   * unsubscribe function.
+   */
+  subscribeOverview(listener: (overview: BoardOverview) => void): () => void;
+  /** Centres the viewport on a scene point (how the minimap navigates). */
+  centerOn(sceneX: number, sceneY: number): void;
 };
 
 export type StageTransport = {
@@ -122,6 +136,12 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   const collaboratorsRef = useRef<CollaboratorView[]>([]);
   const collaboratorsFrameRef = useRef<number | null>(null);
   const collaboratorsTimerRef = useRef<number | null>(null);
+  /** Minimap subscribers. Empty unless a minimap is mounted. */
+  const overviewListenersRef = useRef(
+    new Set<(overview: BoardOverview) => void>(),
+  );
+  const overviewFrameRef = useRef<number | null>(null);
+  const overviewTimerRef = useRef<number | null>(null);
   const loggedCursorsRef = useRef("");
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIdsRef = useRef<string[]>([]);
@@ -267,6 +287,116 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     return motionRef.current;
   }, [paintEased]);
 
+  /**
+   * Reads the geometry the minimap draws: element boxes plus where the viewport
+   * is, both in scene coordinates. Rebuilt per flush rather than cached, because
+   * a board can be thousands of elements and most of the time nobody is looking.
+   */
+  const readOverview = useCallback((): BoardOverview | null => {
+    const api = apiRef.current;
+    if (!api) return null;
+
+    const appState = api.getAppState();
+    const zoom = appState.zoom.value;
+    if (zoom <= 0 || appState.width <= 0 || appState.height <= 0) return null;
+
+    const elements: OverviewElement[] = [];
+    let content: BoardBox | null = null;
+    for (const element of api.getSceneElements()) {
+      if (element.width <= 0 || element.height <= 0) continue;
+      const box: OverviewElement = {
+        id: element.id,
+        x: element.x,
+        y: element.y,
+        width: element.width,
+        height: element.height,
+      };
+      elements.push(box);
+      content = content ? unionBox(content, box) : box;
+    }
+
+    // Inverse of `sceneCoordsToViewportCoords` in the canvas package:
+    // viewport = (scene + scroll) * zoom + offset.
+    const visible: BoardBox = {
+      x: -appState.scrollX - appState.offsetLeft / zoom,
+      y: -appState.scrollY - appState.offsetTop / zoom,
+      width: appState.width / zoom,
+      height: appState.height / zoom,
+    };
+
+    return { elements, content: content ?? visible, visible };
+  }, []);
+
+  const flushOverview = useCallback(() => {
+    if (overviewFrameRef.current !== null) {
+      cancelAnimationFrame(overviewFrameRef.current);
+      overviewFrameRef.current = null;
+    }
+    if (overviewTimerRef.current !== null) {
+      window.clearTimeout(overviewTimerRef.current);
+      overviewTimerRef.current = null;
+    }
+
+    const listeners = overviewListenersRef.current;
+    if (listeners.size === 0) return;
+    const overview = readOverview();
+    if (!overview) return;
+
+    for (const listener of listeners) listener(overview);
+  }, [readOverview]);
+
+  /**
+   * Coalesces overview updates onto a frame, with the same timer fallback as
+   * presence: a hidden tab gets no frames, and a stale minimap is worse than no
+   * minimap.
+   */
+  const scheduleOverview = useCallback(() => {
+    if (overviewListenersRef.current.size === 0) return;
+    if (
+      overviewFrameRef.current !== null ||
+      overviewTimerRef.current !== null
+    ) {
+      return;
+    }
+
+    overviewFrameRef.current = requestAnimationFrame(flushOverview);
+    overviewTimerRef.current = window.setTimeout(
+      flushOverview,
+      FLUSH_FALLBACK_MS,
+    );
+  }, [flushOverview]);
+
+  const subscribeOverview = useCallback(
+    (listener: (overview: BoardOverview) => void) => {
+      overviewListenersRef.current.add(listener);
+      const current = readOverview();
+      if (current) listener(current);
+
+      return () => {
+        overviewListenersRef.current.delete(listener);
+      };
+    },
+    [readOverview],
+  );
+
+  /** Centres the viewport on a scene point: how the minimap navigates. */
+  const centerOn = useCallback((sceneX: number, sceneY: number) => {
+    const api = apiRef.current;
+    if (!api) return;
+
+    const appState = api.getAppState();
+    const zoom = appState.zoom.value;
+    if (zoom <= 0) return;
+
+    api.updateScene({
+      appState: {
+        scrollX: (appState.width / 2 - appState.offsetLeft) / zoom - sceneX,
+        scrollY: (appState.height / 2 - appState.offsetTop) / zoom - sceneY,
+      },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }, []);
+
   const applyRemoteElements = useCallback(
     (incoming: SceneElement[]) => {
       if (incoming.length === 0) return;
@@ -377,8 +507,9 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       });
 
       motion.start();
+      scheduleOverview();
     },
-    [getMotion],
+    [getMotion, scheduleOverview],
   );
 
   const applyRemoteFiles = useCallback((incoming: SceneFile[]) => {
@@ -561,8 +692,12 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         selectedIdsRef.current = selectedIds;
         sendPresenceNow();
       }
+
+      // Local edits and zoom keep the minimap honest. Remote edits go through
+      // `applyRemoteElements`, which does not fire `onChange`.
+      scheduleOverview();
     },
-    [scanLocalChanges, sendPresenceNow],
+    [scanLocalChanges, sendPresenceNow, scheduleOverview],
   );
 
   const handlePointerUpdate = useCallback(
@@ -604,12 +739,16 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       applyRemoteElements,
       applyRemoteFiles,
       setCollaborators,
+      subscribeOverview,
+      centerOn,
     }),
     [
       applyRemoteElements,
       applyRemoteFiles,
       scanLocalChanges,
       setCollaborators,
+      subscribeOverview,
+      centerOn,
     ],
   );
 
@@ -652,11 +791,22 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   }, [flushCollaborators]);
 
   useEffect(() => {
+    const overviewListeners = overviewListenersRef.current;
+
     return () => {
       if (sendTimerRef.current !== null) {
         window.clearTimeout(sendTimerRef.current);
       }
       motionRef.current?.clear();
+      overviewListeners.clear();
+      if (overviewFrameRef.current !== null) {
+        cancelAnimationFrame(overviewFrameRef.current);
+        overviewFrameRef.current = null;
+      }
+      if (overviewTimerRef.current !== null) {
+        window.clearTimeout(overviewTimerRef.current);
+        overviewTimerRef.current = null;
+      }
       clearPendingFlush();
     };
   }, [clearPendingFlush]);
@@ -675,6 +825,8 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         }}
         onChange={handleChange}
         onPointerUpdate={handlePointerUpdate}
+        // Panning and zooming do not fire `onChange`, and the minimap needs both.
+        onScrollChange={scheduleOverview}
       />
     </div>
   );

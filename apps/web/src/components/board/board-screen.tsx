@@ -13,8 +13,10 @@ import { clientApi } from "@/lib/api";
 import type { WelcomeMessage } from "@/lib/collab/connection";
 import { useCollab, type CollabSceneHandlers } from "@/lib/collab/use-collab";
 import { useIdentity } from "@/lib/identity";
+import { useStoredFlag } from "@/lib/preferences";
 import { BoardCanvas } from "./board-canvas";
 import { BoardHeader } from "./board-header";
+import { BoardMinimap } from "./board-minimap";
 import type { CollaboratorView, StageHandle } from "./excalidraw-stage";
 
 type SceneMessage =
@@ -48,6 +50,9 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
 
   const [title, setTitle] = useState(board.title);
   const [hasScene, setHasScene] = useState(false);
+  /** The stage handle, held in state so the minimap can subscribe to it. */
+  const [stage, setStage] = useState<StageHandle | null>(null);
+  const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
 
   const stageRef = useRef<StageHandle | null>(null);
   const queuedRef = useRef<SceneMessage[]>([]);
@@ -142,6 +147,7 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   const handleReady = useCallback(
     (stage: StageHandle) => {
       stageRef.current = stage;
+      setStage(stage);
 
       const queued = queuedRef.current.splice(0);
       for (const message of queued) deliver(stage, message);
@@ -189,6 +195,12 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
 
       <main className="relative min-h-0 flex-1">
         <BoardCanvas transport={transport} onReady={handleReady} />
+
+        <BoardMinimap
+          stage={stage}
+          open={minimapOpen}
+          onToggle={() => setMinimapOpen(!minimapOpen)}
+        />
 
         {!hasScene && collab.status !== "closed" ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">

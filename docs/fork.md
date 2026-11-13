@@ -138,6 +138,13 @@ element is scene state, so its easing is a scene write and lives in the app
 already is. Neither changes the wire format, so `packages/shared` is untouched:
 both sides still see the same packets either way.
 
+The minimap is the counter-example worth knowing: it looks like canvas chrome but
+needs nothing from the fork. `getSceneElements()`, `appState.scrollX/scrollY/zoom`
+and one `updateScene` to pan cover all of it, so it lives in
+`apps/web/src/components/board/board-minimap.tsx`. Before adding a canvas overlay
+to the fork, check whether the imperative API already answers the question —
+keeping it out of the fork is one less thing a merge has to preserve.
+
 ### The brand layer
 
 All canvas visual divergence — icons, palette, chrome — lives in one folder,

@@ -171,6 +171,27 @@ bottom-right; a mono `W × H` pill in `selection`/`surface` 6px below.
 Fixed 260px column, `surface`, 1px left border, sections divided by hairlines,
 labels at 11–12px, values mono. No card-inside-card nesting.
 
+**Minimap**
+
+Floating, bottom-right of the canvas, 8px radius, `glass` +
+`backdrop-filter: blur(10px)`, 1px `border`, `shadowFloating` — the same material
+as the floating toolbar, because both float over the canvas.
+
+- Header row 28px: `Overview` in mono 10px uppercase `textMuted`, and a 20px
+  ghost icon button that hides the panel. It always reads as a _label_, never as
+  a title — a minimap is a tool, not a destination.
+- Map 156×104 with a 2px `card` radius, filled with `canvas` so it reads as a
+  miniature of the surface it stands for, not another card.
+- Elements: `textMuted` at 45 % opacity, no stroke. A viewport outline would fight
+  the real one; a fill at this size reads as "stuff is here", which is all a
+  minimap owes you.
+- Viewport: the only ink — 1.25px `selection` stroke, `selection` fill at 4 %.
+- Toggle below the panel: 28×28 icon button. On: `surfaceActive` + `textPrimary`.
+  Off: `glass` + `textSecondary`, hover `surfaceActive`.
+- The anchor clears Excalidraw's own islands in the bottom corners (zoom and
+  undo/redo on the left, help on the right) rather than sitting on top of them.
+  `presence:check` asserts that, so moving either side breaks loudly.
+
 ---
 
 ## 6. What is deliberately not achromatic
@@ -270,6 +291,14 @@ Theme is switched by setting `data-theme="dark"` on `<html>`; `ThemeProvider`
 (`src/components/theme/theme-provider.tsx`) owns that, persists the choice to
 `localStorage`, and an inline script in `layout.tsx` applies it before first paint
 so there is no flash.
+
+Canvas overlays follow the same split as the rest of the app: components in
+`src/components/board/` draw, `src/lib/` holds anything worth reasoning about on
+its own. The minimap is the current example — `board-minimap.tsx` only draws,
+while `src/lib/board-overview.ts` owns the union/pad/fit/map↔scene maths, and
+`src/lib/preferences.ts` reads per-browser flags through
+`useSyncExternalStore` for the same reason the theme does (the server cannot know
+them, and a default rendered first would flash).
 
 ### Canvas fork (`vendor/excalidraw/packages/excalidraw/qqdraw`)
 

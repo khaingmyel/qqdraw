@@ -694,13 +694,82 @@ const CURSOR_SIGNATURE = `new Promise((resolve) => {
     if (px < minX || px >= minX + size) continue;
     if (py < minY || py >= minY + size) continue;
     count++;
-    hash = Math.imul(hash ^ px, 16777619);
-    hash = Math.imul(hash ^ py, 16777619);
+    // Relative to the anchor: this is a *shape* signature, so a cursor that is
+    // still drifting by a pixel does not look like a different tool.
+    hash = Math.imul(hash ^ (px - minX), 16777619);
+    hash = Math.imul(hash ^ (py - minY), 16777619);
   }
-  resolve({ count, hash: (hash >>> 0).toString(16) });
+  resolve({
+    count,
+    hash: (hash >>> 0).toString(16),
+    at: [Math.round(minX / ratio), Math.round(minY / ratio)],
+  });
 })`;
 
-type CursorSignature = { count: number; hash: string };
+type CursorSignature = { count: number; hash: string; at: [number, number] };
+
+/** Geometry and state of the board minimap, plus the canvas islands it must not cover. */
+const MINIMAP = `(() => {
+  const box = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+  };
+  const map = document.querySelector("[data-minimap-map]");
+  const toggle = document.querySelector("[data-minimap-toggle]");
+  const viewport = document.querySelector("[data-overview-viewport]");
+  const number = (el, name) => (el ? Number(el.getAttribute(name)) : null);
+  return {
+    open: toggle ? toggle.getAttribute("aria-pressed") === "true" : null,
+    elements: document.querySelectorAll("[data-overview-element]").length,
+    viewport: viewport
+      ? {
+          x: number(viewport, "x"),
+          y: number(viewport, "y"),
+          width: number(viewport, "width"),
+          height: number(viewport, "height"),
+        }
+      : null,
+    map: box(map),
+    toggle: box(toggle),
+    /** Resolved paint, so a Tailwind class that never generated is caught. */
+    paint: {
+      element: document.querySelector("[data-overview-element]")
+        ? getComputedStyle(document.querySelector("[data-overview-element]")).fill
+        : null,
+      viewport: viewport ? getComputedStyle(viewport).stroke : null,
+    },
+    islands: [
+      box(document.querySelector(".layer-ui__wrapper__footer-left")),
+      box(document.querySelector(".layer-ui__wrapper__footer-right")),
+      box(document.querySelector(".App-toolbar")),
+    ].filter(Boolean),
+    stored: localStorage.getItem("qqdraw-minimap"),
+  };
+})()`;
+
+type MinimapReport = {
+  open: boolean | null;
+  elements: number;
+  viewport: { x: number; y: number; width: number; height: number } | null;
+  map: { x: number; y: number; width: number; height: number } | null;
+  toggle: { x: number; y: number; width: number; height: number } | null;
+  paint: { element: string | null; viewport: string | null };
+  islands: { x: number; y: number; width: number; height: number }[];
+  stored: string | null;
+};
+
+function overlaps(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
 
 /** What a tab put on, and got off, the collab socket. */
 const WIRE = `(() => {
@@ -994,6 +1063,19 @@ async function main(): Promise<void> {
     );
     console.log("• tab A roster says 1 other");
 
+    // An empty board must still show the minimap: with no elements there is no
+    // scene change to trigger an update, so the first push has to be on mount.
+    const emptyBoard = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+    assert(
+      emptyBoard?.open && emptyBoard.map && emptyBoard.viewport,
+      `a new, empty board should still show the minimap: ${JSON.stringify(emptyBoard)}`,
+    );
+    assert(
+      emptyBoard.elements === 0,
+      `a new board should have no element boxes, got ${emptyBoard.elements}`,
+    );
+    console.log("• minimap renders on an empty board");
+
     // Input only reaches the focused tab, so drive B in front, then hand focus
     // back to A before measuring: A needs the frame loop to paint what it got.
     const before = await tabA.evaluate<Painted | null>(PAINTED);
@@ -1167,7 +1249,7 @@ async function main(): Promise<void> {
         );
         signatures.push({ tool, ...signature });
         console.log(
-          `  ${tool.padEnd(10)} ${signature.count} px  ${signature.hash}`,
+          `  ${tool.padEnd(10)} ${signature.count} px  ${signature.hash}  at ${signature.at.join(",")}`,
         );
       }
 
@@ -1193,6 +1275,117 @@ async function main(): Promise<void> {
           { pointer?: { tool?: string } } | undefined
       )?.pointer?.tool;
       console.log(`• tool on the wire: ${receivedTool}`);
+
+      // 7. the minimap
+      console.log("• minimap:");
+      // Two elements far apart, so the map has a real extent to fit and its
+      // element rectangles have something to correspond to.
+      probe.sendElements([
+        probeRect("map-a", 0, 0, 1),
+        probeRect("map-b", 900, 600, 1),
+      ]);
+      await sleep(500);
+
+      const minimap = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(minimap, "the minimap probe ran");
+      assert(minimap.map, "the minimap did not render a map");
+      assert(minimap.open, "the minimap is open by default");
+      assert(minimap.toggle, "the minimap has no toggle");
+      assert(
+        minimap.elements >= 2,
+        `the minimap drew ${minimap.elements} element boxes for a board with 2 elements`,
+      );
+      assert(minimap.viewport, "the minimap did not draw a viewport rectangle");
+      console.log(
+        `  map ${minimap.map.width}×${minimap.map.height} at ${minimap.map.x},${minimap.map.y} · ${minimap.elements} elements · viewport ${JSON.stringify(minimap.viewport)}`,
+      );
+      console.log(
+        `  paint: elements ${minimap.paint.element} · viewport ${minimap.paint.viewport}`,
+      );
+      // A token-mapped utility that never generated would silently paint black.
+      assert(
+        minimap.paint.element === "rgb(148, 148, 142)",
+        `minimap elements should paint in textMuted, not ${minimap.paint.element}`,
+      );
+      assert(
+        minimap.paint.viewport === "rgb(17, 17, 17)",
+        `the minimap viewport should stroke in selection, not ${minimap.paint.viewport}`,
+      );
+
+      for (const island of minimap.islands) {
+        assert(
+          !overlaps(minimap.map!, island) && !overlaps(minimap.toggle!, island),
+          `the minimap covers a canvas island at ${JSON.stringify(island)}`,
+        );
+      }
+      console.log(
+        `  clears ${minimap.islands.length} canvas island(s) at the canvas corners`,
+      );
+
+      // Clicking up and to the right of the middle must move the viewport that
+      // way. The map re-fits on every change, so this checks direction rather
+      // than an exact pixel.
+      const start = minimap.viewport!;
+      await tabA.click(
+        minimap.map!.x + Math.round(minimap.map!.width * 0.8),
+        minimap.map!.y + Math.round(minimap.map!.height * 0.2),
+      );
+      await sleep(300);
+      const moved = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(moved?.viewport, "the minimap lost its viewport after a click");
+      const dx =
+        moved.viewport.x +
+        moved.viewport.width / 2 -
+        (start.x + start.width / 2);
+      const dy =
+        moved.viewport.y +
+        moved.viewport.height / 2 -
+        (start.y + start.height / 2);
+      console.log(
+        `  clicking up-right moved the viewport ${Math.round(dx)}px right, ${Math.round(dy)}px up`,
+      );
+      assert(
+        dx > 4 && dy < -4,
+        `clicking up-right on the minimap should move the viewport up-right; it moved (${dx}, ${dy})`,
+      );
+
+      // The on/off switch is a preference, and it is remembered.
+      const togglePoint = {
+        x: minimap.toggle!.x + minimap.toggle!.width / 2,
+        y: minimap.toggle!.y + minimap.toggle!.height / 2,
+      };
+      await tabA.click(togglePoint.x, togglePoint.y);
+      await sleep(250);
+      const closed = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(
+        closed && !closed.open && !closed.map,
+        "the toggle did not close the minimap",
+      );
+      assert(
+        closed.stored === "false",
+        `closing the minimap should persist the choice; stored: ${closed.stored}`,
+      );
+
+      // ...and it survives a reload, which is the point of storing it.
+      await tabA.goto(url);
+      await waitForCanvas(tabA);
+      await waitForLive(tabA, "tab A (reloaded)");
+      await sleep(300);
+      const reloaded = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(
+        reloaded && !reloaded.open && !reloaded.map,
+        "the minimap reopened itself after a reload; the preference was not read back",
+      );
+      console.log("  stays closed across a reload");
+
+      await tabA.click(togglePoint.x, togglePoint.y);
+      await sleep(250);
+      const reopened = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(
+        reopened?.open && reopened.map,
+        "the toggle did not reopen the minimap",
+      );
+      console.log("  toggle hides, reopens, and remembers the choice");
     } finally {
       probe.close();
     }
