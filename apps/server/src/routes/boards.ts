@@ -10,6 +10,7 @@ import {
   boardAudience,
   boardForViewer,
   boardOwner,
+  countBoardsOwnedBy,
   createBoard,
   createBoardInvite,
   deleteBoard,
@@ -31,6 +32,7 @@ import { sessionUser } from "../auth/session.ts";
 import { env } from "../env.ts";
 import { sendInviteMail } from "../mail/index.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
+import { getPlatformSettings } from "../platform/settings.ts";
 
 const titleSchema = t.String({
   minLength: 1,
@@ -74,7 +76,26 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         return status(401, { error: "Sign in to create a board" });
       }
 
-      const board = await createBoard(body?.title, user.id, body?.visibility);
+      // Platform policy: an optional per-account cap, and the default visibility
+      // for a board created without an explicit one. Both live in settings so an
+      // operator can change them without a deploy.
+      const settings = await getPlatformSettings();
+
+      if (settings.maxBoardsPerAccount > 0) {
+        const owned = await countBoardsOwnedBy(user.id);
+        if (owned >= settings.maxBoardsPerAccount) {
+          const limit = settings.maxBoardsPerAccount;
+          return status(403, {
+            error: `This platform allows ${limit} board${limit === 1 ? "" : "s"} per account. Delete one to make room.`,
+          });
+        }
+      }
+
+      const board = await createBoard(
+        body?.title,
+        user.id,
+        body?.visibility ?? settings.defaultBoardVisibility,
+      );
       return status(201, board);
     },
     {

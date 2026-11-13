@@ -1,6 +1,8 @@
 export * from "./scene";
 export * from "./protocol";
+export * from "./platform";
 export * from "./auth";
+export * from "./admin";
 export * from "./labels";
 export * from "./agent";
 

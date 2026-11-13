@@ -1,14 +1,23 @@
 import type {
   AccountUser,
   AddMemberResult,
+  AdminBoardListItem,
+  AdminMeResponse,
+  AdminPage,
+  AdminSettingsResponse,
+  AdminStats,
+  AdminUserListItem,
   BoardBan,
   BoardListItem,
   BoardMember,
   BoardMeta,
   BoardVisibility,
+  CreateAdminInput,
   InviteInfo,
   MeResponse,
   PendingInvite,
+  PlatformAdmin,
+  PlatformSettings,
 } from "@qqdraw/shared";
 
 /**
@@ -90,10 +99,31 @@ export async function request<T>(
   return (await response.json()) as T;
 }
 
+/** Query string for the paginated administrator lists. */
+function adminQueryString(options: {
+  query?: string;
+  page?: number;
+  pageSize?: number;
+  visibility?: BoardVisibility;
+}): string {
+  const params = new URLSearchParams();
+  const query = options.query?.trim();
+  if (query) params.set("q", query);
+  if (options.page !== undefined && options.page > 1) {
+    params.set("page", String(options.page));
+  }
+  if (options.pageSize !== undefined) {
+    params.set("pageSize", String(options.pageSize));
+  }
+  if (options.visibility) params.set("visibility", options.visibility);
+
+  const queryString = params.toString();
+  return queryString ? `?${queryString}` : "";
+}
+
 export function createClient(base: string, defaultHeaders?: HeadersInit) {
   const call = <T>(path: string, init?: RequestInit): Promise<T> =>
     request<T>(base, path, init, defaultHeaders);
-
   return {
     async me(): Promise<MeResponse> {
       return call<MeResponse>("/api/auth/me");
@@ -218,6 +248,116 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
         method: "POST",
         body: JSON.stringify({ userId }),
       });
+    },
+
+    // --- Platform administration ---------------------------------------
+    // A separate door (`/api/admin`) with its own cookie; using a board
+    // session here authenticates as nobody, which is the point.
+
+    async adminMe(): Promise<AdminMeResponse> {
+      return call<AdminMeResponse>("/api/admin/auth/me");
+    },
+
+    async adminSignIn(input: {
+      username: string;
+      password: string;
+    }): Promise<{ admin: PlatformAdmin }> {
+      return call<{ admin: PlatformAdmin }>("/api/admin/auth/sign-in", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+
+    async adminSignOut(): Promise<void> {
+      await call<{ ok: true }>("/api/admin/auth/sign-out", { method: "POST" });
+    },
+
+    async adminStats(): Promise<AdminStats> {
+      return call<AdminStats>("/api/admin/stats");
+    },
+
+    async listAdminUsers(options: {
+      query?: string;
+      page?: number;
+      pageSize?: number;
+    } = {}): Promise<AdminPage<AdminUserListItem>> {
+      return call<AdminPage<AdminUserListItem>>(
+        `/api/admin/users${adminQueryString(options)}`,
+      );
+    },
+
+    async deleteAdminUser(id: string): Promise<void> {
+      await call<{ ok: true }>(`/api/admin/users/${id}`, { method: "DELETE" });
+    },
+
+    async listAdminBoards(options: {
+      query?: string;
+      page?: number;
+      pageSize?: number;
+      visibility?: BoardVisibility;
+    } = {}): Promise<AdminPage<AdminBoardListItem>> {
+      return call<AdminPage<AdminBoardListItem>>(
+        `/api/admin/boards${adminQueryString(options)}`,
+      );
+    },
+
+    async setAdminBoardVisibility(
+      id: string,
+      visibility: BoardVisibility,
+    ): Promise<BoardMeta> {
+      return call<BoardMeta>(`/api/admin/boards/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ visibility }),
+      });
+    },
+
+    async deleteAdminBoard(id: string): Promise<void> {
+      await call<{ ok: true }>(`/api/admin/boards/${id}`, { method: "DELETE" });
+    },
+
+    async listAdmins(): Promise<PlatformAdmin[]> {
+      return call<PlatformAdmin[]>("/api/admin/admins");
+    },
+
+    async createAdmin(input: CreateAdminInput): Promise<PlatformAdmin> {
+      return call<PlatformAdmin>("/api/admin/admins", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+
+    async deleteAdmin(id: string): Promise<void> {
+      await call<{ ok: true }>(`/api/admin/admins/${id}`, { method: "DELETE" });
+    },
+
+    async adminSettings(): Promise<AdminSettingsResponse> {
+      return call<AdminSettingsResponse>("/api/admin/settings");
+    },
+
+    async updateAdminSettings(patch: {
+      aiEnabled?: boolean;
+      aiAccess?: "everyone" | "whitelist";
+      defaultBoardVisibility?: BoardVisibility;
+      maxBoardsPerAccount?: number;
+    }): Promise<PlatformSettings> {
+      return call<PlatformSettings>("/api/admin/settings", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+    },
+
+    async addAiWhitelist(email: string): Promise<void> {
+      await call<{ ok: true }>("/api/admin/settings/ai/whitelist", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+    },
+
+    async removeAiWhitelist(userId: string): Promise<void> {
+      await call<{ ok: true }>(
+        `/api/admin/settings/ai/whitelist/${userId}`,
+        { method: "DELETE" },
+      );
     },
   };
 }

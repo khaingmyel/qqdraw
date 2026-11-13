@@ -19,8 +19,8 @@ export default async function BoardPage({ params }: PageProps<"/b/[id]">) {
   // so this is the same 404 a missing id gets — no existence leak.
   if (!board) notFound();
 
-  const { user } = await currentSession();
+  const { user, ai } = await currentSession();
   const canManage = user !== null && board.ownerId === user.id;
 
-  return <BoardScreen board={board} canManage={canManage} />;
+  return <BoardScreen board={board} canManage={canManage} ai={ai} />;
 }

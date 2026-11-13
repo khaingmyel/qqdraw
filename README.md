@@ -62,15 +62,17 @@ DATABASE_URL=postgres://localhost:5432/qqdraw
 
 ---
 
-## Two front doors
+## Front doors
 
-The web app has three routes, and they exist because a board is shareable:
+The web app's routes exist because a board is shareable, and because operating
+the platform is a different job from using it:
 
-| Route     | Who it is for | What it is                                                            |
-| --------- | ------------- | --------------------------------------------------------------------- |
-| `/`       | anyone        | the landing page — public, static, no account needed to read it       |
-| `/boards` | you           | your gallery; signed out, the auth wall                               |
-| `/b/<id>` | link holders  | the board itself; open by link when public, members only when private |
+| Route     | Who it is for   | What it is                                                            |
+| --------- | --------------- | --------------------------------------------------------------------- |
+| `/`       | anyone          | the landing page — public, static, no account needed to read it       |
+| `/boards` | you             | your gallery; signed out, the auth wall                               |
+| `/b/<id>` | link holders    | the board itself; open by link when public, members only when private |
+| `/admin`  | platform admins | every account and board, behind a username and password               |
 
 ### The landing page
 
@@ -116,27 +118,35 @@ path leaves everything visible with nothing attached.
 ```
 apps/
   web/                  Next.js app
-    src/app/            routes: landing (/), boards (/boards), board (/b/[id])
+    src/app/            routes: landing (/), boards (/boards), board (/b/[id]), admin (panel)
     src/components/
       board/            canvas stage, header, presence bar
       gallery/          board grid, create form
       auth/             auth wall, account menu, sign-out
+      admin/            sign in, sidebar, stats, paginated tables, administrators
       landing/          Lenis driver, board mock, the two scroll scenes
     src/lib/
       api.ts            typed client for the Elysia API
       server-api.ts     same client, forwarding the request cookie (RSC)
       session.ts        cached "who am I" for Server Components
+      admin-session.ts  cached "which administrator" for the dashboard
+      admin-data.ts     cached overview counts (sidebar badges + overview)
+      admin-href.ts     dashboard list URLs (filter + page, canonical first page)
+      admin-params.ts   searchParams readers for the section pages
       identity.ts       per-tab identity (sessionStorage) + remembered name
       library-storage.ts  the library palette, remembered per browser
       collab/           WebSocket connection + React hook
   server/               Elysia API + realtime
     src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
     src/auth/           session cookie, hashing, Google OAuth (PKCE)
+    src/admin/          platform-admin auth, seed and dashboard queries
+    src/platform/       platform settings and the agent allow-list (shared reads)
     src/boards/         Drizzle queries
     src/realtime/       rooms (in-memory authority) + `/ws` handler
     src/db/             Drizzle schema and client
     drizzle/            generated SQL migrations
     scripts/smoke.ts    end-to-end API + protocol test
+    scripts/admin-smoke.ts  end-to-end platform-administration test
 packages/
   shared/               protocol types, validation, merge rules — used by both
   canvas/               generated: our fork's build artifact + manifest (do not edit)
@@ -481,6 +491,80 @@ different feature with a different home: a server table plus a message type in
 
 ---
 
+## Platform administration
+
+`/admin` is a separate door from the product's accounts: an administrator signs
+in with a username and password, not Google, and sees every account and board
+rather than a gallery. It is not linked from any public page.
+
+The default administrator is configured in the root `.env`:
+
+```bash
+PLATFORM_ADMIN_USERNAME=admin
+PLATFORM_ADMIN_PASSWORD=change-me-please
+```
+
+The API creates that account on boot, and `bun run admin:seed` does the same on
+demand. It is create-only: a restart never overwrites a password that was
+changed afterwards. Set `PLATFORM_ADMIN_RESET_PASSWORD=1` to force the
+environment password back on the next boot or seed. The two variables are
+required together, the username is case-insensitive, and the password must be
+at least 8 characters.
+
+From the dashboard an administrator can:
+
+- read platform counts on the overview: accounts, boards, the public/private
+  split, members, pending invitations, files, live sessions and administrators;
+- move between **Overview**, **Accounts**, **Boards**, **Administrators** and
+  **Settings** in the sidebar, which carries the live totals;
+- search accounts and delete one, which cascades its boards, files and sessions;
+- search boards by title or owner, filter them public/private, delete one, or flip
+  its visibility (making it private also evicts the live room, as the owner's own
+  toggle does);
+- add and remove other administrators, with the last administrator and the
+  account you are signed in as protected.
+
+**Settings** carries the platform-wide switches, written to a single
+`platform_settings` row (`id = 'global'`):
+
+- **Artificial intelligence** — one global switch. When it is off the agent
+  refuses every ask server-side (the WebSocket `ask` handler answers
+  `ai-disabled`), and the board stops offering the dock. It is authoritative:
+  hiding the dock is only the matching UX, never the enforcement.
+- **Who may use it** — `everyone`, or `whitelist` with an allow-list in
+  `platform_ai_whitelist`. The list is edited by account email, newest first;
+  adding is idempotent and the address must already have an account (it appears
+  after the first sign-in). A signed-in account that is not listed is refused at
+  `ask` (`ai-not-allowed`) and never sees the dock. Guests are told to sign in
+  instead, so the dock stays as the way in.
+- **Default board visibility** — what a newly created board starts as (`public`
+  unless changed). Existing boards keep the visibility they have.
+- **Boards per account** — `0` (the default) means unlimited, so the free product
+  is unchanged; a positive cap refuses new boards with a `403`.
+
+Settings reads are deliberately uncached: flipping the AI switch or removing a
+whitelisted account applies to the next ask, with no restart. Every settings
+route requires an administrator session, and the allow-list endpoints resolve
+the email to a real `users` row rather than trusting a known id.
+
+The two large lists are paginated in SQL, not the browser: 25 rows per page,
+100 maximum per request, with the count taken under the same filter. Search,
+filter and page live in the URL (`?q=…&page=2&visibility=private`), so a view is
+shareable and works without JavaScript. A page past the end — a stale link, or
+the last row on the last page just deleted — redirects to the last real page.
+
+Administrator sessions are a separate table and a separate `HttpOnly` cookie
+(`qqdraw_admin_session`), hashed at rest like user sessions and expiring after
+`PLATFORM_ADMIN_SESSION_TTL_HOURS` (default 12). Passwords are argon2id through
+`Bun.password`. Sign-in failures are throttled in memory per username (8 tries
+per 15 minutes); that limit is per-process, so move it to Redis alongside the
+room bus if the API is ever replicated.
+
+Administrators are not `users` rows, so an admin session can never open a
+gallery and deleting a board account can never delete an administrator.
+
+---
+
 ## Scripts
 
 | Command                  | What it does                                        |
@@ -495,6 +579,8 @@ different feature with a different home: a server table plus a message type in
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
 | `bun run presence:check` | real browser: cursors, follow, minimap, library     |
 | `bun run landing:check`  | real browser: landing layout, Lenis, scroll scenes  |
+| `bun run admin:seed`     | create the env-configured platform administrator    |
+| `bun run admin:smoke`    | boots a scratch API and drives the admin routes     |
 | `bun run db:generate`    | generate a migration after editing the schema       |
 | `bun run db:migrate`     | apply pending migrations                            |
 | `bun run db:studio`      | Drizzle Studio                                      |
@@ -520,25 +606,29 @@ explicitly — `apps/web/next.config.ts`, `apps/server/src/env.ts` and
 Variables already present in the real process environment are never overwritten,
 so deployment/platform env always wins over the file.
 
-| Variable                  | Used by | Default / purpose                                      |
-| ------------------------- | ------- | ------------------------------------------------------ |
-| `DATABASE_URL`            | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
-| `PORT`                    | server  | `3001`                                                 |
-| `WEB_ORIGINS`             | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
-| `ROOM_IDLE_MS`            | server  | `60000` — idle time before a room is evicted           |
-| `SCENE_FLUSH_MS`          | server  | `1500` — snapshot debounce                             |
-| `API_URL`                 | web     | API base for Server Components / Actions               |
-| `NEXT_PUBLIC_API_URL`     | web     | API base for the browser (inlined at build time)       |
-| `NEXT_PUBLIC_WS_URL`      | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
-| `AUTH_DEV_BYPASS`         | server  | `0` — `1` enables the dev sign-in (never in prod)      |
-| `SESSION_TTL_DAYS`        | server  | `30` — fixed session lifetime in days                  |
-| `GOOGLE_CLIENT_ID`        | server  | unset — Google OAuth client; hides the button if empty |
-| `GOOGLE_CLIENT_SECRET`    | server  | unset — must be set with the id, or neither is used    |
-| `GOOGLE_REDIRECT_URI`     | server  | unset — derived from the request; only for proxies     |
-| `WEB_URL`                 | server  | first `WEB_ORIGINS` — where sign-in returns to         |
-| `TYPESAFE_API_KEY`        | server  | unset — the agent's judge; no key means no agent       |
-| `TYPESAFE_MODEL`          | server  | `jev-latest` — pin a version once thresholds are tuned |
-| `TYPESAFE_SYSTEM_ONE_URL` | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint |
+| Variable                           | Used by | Default / purpose                                      |
+| ---------------------------------- | ------- | ------------------------------------------------------ |
+| `DATABASE_URL`                     | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
+| `PORT`                             | server  | `3001`                                                 |
+| `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
+| `ROOM_IDLE_MS`                     | server  | `60000` — idle time before a room is evicted           |
+| `SCENE_FLUSH_MS`                   | server  | `1500` — snapshot debounce                             |
+| `API_URL`                          | web     | API base for Server Components / Actions               |
+| `NEXT_PUBLIC_API_URL`              | web     | API base for the browser (inlined at build time)       |
+| `NEXT_PUBLIC_WS_URL`               | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
+| `AUTH_DEV_BYPASS`                  | server  | `0` — `1` enables the dev sign-in (never in prod)      |
+| `SESSION_TTL_DAYS`                 | server  | `30` — fixed session lifetime in days                  |
+| `GOOGLE_CLIENT_ID`                 | server  | unset — Google OAuth client; hides the button if empty |
+| `GOOGLE_CLIENT_SECRET`             | server  | unset — must be set with the id, or neither is used    |
+| `GOOGLE_REDIRECT_URI`              | server  | unset — derived from the request; only for proxies     |
+| `WEB_URL`                          | server  | first `WEB_ORIGINS` — where sign-in returns to         |
+| `PLATFORM_ADMIN_USERNAME`          | server  | unset — seeds the default admin; set with password     |
+| `PLATFORM_ADMIN_PASSWORD`          | server  | unset — must be set with the username (8+ characters)  |
+| `PLATFORM_ADMIN_RESET_PASSWORD`    | server  | `0` — `1` rewrites the seeded admin's password         |
+| `PLATFORM_ADMIN_SESSION_TTL_HOURS` | server  | `12` — administrator session lifetime                  |
+| `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge; no key means no agent       |
+| `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned |
+| `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint |
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In

@@ -1,10 +1,12 @@
 import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
 import { Elysia } from "elysia";
+import { ensureDefaultAdmin } from "./admin/seed.ts";
 import { sql } from "./db/index.ts";
 import { env } from "./env.ts";
 import { roomRegistry } from "./realtime/rooms.ts";
 import { realtime, startHeartbeat } from "./realtime/ws.ts";
+import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 
@@ -20,6 +22,7 @@ const base = new Elysia()
     }),
   )
   .use(authRoutes)
+  .use(adminRoutes)
   .use(boardRoutes)
   .use(realtime);
 
@@ -47,6 +50,22 @@ async function main() {
     );
     console.error(error);
     process.exit(1);
+  }
+
+  // The default administrator is configured in env, created once, and never
+  // silently overwritten. A failure here (usually: migrations not applied) must
+  // not take the whole API down, so it warns and the dashboard renders its
+  // "not configured" state instead.
+  try {
+    const seeded = await ensureDefaultAdmin();
+    if (seeded.status !== "skipped") {
+      console.log(`  platform admin   ${seeded.username} (${seeded.status})`);
+    }
+  } catch (error) {
+    console.error(
+      "\nCould not seed the platform administrator. Run `bun run db:migrate`, then restart.\n",
+    );
+    console.error(error);
   }
 
   app.listen(env.port);

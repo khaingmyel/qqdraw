@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AiCapability,
   BoardMeta,
   BoardVisibility,
   Peer,
@@ -51,10 +52,13 @@ function deliver(stage: StageHandle, message: SceneMessage): void {
 export function BoardScreen({
   board,
   canManage,
+  ai,
 }: {
   board: BoardMeta;
   /** Owner-only: title and visibility are the owner's call. */
   canManage: boolean;
+  /** What this caller may do with the agent, resolved by the server. */
+  ai: AiCapability;
 }) {
   const router = useRouter();
   const { identity, rename } = useIdentity();
@@ -356,23 +360,30 @@ export function BoardScreen({
         {/*
           Docked opposite the minimap and above Excalidraw's own footer, so the
           two overlays never fight for the same corner.
+
+          The dock is shown while the platform has the agent on, or while a turn
+          is still on screen. A signed-in account outside the allow-list never
+          gets it; the WS handler refuses the turn as well.
         */}
-        <div className="absolute bottom-16 left-3 z-10 flex justify-start">
-          <AgentDock
-            turn={collab.agentTurn}
-            notice={collab.notice}
-            onAsk={(prompt) =>
-              // Where this tab is looking, so the turn is drawn in front of the
-              // person who asked rather than at the scene origin.
-              collab.sendAsk(
-                prompt,
-                stageRef.current?.visibleBounds() ?? undefined,
-              )
-            }
-            onDismissNotice={collab.dismissNotice}
-            onUndo={collab.sendRevert}
-          />
-        </div>
+        {ai.reason !== "not-whitelisted" &&
+        (ai.enabled || collab.agentTurn) ? (
+          <div className="absolute bottom-16 left-3 z-10 flex justify-start">
+            <AgentDock
+              turn={collab.agentTurn}
+              notice={collab.notice}
+              onAsk={(prompt) =>
+                // Where this tab is looking, so the turn is drawn in front of the
+                // person who asked rather than at the scene origin.
+                collab.sendAsk(
+                  prompt,
+                  stageRef.current?.visibleBounds() ?? undefined,
+                )
+              }
+              onDismissNotice={collab.dismissNotice}
+              onUndo={collab.sendRevert}
+            />
+          </div>
+        ) : null}
 
         {!hasScene && collab.status !== "closed" ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
