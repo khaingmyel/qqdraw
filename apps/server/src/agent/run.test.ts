@@ -1,0 +1,298 @@
+import { describe, expect, test } from "bun:test";
+import {
+  readAgentProvenance,
+  type AgentTurn,
+  type SceneElement,
+} from "@qqdraw/shared";
+import { stubPartition } from "./partition";
+import {
+  LocalOrchestrator,
+  roomBoard,
+  type AgentBoard,
+  type Point,
+} from "./run";
+import { Room } from "../realtime/rooms";
+
+/**
+ * The wave, with every pause removed.
+ *
+ * Zero timings and a no-op sleep keep the test about ordering and content, which
+ * is what the orchestrator actually decides; pacing is a property of the
+ * timings, and asserting "it was slow" would only make the suite slow.
+ */
+const FAST = {
+  staggerMs: 0,
+  cursorStepMs: 0,
+  cursorStepPx: 60,
+  settleMs: 0,
+  packWidth: 4_000,
+};
+
+type Recording = {
+  board: AgentBoard;
+  turns: AgentTurn[];
+  batches: { from: string; elements: SceneElement[] }[];
+  seats: string[];
+  unseats: string[];
+  moves: Map<string, number>;
+};
+
+function recordingBoard(): Recording {
+  const turns: AgentTurn[] = [];
+  const batches: { from: string; elements: SceneElement[] }[] = [];
+  const seats: string[] = [];
+  const unseats: string[] = [];
+  const moves = new Map<string, number>();
+
+  const board: AgentBoard = {
+    seat({ id }) {
+      seats.push(id);
+    },
+    move(id: string, _at: Point | null) {
+      moves.set(id, (moves.get(id) ?? 0) + 1);
+    },
+    unseat(id) {
+      unseats.push(id);
+    },
+    add(elements, from) {
+      batches.push({ from, elements });
+    },
+    publish(turn) {
+      turns.push({
+        ...turn,
+        nodes: turn.nodes.map((node) => ({
+          ...node,
+          progress: { ...node.progress },
+        })),
+      });
+    },
+  };
+
+  return { board, turns, batches, seats, unseats, moves };
+}
+
+function orchestrator() {
+  return new LocalOrchestrator({
+    timings: FAST,
+    now: () => 1_700_000_000_000,
+    sleep: async () => {},
+  });
+}
+
+const STUB = { partition: async () => stubPartition("Shopify architecture") };
+
+function run(recorded: Recording, overrides: Record<string, unknown> = {}) {
+  return orchestrator().run({
+    board: recorded.board,
+    planner: STUB,
+    prompt: "the architecture of Shopify",
+    by: "user-alice",
+    requestId: "req-1",
+    ...overrides,
+  });
+}
+
+describe("LocalOrchestrator", () => {
+  test("thinks, partitions, draws, then reports done", async () => {
+    const recorded = recordingBoard();
+    const result = await run(recorded);
+
+    expect(result.state).toBe("done");
+    expect(recorded.turns[0]!.state).toBe("thinking");
+    expect(recorded.turns[1]!.state).toBe("partitioning");
+    expect(recorded.turns.at(-1)!.state).toBe("done");
+    expect(recorded.turns.some((turn) => turn.state === "drawing")).toBe(true);
+  });
+
+  test("publishes a supervisor with one worker per region", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    const last = recorded.turns.at(-1)!;
+    const [lead, ...workers] = last.nodes;
+
+    expect(lead!.parentId).toBeNull();
+    expect(lead!.role).toBe("lead");
+    expect(workers.length).toBe(stubPartition("x").regions.length);
+    expect(workers.every((node) => node.parentId === lead!.id)).toBe(true);
+    expect(workers.every((node) => node.state === "done")).toBe(true);
+    expect(lead!.progress).toEqual({ done: workers.length, total: workers.length });
+  });
+
+  test("reserves every frame before any worker draws", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    const [frames, ...contents] = recorded.batches;
+
+    expect(frames!.elements.length).toBe(stubPartition("x").regions.length);
+    expect(frames!.elements.every((element) => element.type === "frame")).toBe(
+      true,
+    );
+
+    // One batch per worker, and no frame among them: the reservation is already
+    // on the board.
+    expect(contents.length).toBe(frames!.elements.length);
+    for (const batch of contents) {
+      expect(batch.elements.length).toBeGreaterThan(0);
+      expect(batch.elements.some((element) => element.type === "frame")).toBe(
+        false,
+      );
+    }
+  });
+
+  test("keeps each worker's elements inside its own frame", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    const frameIds = recorded.batches[0]!.elements.map(
+      (element) => element.id as string,
+    );
+    const used = new Set<string>();
+
+    for (const batch of recorded.batches.slice(1)) {
+      const owning = new Set(batch.elements.map((element) => element.frameId));
+      expect(owning.size).toBe(1);
+
+      const [frameId] = [...owning];
+      expect(frameIds).toContain(frameId as string);
+      expect(used.has(frameId as string)).toBe(false);
+      used.add(frameId as string);
+    }
+
+    expect(used.size).toBe(frameIds.length);
+  });
+
+  test("stamps provenance on everything, so one region can be reverted alone", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    for (const batch of recorded.batches) {
+      for (const element of batch.elements) {
+        expect(readAgentProvenance(element)).toMatchObject({
+          requestId: "req-1",
+          by: "user-alice",
+        });
+      }
+    }
+  });
+
+  test("seats a cursor for the supervisor and every worker, then clears them", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    expect(recorded.seats).toContain("agent:req-1:lead");
+    for (const region of stubPartition("x").regions) {
+      expect(recorded.seats).toContain(`agent:req-1:${region.role}`);
+    }
+
+    // Nothing is left roaming after the turn.
+    expect([...recorded.unseats].sort()).toEqual([...recorded.seats].sort());
+  });
+
+  test("walks each worker's cursor over rather than teleporting it", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    const steps = stubPartition("x").regions.map(
+      (region) => recorded.moves.get(`agent:req-1:${region.role}`) ?? 0,
+    );
+
+    // Every worker points at where it is working at least once. A region that
+    // already sits under the supervisor has nowhere to travel, so only the far
+    // ones prove the cursor moves in more than one step.
+    expect(steps.every((count) => count >= 1)).toBe(true);
+    expect(Math.max(...steps)).toBeGreaterThan(1);
+  });
+
+  test("stops on abort, and leaves what was drawn alone", async () => {
+    const recorded = recordingBoard();
+    const controller = new AbortController();
+
+    const planner = {
+      partition: async () => {
+        controller.abort();
+        return stubPartition("Shopify");
+      },
+    };
+
+    const result = await run(recorded, { planner, signal: controller.signal });
+
+    expect(result.state).toBe("cancelled");
+    expect(recorded.batches).toHaveLength(0);
+    expect(recorded.seats).toHaveLength(0);
+    expect(recorded.turns.at(-1)!.state).toBe("cancelled");
+  });
+
+  test("reports a planner that throws instead of hanging the turn", async () => {
+    const recorded = recordingBoard();
+    const planner = {
+      partition: async () => {
+        throw new Error("the model refused");
+      },
+    };
+
+    const result = await run(recorded, { planner });
+
+    expect(result.state).toBe("failed");
+    expect(result.reason).toContain("model refused");
+    expect(recorded.turns.at(-1)!.state).toBe("failed");
+  });
+
+  test("refuses a partition it cannot draw, and says why", async () => {
+    const recorded = recordingBoard();
+    const planner = { partition: async () => ({ regions: [] }) };
+
+    const result = await run(recorded, { planner });
+
+    expect(result.state).toBe("failed");
+    expect(result.reason).toContain("regions");
+    expect(recorded.batches).toHaveLength(0);
+  });
+
+  test("carries the request through to every published snapshot", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    for (const turn of recorded.turns) {
+      expect(turn.requestId).toBe("req-1");
+      expect(turn.by).toBe("user-alice");
+    }
+  });
+});
+
+describe("roomBoard", () => {
+  test("seats an agent as a peer with a cursor, then takes it back", () => {
+    const room = new Room("board-1", "Board", { elements: [], files: [] });
+    const board = roomBoard(room);
+
+    board.seat({
+      id: "agent:req-1:lead",
+      userId: "agent:req-1:lead",
+      name: "lead",
+      at: { x: 10, y: 20 },
+    });
+
+    // The roster and the cursor map both know about it, which is what lets a
+    // late joiner see an agent already at work.
+    expect(room.peers()).toContainEqual(
+      expect.objectContaining({ userId: "agent:req-1:lead", kind: "agent" }),
+    );
+    expect(room.presenceSnapshot()["agent:req-1:lead"]?.pointer).toEqual({
+      x: 10,
+      y: 20,
+    });
+
+    board.move("agent:req-1:lead", { x: 30, y: 40 });
+    expect(room.presenceSnapshot()["agent:req-1:lead"]?.pointer).toEqual({
+      x: 30,
+      y: 40,
+    });
+
+    board.unseat("agent:req-1:lead");
+    expect(room.peers()).toHaveLength(0);
+    expect(room.presenceSnapshot()).toEqual({});
+
+    room.dispose();
+  });
+});

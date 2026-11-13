@@ -32,12 +32,29 @@ export type BuildOptions = {
   workerId: string;
   /** The person who asked: provenance a shared board can attribute. */
   by: string;
+  /**
+   * Stable per region, and shared by the supervisor and the worker.
+   *
+   * The frame id derives from it, which is what lets a supervisor reserve a
+   * frame and its worker fill it without either needing the other's id.
+   */
+  regionId?: string;
   /** Top-left of the artifact in scene coordinates. */
   originX: number;
   originY: number;
+  /**
+   * Which half to emit. The supervisor draws frames first — the frame *is* the
+   * reservation — and the worker then draws contents into it.
+   */
+  part?: "all" | "frame" | "contents";
   /** Injected so a test can pin `updated`; defaults to now. */
   now?: number;
 };
+
+/** The frame a region owns. Deterministic from request and region. */
+export function frameIdFor(requestId: string, regionId: string): string {
+  return `${requestId}-frame-${regionId}`;
+}
 
 /** FNV-1a: a stable seed and nonce from an id, so nothing is random. */
 function hash(value: string): number {
@@ -142,31 +159,23 @@ function wrappedLines(label: string, width: number): number {
 
 type Bound = { id: string; type: "arrow" | "text" };
 
-export function buildDiagram(
+/**
+ * The frame a region owns, on its own.
+ *
+ * The supervisor draws every frame before any worker starts, so a person
+ * watching knows where the agents are about to work instead of seeing a diagram
+ * appear in a place they were using.
+ */
+export function buildFrame(
   layout: LaidOutPlan,
   options: BuildOptions,
-): SceneElement[] {
+): SceneElement {
   const now = options.now ?? Date.now();
   const { requestId, workerId, by, originX, originY } = options;
 
-  const prefix = `${requestId}-${workerId}`;
-  const frameId = `${prefix}-frame`;
-  // Under `qqdraw` so it shares a namespace with a person's `label` without
-  // either key disturbing the other.
-  const customData = { qqdraw: { agent: { requestId, workerId, by } } };
-
-  const elements: SceneElement[] = [];
-  const shapes = new Map<string, SceneElement>();
-  const bound = new Map<string, Bound[]>();
-  const bind = (targetId: string, entry: Bound): void => {
-    const list = bound.get(targetId) ?? [];
-    list.push(entry);
-    bound.set(targetId, list);
-  };
-
-  elements.push({
+  return {
     ...element({
-      id: frameId,
+      id: frameIdFor(requestId, options.regionId ?? workerId),
       type: "frame",
       x: originX,
       y: originY,
@@ -174,11 +183,37 @@ export function buildDiagram(
       height: layout.height,
       strokeColor: FRAME_STROKE,
       frameId: null,
-      customData,
+      customData: { qqdraw: { agent: { requestId, workerId, by } } },
       now,
     }),
     name: layout.title,
-  });
+  };
+}
+
+export function buildDiagram(
+  layout: LaidOutPlan,
+  options: BuildOptions,
+): SceneElement[] {
+  const part = options.part ?? "all";
+  if (part === "frame") return [buildFrame(layout, options)];
+
+  const now = options.now ?? Date.now();
+  const { requestId, workerId, by, originX, originY } = options;
+  const frameId = frameIdFor(requestId, options.regionId ?? workerId);
+
+  const prefix = `${requestId}-${workerId}`;
+  // Under `qqdraw` so it shares a namespace with a person's `label` without
+  // either key disturbing the other.
+  const customData = { qqdraw: { agent: { requestId, workerId, by } } };
+
+  const elements: SceneElement[] = part === "all" ? [buildFrame(layout, options)] : [];
+  const shapes = new Map<string, SceneElement>();
+  const bound = new Map<string, Bound[]>();
+  const bind = (targetId: string, entry: Bound): void => {
+    const list = bound.get(targetId) ?? [];
+    list.push(entry);
+    bound.set(targetId, list);
+  };
 
   for (const node of layout.nodes) {
     const shapeId = `${prefix}-n-${node.id}`;

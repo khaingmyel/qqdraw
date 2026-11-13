@@ -4,6 +4,7 @@ import {
   type AgentTurn,
   type Peer,
   type PeerKind,
+  type PointerPosition,
   type PresenceEntry,
   type PresenceState,
   type SceneElement,
@@ -212,6 +213,30 @@ export class Room {
     if (!member) return null;
     member.presence = presence;
     return member;
+  }
+
+  /**
+   * Moves one member's cursor and tells the room.
+   *
+   * Agents are members for exactly this reason: their cursors live in the same
+   * presence map as a person's, so someone joining mid-turn is handed a snapshot
+   * that already has the cursors where they are. A separate agent channel would
+   * have to re-derive that, and would get it wrong after a reconnect.
+   *
+   * Button and selection are reset: an agent points, it does not drag or select.
+   */
+  moveCursor(socketId: string, pointer: PointerPosition | null): boolean {
+    const member = this.members.get(socketId);
+    if (!member) return false;
+
+    member.presence = { pointer, button: "up", selectedElementIds: [] };
+    this.broadcast({
+      t: "presence",
+      socketId,
+      userId: member.userId,
+      ...member.presence,
+    });
+    return true;
   }
 
   /**

@@ -36,6 +36,20 @@ function byType(elements: SceneElement[], type: string): SceneElement[] {
   return elements.filter((element) => element.type === type);
 }
 
+function sampleLayout() {
+  const parsed = parsePlan({
+    title: "Checkout",
+    nodes: [
+      { id: "web", label: "Storefront" },
+      { id: "api", label: "Checkout API" },
+    ],
+    edges: [{ from: "web", to: "api" }],
+  });
+
+  if (!parsed.ok) throw new Error(parsed.error);
+  return layoutPlan(parsed.plan);
+}
+
 function find(elements: SceneElement[], id: string): SceneElement {
   const match = elements.find((element) => element.id === id);
   if (!match) throw new Error(`no element ${id}`);
@@ -159,5 +173,38 @@ describe("buildDiagram", () => {
 
     const ids = new Set(one.map((element) => element.id));
     expect(two.some((element) => ids.has(element.id))).toBe(false);
+  });
+
+  test("can reserve the frame alone, before a worker draws into it", () => {
+    const frames = buildDiagram(sampleLayout(), {
+      ...OPTIONS,
+      part: "frame",
+    });
+
+    expect(frames).toHaveLength(1);
+    expect(frames[0]!.type).toBe("frame");
+  });
+
+  test("draws contents into the frame the supervisor already made", () => {
+    const layout = sampleLayout();
+    const [frame] = buildDiagram(layout, { ...OPTIONS, part: "frame" });
+    const contents = buildDiagram(layout, { ...OPTIONS, part: "contents" });
+
+    expect(contents.length).toBeGreaterThan(0);
+    expect(contents.some((element) => element.type === "frame")).toBe(false);
+    for (const element of contents) {
+      expect(element.frameId).toBe(frame!.id);
+    }
+  });
+
+  test("keeps the frame id stable when the worker's name is different", () => {
+    const layout = sampleLayout();
+    const one = buildDiagram(layout, { ...OPTIONS, regionId: "checkout", workerId: "w1" });
+    const two = buildDiagram(layout, { ...OPTIONS, regionId: "checkout", workerId: "w2" });
+
+    expect(one[0]!.id).toBe(two[0]!.id);
+    expect(one.slice(1).map((element) => element.id)).not.toEqual(
+      two.slice(1).map((element) => element.id),
+    );
   });
 });
