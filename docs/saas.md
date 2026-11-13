@@ -198,15 +198,28 @@ implemented once, in `boardForViewer` in the server's board service:
   flipping a board to private also calls `roomRegistry.evictExcept`, which closes
   the sockets that are no longer allowed (`4403`). Guests who joined while the
   board was public cannot keep drawing until they happen to reconnect.
-- **Inviting is an owner-only member list, by email of an existing account.**
-  `GET/POST/DELETE /api/boards/:id/members` list, add and remove members, and the
-  board header renders the list behind a `Members` button. The invitee must have
-  signed in once: an invitation is a membership row and a guest has no id to hold
-  one. Authorization is checked before the email is looked up, so a member
-  probing addresses gets `403`, not a hint about who has an account. Removing
-  someone also evicts them from the live room. The **emailed token** that removes
-  the "must have signed in" precondition is the next fit on this seam — a route
-  and a mail provider, not a new model.
+- **Adding someone by email does the right thing for that address.**
+  `POST /api/boards/:id/members` grants access immediately when the address
+  already has an account, and otherwise creates an invitation and sends it. A
+  ban is never lifted implicitly: a blocked account gets `409` until the owner
+  unblocks it. Authorization runs before the email lookup, so a member probing
+  addresses gets `403` rather than a hint about who has an account.
+- **An invitation is a link, and a link is a row.** `board_invites` stores a
+  SHA-256 of a 256-bit token, one row per (board, email), so re-inviting replaces
+  the link rather than stacking live ones. `/invite/<token>` shows the board and
+  the address it was sent to; the token alone grants nothing, because accepting
+  requires a session whose email matches. Accepting inserts the membership row
+  and deletes the invite, so a link works once. The owner can revoke a pending
+  invite from the same panel.
+- **Mail is one function wide.** With `RESEND_API_KEY` set it posts to Resend;
+  without it, the link is logged and returned to the owner in the create-invite
+  response (the panel shows it with a copy button). A provider outage returns
+  `delivered: false` and leaves the invitation valid, because the link — not the
+  email — is the credential.
+- **Sign-in returns you where you were going.** `/api/auth/google?next=/invite/x`
+  carries the path in the short-lived OAuth cookie and redirects back to it after
+  the exchange. Only a relative path on this origin is accepted; an absolute URL
+  or `//host` falls back to `/boards`, so the route cannot be an open redirect.
 - **Kick and ban are different acts.** `POST /api/boards/:id/kick` closes the
   person's live sockets and leaves their access alone (`4409`, which the client
   treats as final so the kick is visible rather than instantly undone by a
@@ -291,6 +304,20 @@ create table board_bans (
 );
 
 create index board_bans_user_idx on board_bans (user_id);
+
+-- One live link per (board, email); the token is stored as a hash.
+create table board_invites (
+  id          uuid primary key default gen_random_uuid(),
+  board_id    uuid not null references boards(id) on delete cascade,
+  email       text not null,
+  token_hash  text not null unique,
+  invited_by  uuid references users(id) on delete set null,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null
+);
+
+create unique index board_invites_board_email_idx on board_invites (board_id, email);
+create index board_invites_board_idx on board_invites (board_id);
 ```
 
 Two details that are easy to get wrong and expensive to fix later:

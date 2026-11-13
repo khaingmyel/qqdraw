@@ -50,6 +50,20 @@ function redirectTo(location: string, cookies: string[] = []): Response {
 const sessionCookie = (token: string, maxAge: number): string =>
   serializeCookie(SESSION_COOKIE, token, { maxAge });
 
+/**
+ * Where to land after signing in, restricted to this origin.
+ *
+ * Only a relative path is accepted: an absolute URL, a protocol-relative `//`
+ * or anything else would turn the sign-in route into an open redirect. The
+ * default is the gallery, which is where sign-in led before invitations existed.
+ */
+function safeNext(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "/boards";
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "/boards";
+  if (raw.length > 512) return "/boards";
+  return raw;
+}
+
 export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
   .get(
     "/auth/me",
@@ -79,10 +93,12 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
 
       // The verifier and the state ride in one short-lived cookie. It is
       // HttpOnly and same-site, so a script cannot read it and another origin
-      // cannot cause it to be sent.
+      // cannot cause it to be sent. The return path rides along, encoded, so a
+      // visitor who came from an invitation link lands back on it.
+      const next = safeNext(new URL(request.url).searchParams.get("next"));
       const pending = serializeCookie(
         OAUTH_COOKIE,
-        `${pkce.state}.${pkce.verifier}`,
+        `${pkce.state}.${pkce.verifier}.${Buffer.from(next).toString("base64url")}`,
         { maxAge: OAUTH_TTL_SECONDS },
       );
 
@@ -117,9 +133,14 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
 
       const returnedState = url.searchParams.get("state") ?? "";
       const stored = readCookie(request, OAUTH_COOKIE) ?? "";
-      const separator = stored.indexOf(".");
-      const expectedState = separator > 0 ? stored.slice(0, separator) : "";
-      const verifier = separator > 0 ? stored.slice(separator + 1) : "";
+      // base64url has no dots, so the parts cannot run into one another.
+      const [expectedState = "", verifier = "", encodedNext = ""] =
+        stored.split(".");
+      const next = safeNext(
+        encodedNext === ""
+          ? null
+          : Buffer.from(encodedNext, "base64url").toString(),
+      );
 
       if (
         expectedState === "" ||
@@ -149,7 +170,7 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
           request.headers.get("user-agent"),
         );
 
-        return redirectTo(`${env.webUrl}/boards`, [
+        return redirectTo(`${env.webUrl}${next}`, [
           sessionCookie(session.token, session.maxAge),
           clearCookieHeader(OAUTH_COOKIE),
         ]);

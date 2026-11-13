@@ -79,6 +79,17 @@ export const env = {
   sessionTtlDays: Number(process.env.SESSION_TTL_DAYS ?? 30),
 
   /**
+   * Invitations. Without a provider the invite link is logged instead of sent,
+   * which is what keeps the flow usable in development and in the smoke test —
+   * and why the create-invite response always carries the link back to the
+   * owner, who can pass it on by hand.
+   */
+  inviteTtlDays: Number(process.env.INVITE_TTL_DAYS ?? 7),
+  mailFrom: process.env.MAIL_FROM?.trim() ?? "qqdraw <no-reply@qqdraw.local>",
+  resendApiKey: process.env.RESEND_API_KEY?.trim() ?? "",
+  mailEnabled: (process.env.RESEND_API_KEY?.trim() ?? "") !== "",
+
+  /**
    * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:
    * the routes and the button both disappear when it is false.
    */

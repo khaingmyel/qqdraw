@@ -275,6 +275,41 @@ async function main() {
       "authorize points at the wrong callback",
     );
 
+    // Where to land after signing in rides in the pending cookie, encoded, and
+    // only a relative path survives — anything else would be an open redirect.
+    const withNext = await fetch(`${BASE}/api/auth/google?next=/invite/abc`, {
+      redirect: "manual",
+    });
+    const nextCookie = withNext.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith("qqdraw_oauth="))!;
+    assert(nextCookie, "a return path did not produce a pending cookie");
+    const nextValue = nextCookie.split(";")[0]!.slice("qqdraw_oauth=".length);
+    const nextParts = nextValue.split(".");
+    assert(
+      nextParts.length === 3,
+      `the pending cookie should carry state, verifier and return path: ${nextValue}`,
+    );
+    assert(
+      Buffer.from(nextParts[2]!, "base64url").toString() === "/invite/abc",
+      "the return path was not carried through sign-in",
+    );
+
+    const absoluteNext = await fetch(
+      `${BASE}/api/auth/google?next=https://evil.test/`,
+      { redirect: "manual" },
+    );
+    const absoluteValue = absoluteNext.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith("qqdraw_oauth="))!
+      .split(";")[0]!
+      .slice("qqdraw_oauth=".length);
+    assert(
+      Buffer.from(absoluteValue.split(".")[2]!, "base64url").toString() ===
+        "/boards",
+      "an absolute return path was not dropped",
+    );
+
     // A callback carrying someone else's state must not sign anybody in, and
     // must not leave the pending cookie behind.
     const tampered = await fetch(
@@ -496,9 +531,9 @@ async function main() {
       "the owner always sees their own board",
     );
 
-    // An invitation is a membership row, and the owner creates it by email. The
-    // invitee must have signed in once — a guest has no id to hold a row — so
-    // this is the whole manual flow until the emailed token lands.
+    // Adding by email does one of two things: grants access when the address
+    // already has an account, or sends a link when it does not. Both end up as a
+    // row in `board_members`, which is the only access rule.
     const invited = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
       method: "POST",
       headers: {
@@ -508,23 +543,163 @@ async function main() {
       body: JSON.stringify({ email: "Bob@Smoke.test" }),
     });
     assert(invited.status === 201, `invite returned ${invited.status}`);
-    const invitedMember = (await invited.json()) as { userId: string };
+    const invitedResult = (await invited.json()) as {
+      status: string;
+      member?: { userId: string };
+    };
     assert(
-      invitedMember.userId === bobAccount.user.id,
+      invitedResult.status === "member",
+      "an existing account joins at once",
+    );
+    assert(
+      invitedResult.member?.userId === bobAccount.user.id,
       "the invitation resolves the email to the right account",
     );
 
-    const unknownInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+    // An unknown address gets a link. With no mail provider configured the
+    // response carries it, which is what keeps this testable — and lets the
+    // owner pass it on by hand.
+    const pendingInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         cookie: aliceAccount.cookie,
       },
-      body: JSON.stringify({ email: "nobody@smoke.test" }),
+      body: JSON.stringify({ email: "Newcomer@Smoke.test" }),
     });
     assert(
-      unknownInvite.status === 404,
-      `inviting an unknown email returned ${unknownInvite.status}`,
+      pendingInvite.status === 201,
+      `pending invite returned ${pendingInvite.status}`,
+    );
+    const pendingResult = (await pendingInvite.json()) as {
+      status: string;
+      email: string;
+      url: string;
+      delivered: boolean;
+    };
+    assert(
+      pendingResult.status === "invited",
+      `expected a pending invite, got ${pendingResult.status}`,
+    );
+    assert(
+      pendingResult.email === "newcomer@smoke.test",
+      `the address was not normalised: ${pendingResult.email}`,
+    );
+    assert(
+      pendingResult.delivered === false,
+      "no mail provider is configured in this run",
+    );
+
+    const inviteToken = pendingResult.url.split("/").pop()!;
+    assert(inviteToken.length > 20, "the invite link carries a token");
+
+    // The link resolves without a session; accepting does not.
+    const inviteInfo = await fetch(`${BASE}/api/invites/${inviteToken}`);
+    assert(
+      inviteInfo.status === 200,
+      `the invite lookup returned ${inviteInfo.status}`,
+    );
+    const inviteBody = (await inviteInfo.json()) as {
+      email: string;
+      boardTitle: string;
+    };
+    assert(
+      inviteBody.email === "newcomer@smoke.test",
+      "the invite names the address it was sent to",
+    );
+    assert(
+      inviteBody.boardTitle === "Visibility board",
+      "the invite names the board",
+    );
+
+    const acceptAnon = await fetch(`${BASE}/api/invites/${inviteToken}/accept`, {
+      method: "POST",
+    });
+    assert(
+      acceptAnon.status === 401,
+      `an anonymous accept returned ${acceptAnon.status}`,
+    );
+
+    const acceptWrong = await fetch(
+      `${BASE}/api/invites/${inviteToken}/accept`,
+      { method: "POST", headers: { cookie: aliceAccount.cookie } },
+    );
+    assert(
+      acceptWrong.status === 403,
+      `accepting as the wrong account returned ${acceptWrong.status}`,
+    );
+
+    // The invitee signs in for the first time — which is the whole point of the
+    // emailed link: it no longer requires an existing account.
+    const newcomer = await signIn("newcomer@smoke.test", "Newcomer");
+    const acceptRight = await fetch(
+      `${BASE}/api/invites/${inviteToken}/accept`,
+      { method: "POST", headers: { cookie: newcomer.cookie } },
+    );
+    assert(
+      acceptRight.status === 200,
+      `accepting returned ${acceptRight.status}`,
+    );
+    const acceptedBody = (await acceptRight.json()) as { boardId: string };
+    assert(
+      acceptedBody.boardId === scopeId,
+      "accepting lands on the board it names",
+    );
+
+    const newcomerRead = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: newcomer.cookie },
+    });
+    assert(
+      newcomerRead.status === 200,
+      `an accepted invitee may open the board (${newcomerRead.status})`,
+    );
+
+    const usedInvite = await fetch(`${BASE}/api/invites/${inviteToken}`);
+    assert(
+      usedInvite.status === 404,
+      `a used invite still resolved (${usedInvite.status})`,
+    );
+
+    // Revoking is the owner's way out of a link they regret sending.
+    const ghostInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ email: "ghost@smoke.test" }),
+    });
+    assert(
+      ghostInvite.status === 201,
+      `ghost invite returned ${ghostInvite.status}`,
+    );
+    const ghostToken = ((await ghostInvite.json()) as { url: string }).url
+      .split("/")
+      .pop()!;
+
+    const pendingList = await fetch(`${BASE}/api/boards/${scopeId}/invites`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    assert(pendingList.status === 200, "the owner reads pending invitations");
+    const pendingRows = (await pendingList.json()) as {
+      id: string;
+      email: string;
+    }[];
+    const ghostRow = pendingRows.find((row) => row.email === "ghost@smoke.test");
+    assert(ghostRow, "the pending invitation is listed for the owner");
+
+    const revoked = await fetch(
+      `${BASE}/api/boards/${scopeId}/invites/${ghostRow.id}`,
+      { method: "DELETE", headers: { cookie: aliceAccount.cookie } },
+    );
+    assert(revoked.status === 200, `revoking returned ${revoked.status}`);
+    const afterRevoke = await fetch(`${BASE}/api/invites/${ghostToken}`);
+    assert(
+      afterRevoke.status === 404,
+      `a revoked invite still resolved (${afterRevoke.status})`,
+    );
+    console.log(
+      "• Invitations OK: emailed token, one use, owner-revocable",
     );
 
     const selfInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
@@ -831,6 +1006,32 @@ async function main() {
       "the member list includes the owner",
     );
 
+    const blockers = await fetch(`${BASE}/api/boards/${scopeId}/bans`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    assert(blockers.status === 200, "the owner reads the blocked accounts");
+    const blockedRows = (await blockers.json()) as { userId: string }[];
+    assert(
+      blockedRows.some((row) => row.userId === bobAccount.user.id),
+      "the blocked account is listed",
+    );
+
+    const unblocked = await fetch(
+      `${BASE}/api/boards/${scopeId}/bans/${bobAccount.user.id}`,
+      { method: "DELETE", headers: { cookie: aliceAccount.cookie } },
+    );
+    assert(unblocked.status === 200, `unblock returned ${unblocked.status}`);
+
+    // Lifting a block restores the link on a public board; it does not re-grant
+    // a private one, where the owner has to invite them again.
+    const afterUnban = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      afterUnban.status === 200,
+      `a lifted block still hid the board (${afterUnban.status})`,
+    );
+
     console.log(
       "• Administration OK: kick is temporary, ban survives the public link",
     );
@@ -1117,7 +1318,11 @@ async function main() {
     for (const socket of sockets) socket.close();
     // Deleting the accounts cascades their sessions and boards, so a failed run
     // cannot leave smoke data (or a half-deleted board) behind.
-    for (const email of ["alice@smoke.test", "bob@smoke.test"]) {
+    for (const email of [
+      "alice@smoke.test",
+      "bob@smoke.test",
+      "newcomer@smoke.test",
+    ]) {
       await sql`delete from users where email = ${email}`.catch(() => {});
     }
     await sql.end({ timeout: 3 });
