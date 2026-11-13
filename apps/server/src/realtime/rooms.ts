@@ -1,7 +1,11 @@
 import {
+  MAX_CHAT_HISTORY,
+  MAX_COMMENTS_PER_BOARD,
   mergeElements,
   sortByFractionalIndex,
   type AgentTurn,
+  type BoardComment,
+  type ChatMessage,
   type Peer,
   type PeerKind,
   type PointerPosition,
@@ -13,6 +17,7 @@ import {
 } from "@qqdraw/shared";
 import {
   getBoard,
+  loadAnnotations,
   loadScene,
   reconcileBoardFiles,
   saveFiles,
@@ -89,6 +94,25 @@ export class Room {
   private readonly fileGraceMs: number;
   private readonly members = new Map<string, Member>();
 
+  /**
+   * Comments and chat, kept live alongside the scene.
+   *
+   * Like elements, they live here so a late join is handed a complete board
+   * instead of replaying a stream, and so two people writing at once converge on
+   * one order. Unlike the scene they are small and low-frequency, so they are
+   * persisted the moment they change rather than on the scene's debounce.
+   */
+  private readonly comments = new Map<string, BoardComment>();
+  private readonly chat: ChatMessage[] = [];
+  /**
+   * Whether older chat exists than this room holds.
+   *
+   * The window is bounded, Postgres is not, so this is what tells the panel it
+   * can scroll further back. It is never unset: lines are only ever appended, so
+   * once something older exists it keeps existing.
+   */
+  private chatHasOlder = false;
+
   private dirty = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushInFlight: Promise<void> | null = null;
@@ -110,6 +134,9 @@ export class Room {
       elements: SceneElement[];
       files: SceneFile[];
       fileSizes?: Record<string, number>;
+      comments?: BoardComment[];
+      chat?: ChatMessage[];
+      chatHasOlder?: boolean;
     },
     options: {
       maxFileBytes?: number;
@@ -141,6 +168,15 @@ export class Room {
       // Stored files are old by definition.
       this.fileReceivedAt.set(file.id, 0);
     }
+    for (const comment of scene.comments ?? []) {
+      this.comments.set(comment.id, comment);
+    }
+    // Chat is already capped by the load query; trim again so a caller passing a
+    // larger array cannot grow the room past its bound.
+    const window = (scene.chat ?? []).slice(-MAX_CHAT_HISTORY);
+    this.chat.push(...window);
+    this.chatHasOlder =
+      scene.chatHasOlder === true || window.length < (scene.chat ?? []).length;
   }
 
   get isEmpty(): boolean {
@@ -450,6 +486,79 @@ export class Room {
   }
 
   /**
+   * Pins a comment, or a reply to one.
+   *
+   * Refuses an id the board already holds: ids are the client's, so an
+   * "already here" answer must never turn into an overwrite of somebody else's
+   * note. The cap bounds growth, and takes replies into account the same way it
+   * takes roots, because they cost the same to store and to send.
+   */
+  addComment(comment: BoardComment): "ok" | "duplicate" | "full" {
+    if (this.comments.has(comment.id)) return "duplicate";
+    if (this.comments.size >= MAX_COMMENTS_PER_BOARD) return "full";
+    this.comments.set(comment.id, comment);
+    return "ok";
+  }
+
+  getComment(id: string): BoardComment | undefined {
+    return this.comments.get(id);
+  }
+
+  /** Resolves or reopens a thread. Returns the root, for the broadcast. */
+  resolveComment(id: string, resolved: boolean): BoardComment | null {
+    const comment = this.comments.get(id);
+    if (!comment) return null;
+    comment.resolved = resolved;
+    return comment;
+  }
+
+  /**
+   * Removes a comment and, when it is a root, its replies with it.
+   *
+   * Returns every id that left, so the broadcast is one message rather than one
+   * per row. A reply has no replies of its own; deleting one leaves the thread.
+   */
+  deleteComment(id: string): string[] {
+    const removed = [id];
+    for (const comment of this.comments.values()) {
+      if (comment.parentId === id) removed.push(comment.id);
+    }
+    for (const each of removed) this.comments.delete(each);
+    return removed;
+  }
+
+  /** Oldest first, so a thread and the chat both read in writing order. */
+  get commentList(): BoardComment[] {
+    return [...this.comments.values()].sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    );
+  }
+
+  get chatList(): ChatMessage[] {
+    return [...this.chat];
+  }
+
+  get hasOlderChat(): boolean {
+    return this.chatHasOlder;
+  }
+
+  /**
+   * Appends a chat line and keeps the log at its bound.
+   *
+   * A repeated id is ignored rather than appended twice: a reconnect that
+   * resends what it already sent must not duplicate it for everyone else.
+   */
+  addChat(message: ChatMessage): boolean {
+    if (this.chat.some((existing) => existing.id === message.id)) return false;
+    this.chat.push(message);
+    if (this.chat.length > MAX_CHAT_HISTORY) {
+      this.chat.splice(0, this.chat.length - MAX_CHAT_HISTORY);
+      this.chatHasOlder = true;
+    }
+    return true;
+  }
+
+  /**
    * Coalesces bursts of edits into a single snapshot write.
    */
   scheduleFlush(): void {
@@ -533,7 +642,9 @@ export class RoomRegistry {
     const scene = await loadScene(boardId);
     if (!scene) return null;
 
-    const room = new Room(boardId, board.title, scene);
+    const annotations = await loadAnnotations(boardId);
+
+    const room = new Room(boardId, board.title, { ...scene, ...annotations });
     this.rooms.set(boardId, room);
     return room;
   }

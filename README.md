@@ -405,6 +405,44 @@ survives a reload.
 
 ---
 
+## Comments and chat
+
+Two ways to talk on a board, because they answer different questions.
+**Comments** are pins on the canvas, the way Figma comments are: leave one on the
+thing you mean, and it stays there while the board is panned and zoomed.
+**Chat** is board-wide, for the things that are not about a shape.
+
+A comment stores its **scene** position, not a screen position, so the pin is
+attached to the drawing rather than to a viewport. The overlay reads the stage's
+public viewport (`scrollX/scrollY/zoom/offset`) through
+`subscribeViewport` and projects each pin into the same pixels Excalidraw draws
+in, so it cannot drift from the canvas. Clicking a pin opens its thread; a reply
+is a row with a `parent_id`, so a thread is one flat list and resolving it is a
+property of the root. Resolved threads stay on the board, dimmed, so dealt-with
+work is still readable.
+
+Both are durable. The room holds them in memory for `welcome` and writes each
+one through the moment it changes (`board_comments`, `board_chat_messages`), so a
+late join reads the back-log instead of watching it restart. The wire adds
+`comment`, `comment-resolve`, `comment-delete`, `chat` from the client and
+`comment`, `comments-deleted`, `chat` from the server; bodies are normalised and
+length-capped at the protocol layer, and the server stamps the author (the
+connection, never the frame) and the time. Only the author or the board's owner
+may delete a comment.
+
+Chat is written through without a retention window, so a board worked on for
+weeks has more lines than one `welcome` should carry. The room therefore holds
+the newest `MAX_CHAT_HISTORY` (300) lines and says `chatHasOlder` when Postgres
+has more; the panel then asks for pages with `chat-history`, carrying the oldest
+line it holds as a cursor (`createdAt` _and_ `id` — a busy board can write twice
+in a millisecond). Pages are 50 lines, read **keyset**, not by offset: the
+conversation keeps growing while it is being read, and an offset would shift
+under the reader and repeat or skip a line. That makes the history exactly as
+long as the rows in the table; prune the table if a board should stop keeping
+its old talk.
+
+---
+
 ## Canvas background
 
 The hamburger menu's **Canvas grid** control, directly under **Canvas

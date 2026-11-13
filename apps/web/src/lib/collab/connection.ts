@@ -1,6 +1,9 @@
 "use client";
 
 import type {
+  BoardComment,
+  ChatCursor,
+  ChatMessage,
   ClientMessage,
   FollowAction,
   JoinRequest,
@@ -31,8 +34,16 @@ export type CollabHandlers = {
   onViewport(message: Extract<ServerMessage, { t: "viewport" }>): void;
   /** The whole supervision tree, whenever a stage or a count changes. */
   onAgent(turn: Extract<ServerMessage, { t: "agent" }>): void;
-  /** A refusal the person can act on: too long, still busy, not signed in. */
+  /** A refused action worth showing: too long, still busy, not signed in. */
   onError?(message: { code: string; message: string }): void;
+  /** A comment was added or a thread was resolved. Idempotent by id. */
+  onComment?(comment: BoardComment): void;
+  /** Comments that are gone, thread and replies in one message. */
+  onCommentsDeleted?(ids: string[]): void;
+  /** A chat line. */
+  onChat?(message: ChatMessage): void;
+  /** A page of older chat, oldest-first, and whether more survives behind it. */
+  onChatHistory?(messages: ChatMessage[], hasMore: boolean): void;
   /** The socket closed; `code` says why, which the chrome renders. */
   onClosed?(code: number): void;
   /**
@@ -192,6 +203,35 @@ export class CollabConnection {
     this.send({ t: "revert", requestId });
   }
 
+  /** Pins a comment, or answers one when `parentId` is set. */
+  sendComment(input: {
+    id: string;
+    parentId: string | null;
+    x: number;
+    y: number;
+    body: string;
+  }): void {
+    this.send({ t: "comment", ...input });
+  }
+
+  sendResolveComment(id: string, resolved: boolean): void {
+    this.send({ t: "comment-resolve", id, resolved });
+  }
+
+  deleteComment(id: string): void {
+    this.send({ t: "comment-delete", id });
+  }
+
+  /** A chat line. The id is the client's, so a retry cannot duplicate it. */
+  sendChat(id: string, body: string): void {
+    this.send({ t: "chat", id, body });
+  }
+
+  /** Asks for chat older than `before`; `null` asks for the newest page. */
+  requestChatHistory(before: ChatCursor | null): void {
+    this.send({ t: "chat-history", before });
+  }
+
   /**
    * Admitting a guest. Only the board's owner may send these; the server checks
    * the account rather than trusting the button.
@@ -287,6 +327,22 @@ export class CollabConnection {
       }
       case "agent": {
         this.handlers.onAgent(message);
+        break;
+      }
+      case "comment": {
+        this.handlers.onComment?.(message.comment);
+        break;
+      }
+      case "comments-deleted": {
+        this.handlers.onCommentsDeleted?.(message.ids);
+        break;
+      }
+      case "chat": {
+        this.handlers.onChat?.(message.message);
+        break;
+      }
+      case "chat-history": {
+        this.handlers.onChatHistory?.(message.messages, message.hasMore);
         break;
       }
       case "join-pending": {

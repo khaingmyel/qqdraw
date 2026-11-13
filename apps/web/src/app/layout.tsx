@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
-import "@excalidraw/excalidraw/index.css";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 

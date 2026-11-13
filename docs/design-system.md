@@ -208,10 +208,27 @@ as the floating toolbar, because both float over the canvas.
   28px grid (`board-help-button.tsx`). Excalidraw's own help island is hidden, so
   the bottom-right corner is the app's end to end; the sheet itself stays the
   fork's (there is no second shortcut list to maintain) and is themed in
-  `globals.css`.
+  `apps/web/src/app/b/[id]/canvas.css`.
 - The cluster clears Excalidraw's zoom and undo/redo island in the bottom-left
   rather than sitting on top of it. `presence:check` asserts that, so moving
   either side breaks loudly.
+
+**Zoom and history**
+
+The other end of the canvas chrome is the fork's zoom and undo/redo footer, drawn
+with the same rules as the tool bar rather than upstream's: two `glass` islands,
+8px radius, one hairline, `shadowFloating`, cells on the 28px control grid at the
+4px control radius. They stay two islands because zoom changes the view and undo
+changes the document; a 6px gap separates the concerns and 2px gutters separate
+the cells, so the grouping reads without a divider.
+
+- The level is a **value**, so it is mono 11px tabular — the same treatment the
+  inspector gives opacity and the scrub fields give their numbers.
+- Cells are quiet at rest and take `surfaceActive` on hover, like the minimap
+  toggle. Undo and redo fade to `textMuted` when the history has nothing left,
+  never to upstream's blue-grey.
+- Both islands sit on the canvas's 12px inset, so the bottom-left and bottom-right
+  chrome share a baseline instead of 16px against 12px.
 
 **Waiting at the door**
 
@@ -379,11 +396,15 @@ while `src/lib/board-overview.ts` owns the union/pad/fit/map↔scene maths, and
 them, and a default rendered first would flash).
 
 Canvas _chrome_ is themed in two places, deliberately. The fork's token map
-supplies the canvas variables and the tool island; `globals.css` restyles the
-surfaces the fork composes out of its own components — the properties panel, the
-colour palette, the help sheet. The fork is a separate repository, so anything
-expressible as an override stays on this side of the line, and `globals.css`
-always goes one class deeper than upstream rather than editing it.
+supplies the canvas variables and the tool island; `apps/web/src/app/b/[id]/canvas.css`
+restyles the surfaces the fork composes out of its own components — the
+properties panel, the colour palette, the help sheet. It is imported only by the
+board route, right after the fork's `index.css`, so the ~140 KB canvas stylesheet
+never ships to the landing page, the gallery or the admin. The fork is a separate
+repository, so anything expressible as an override stays on this side of the
+line, and that file always goes one class deeper than upstream rather than
+editing it. Page-level rules follow the same rule: `src/app/landing.css` is
+imported only by the landing route.
 
 ### Canvas fork (`vendor/excalidraw/packages/excalidraw/qqdraw`)
 
@@ -425,18 +446,18 @@ The reference shell above is the vocabulary; qqdraw applies it to the surfaces i
 actually has. Nothing here re-implements the canvas — Excalidraw owns that — so
 the mapping is explicit:
 
-| System element               | qqdraw surface                                                                             |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.                    |
-| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.             |
-| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                          |
-| Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall.   |
-| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.       |
-| Inspector column             | The canvas properties panel (`App-menu__left`), restyled in `globals.css` — see §5.        |
-| Help dialog                  | Excalidraw's shortcut sheet, opened from `board-help-button.tsx`, themed in `globals.css`. |
-| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                  |
-| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                       |
-| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                                    |
+| System element               | qqdraw surface                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.                   |
+| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.            |
+| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                         |
+| Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall.  |
+| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.      |
+| Inspector column             | The canvas properties panel (`App-menu__left`), restyled in `canvas.css` — see §5.        |
+| Help dialog                  | Excalidraw's shortcut sheet, opened from `board-help-button.tsx`, themed in `canvas.css`. |
+| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                 |
+| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                      |
+| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                                   |
 
 Things the reference mockup has that qqdraw deliberately does **not** rebuild:
 its own canvas engine, its own layer list, and its own zoom HUD. Excalidraw

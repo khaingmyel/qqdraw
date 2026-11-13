@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -225,6 +226,76 @@ export const boardFiles = pgTable(
 );
 
 /**
+ * Comments pinned to the canvas, and their replies.
+ *
+ * One table for both: a reply is a row with a `parent_id`, so loading a board is
+ * one ordered read and a thread needs no second query. Positions are scene
+ * coordinates (double precision, because a zoomed-in pin can land on a
+ * fractional unit), and `resolved` is only meaningful on a root — resolving is a
+ * property of the thread, and a reply is resolved with the thread it belongs to.
+ *
+ * The author is denormalised into three columns rather than joined from
+ * `users`: a comment outlives the session that wrote it, and a guest has no row
+ * to join. `id` is the client's, which makes a retried create idempotent.
+ */
+export const boardComments = pgTable(
+  "board_comments",
+  {
+    id: text("id").notNull(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    parentId: text("parent_id"),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+    body: text("body").notNull(),
+    authorId: text("author_id").notNull(),
+    authorName: text("author_name").notNull(),
+    authorKind: text("author_kind", { enum: ["human", "agent"] })
+      .notNull()
+      .default("human"),
+    resolved: boolean("resolved").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.boardId, table.id] }),
+    index("board_comments_board_created_idx").on(table.boardId, table.createdAt),
+  ],
+);
+
+/**
+ * The board's chat log.
+ *
+ * Durable, so a late join can read what was said before they arrived; bounded by
+ * the room (and by the load query) so a long-lived board cannot grow it forever.
+ * Same denormalised author as comments, for the same reason.
+ */
+export const boardChatMessages = pgTable(
+  "board_chat_messages",
+  {
+    id: text("id").notNull(),
+    boardId: uuid("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    authorId: text("author_id").notNull(),
+    authorName: text("author_name").notNull(),
+    authorKind: text("author_kind", { enum: ["human", "agent"] })
+      .notNull()
+      .default("human"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.boardId, table.id] }),
+    index("board_chat_board_created_idx").on(table.boardId, table.createdAt),
+  ],
+);
+
+/**
  * Platform administrators.
  *
  * Deliberately a separate identity from `users`: an administrator signs in with
@@ -346,6 +417,8 @@ export type BoardFileRow = typeof boardFiles.$inferSelect;
 export type BoardMemberRow = typeof boardMembers.$inferSelect;
 export type BoardBanRow = typeof boardBans.$inferSelect;
 export type BoardInviteRow = typeof boardInvites.$inferSelect;
+export type BoardCommentRow = typeof boardComments.$inferSelect;
+export type BoardChatMessageRow = typeof boardChatMessages.$inferSelect;
 export type PlatformAdminRow = typeof platformAdmins.$inferSelect;
 export type PlatformAdminSessionRow =
   typeof platformAdminSessions.$inferSelect;

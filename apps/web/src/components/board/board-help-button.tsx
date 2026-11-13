@@ -3,7 +3,7 @@
 /**
  * The shortcut sheet's trigger, in the app's bottom-right cluster.
  *
- * Excalidraw's own help island is hidden (`globals.css`) because it sat in the
+ * Excalidraw's own help island is hidden (`canvas.css`) because it sat in the
  * fork's footer on a different size and radius than the app's controls. Its
  * dialog is still the sheet worth opening — it is themed to the design system
  * there too — so this button forwards a click to that hidden trigger rather

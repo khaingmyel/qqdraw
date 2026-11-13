@@ -6,6 +6,18 @@ export const MAX_ELEMENTS_PER_MESSAGE = 5000;
 export const MAX_FILES_PER_MESSAGE = 16;
 export const MAX_SELECTED_IDS = 1000;
 /**
+ * How long one comment or one chat line may be, in characters.
+ *
+ * A comment is a note pinned to the board, not a document: past this it is a
+ * conversation that belongs in chat. Counted after the body is normalised, so
+ * whitespace a client chose to send does not spend the budget.
+ */
+export const MAX_ANNOTATION_BODY_LENGTH = 2000;
+/** Bound on a board's stored comment threads, replies included. */
+export const MAX_COMMENTS_PER_BOARD = 2000;
+/** How much chat a board keeps, and how much a late join is handed. */
+export const MAX_CHAT_HISTORY = 300;
+/**
  * Generous bound for a viewport in scene coordinates. Large enough for any
  * board a person could actually navigate, small enough that a hostile client
  * cannot make everyone else's canvas jump to 1e300.
@@ -335,6 +347,58 @@ export type JoinRequest = {
   requestedAt: number;
 };
 
+/**
+ * Who wrote a comment or a chat line.
+ *
+ * Captured with the message rather than joined from the roster when it is read:
+ * a board outlives the session that wrote on it, and a guest has no account row
+ * to join against. `authorKind` is decided by the server, so an agent's words
+ * are never mistaken for a person's.
+ */
+export type AnnotationAuthor = {
+  authorId: string;
+  authorName: string;
+  authorKind: PeerKind;
+};
+
+/**
+ * A comment pinned to a point on the canvas, the way a Figma comment is.
+ *
+ * `x` and `y` are **scene** coordinates, not screen: a pin has to stay on the
+ * thing it was left on as the board is panned and zoomed. A reply carries its
+ * root's position and a `parentId`, so a thread is one flat list of rows — no
+ * second collection on the wire, and no ordering to reconstruct.
+ */
+export type BoardComment = AnnotationAuthor & {
+  id: string;
+  /** The root comment this one answers, or null when this is a root. */
+  parentId: string | null;
+  x: number;
+  y: number;
+  body: string;
+  /** Threads, not individual replies, are resolved: `resolved` lives on roots. */
+  resolved: boolean;
+  /** ISO 8601, like every other durable record the API returns. */
+  createdAt: string;
+};
+
+/** A line in the board's chat. Board-wide, not pinned to anything. */
+export type ChatMessage = AnnotationAuthor & {
+  id: string;
+  body: string;
+  createdAt: string;
+};
+
+/**
+ * Where a history page starts: the oldest line the client already holds.
+ *
+ * A timestamp alone is not a key — two lines can land in the same millisecond,
+ * and a board busy enough to need history is exactly the one that will — so the
+ * cursor carries the id too and the query breaks ties on it. The order is
+ * `(createdAt, id)` everywhere: in the SQL, and in the client's merge.
+ */
+export type ChatCursor = { createdAt: string; id: string };
+
 /* -------------------------------------------------------------------------- */
 /*                                 client → server                            */
 /* -------------------------------------------------------------------------- */
@@ -384,6 +448,39 @@ export type ClientMessage =
    */
   | { t: "revert"; requestId: string }
   /**
+   * Pins a comment, or answers one when `parentId` is set.
+   *
+   * The id is the client's, so an optimistic pin and the server's echo are the
+   * same row and a retry after a reconnect is idempotent. The server still owns
+   * the author, the timestamp and `resolved`; the wire only names the content.
+   * `x`/`y` are scene coordinates; a reply repeats its root's position so a
+   * client that has not seen the root yet can still place it.
+   */
+  | {
+      t: "comment";
+      id: string;
+      parentId: string | null;
+      x: number;
+      y: number;
+      body: string;
+    }
+  /** Resolves or reopens a thread. Answered with the updated root comment. */
+  | { t: "comment-resolve"; id: string; resolved: boolean }
+  /** Removes one comment; a root takes its replies with it. */
+  | { t: "comment-delete"; id: string }
+  /** A chat line. Also client-id'd, for the same reason comments are. */
+  | { t: "chat"; id: string; body: string }
+  /**
+   * Asks for a page of chat older than `before`.
+   *
+   * Chat is written through as it is said, so a board talked on for days has
+   * more than any single `welcome` should carry. `before: null` asks for the
+   * newest page, which is how a client that has just arrived reads back without
+   * having to guess where the room's window starts. The answer is
+   * `chat-history`, and asking again with the oldest id it holds walks the rest.
+   */
+  | { t: "chat-history"; before: ChatCursor | null }
+  /**
    * The host admitting a guest whose request they were shown.
    *
    * Names the connection, not the guest's user id: two tabs of one browser are
@@ -420,6 +517,18 @@ export type ServerMessage =
       presence: Record<string, PresenceEntry>;
       /** A turn already in flight, so a late join sees "drawing 3 of 5". */
       agent?: AgentTurn | null;
+      /** The board's comment threads, so a late join sees every pin. */
+      comments?: BoardComment[];
+      /** Recent chat, oldest first, so a late join can read back. */
+      chat?: ChatMessage[];
+      /**
+       * Whether there is chat older than `chat`.
+       *
+       * The welcome window is the newest few hundred lines, so a board with days
+       * of talk says so here and the panel offers to load the rest rather than
+       * pretending the conversation began at the top of the window.
+       */
+      chatHasOlder?: boolean;
       /**
        * Guests waiting at the door. Sent to the owner, so a host who arrives
        * after the knock still finds the request instead of an empty board.
@@ -467,6 +576,20 @@ export type ServerMessage =
   | { t: "follow"; from: string; target: string; action: FollowAction }
   /** The followed connection's viewport, pushed only while it is followed. */
   | { t: "viewport"; from: string; bounds: ViewportBounds }
+  /** A comment was added, or a thread was resolved. Idempotent by `id`. */
+  | { t: "comment"; comment: BoardComment }
+  /** Comments that are gone. A deleted thread names its root and its replies. */
+  | { t: "comments-deleted"; ids: string[] }
+  /** A chat line. */
+  | { t: "chat"; message: ChatMessage }
+  /**
+   * One page of chat, oldest-first, plus whether anything older survives.
+   *
+   * `hasMore` is what stops the client from asking forever: a page shorter than
+   * the size is the end of the conversation, and the next request would return
+   * nothing but would still cost a round trip.
+   */
+  | { t: "chat-history"; messages: ChatMessage[]; hasMore: boolean }
   /** The whole supervision tree, sent whenever a stage or a count changes. */
   | ({ t: "agent" } & AgentTurn)
   | { t: "error"; code: string; message: string }
@@ -490,6 +613,55 @@ function isShortString(value: unknown, max: number): value is string {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * A comment or chat body, normalised once on the way in.
+ *
+ * Newlines are kept (a note may be a few short lines), Windows line endings are
+ * folded so the stored string is the same on every platform, and the ends are
+ * trimmed so trailing whitespace does not spend the length budget. An empty or
+ * oversized body is refused whole rather than silently cut.
+ */
+function normalizeAnnotationBody(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const body = value.replace(/\r\n/g, "\n").trim();
+  if (body.length === 0 || body.length > MAX_ANNOTATION_BODY_LENGTH) return null;
+  return body;
+}
+
+/**
+ * A history cursor, or `null` for "the newest page".
+ *
+ * Normalised to the ISO form rows are read back in, so the value the server
+ * compares with is the same shape the rows hold rather than whatever spelling a
+ * client happened to keep.
+ */
+function parseChatCursor(value: unknown): ParseResult<ChatCursor | null> {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (!isRecord(value)) return { ok: false, error: "Invalid chat cursor" };
+
+  const { createdAt, id } = value;
+  if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) {
+    return { ok: false, error: "Invalid cursor timestamp" };
+  }
+  if (!isShortString(id, 128)) return { ok: false, error: "Invalid cursor id" };
+
+  return { ok: true, value: { createdAt: new Date(createdAt).toISOString(), id } };
+}
+
+/** A comment's scene position, bounded like a viewport so a pin cannot fly off. */
+function parseAnnotationPoint(
+  value: Record<string, unknown>,
+): ParseResult<{ x: number; y: number }> {
+  const { x, y } = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y)) {
+    return { ok: false, error: "comment needs a finite position" };
+  }
+  if (Math.abs(x) > MAX_VIEWPORT_BOUNDS || Math.abs(y) > MAX_VIEWPORT_BOUNDS) {
+    return { ok: false, error: "comment position out of range" };
+  }
+  return { ok: true, value: { x, y } };
 }
 
 /**
@@ -732,6 +904,87 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
         return { ok: false, error: "revert needs a request id" };
       }
       return { ok: true, value: { t: "revert", requestId: payload.requestId } };
+    }
+
+    case "comment": {
+      if (!isShortString(payload.id, 128)) {
+        return { ok: false, error: "comment needs an id" };
+      }
+
+      // A root has no parent; a reply names one. `undefined` is accepted as
+      // "root" so a client that only ever sends roots does not have to say null.
+      let parentId: string | null = null;
+      if (payload.parentId !== undefined && payload.parentId !== null) {
+        if (!isShortString(payload.parentId, 128)) {
+          return { ok: false, error: "Invalid parent id" };
+        }
+        parentId = payload.parentId;
+      }
+
+      const point = parseAnnotationPoint(payload);
+      if (!point.ok) return point;
+
+      const body = normalizeAnnotationBody(payload.body);
+      if (body === null) {
+        return {
+          ok: false,
+          error: `comment must be 1 to ${MAX_ANNOTATION_BODY_LENGTH} characters`,
+        };
+      }
+
+      return {
+        ok: true,
+        value: {
+          t: "comment",
+          id: payload.id,
+          parentId,
+          x: point.value.x,
+          y: point.value.y,
+          body,
+        },
+      };
+    }
+
+    case "comment-resolve": {
+      if (!isShortString(payload.id, 128)) {
+        return { ok: false, error: "comment-resolve needs an id" };
+      }
+      if (typeof payload.resolved !== "boolean") {
+        return { ok: false, error: "resolved must be a boolean" };
+      }
+      return {
+        ok: true,
+        value: { t: "comment-resolve", id: payload.id, resolved: payload.resolved },
+      };
+    }
+
+    case "comment-delete": {
+      if (!isShortString(payload.id, 128)) {
+        return { ok: false, error: "comment-delete needs an id" };
+      }
+      return { ok: true, value: { t: "comment-delete", id: payload.id } };
+    }
+
+    case "chat": {
+      if (!isShortString(payload.id, 128)) {
+        return { ok: false, error: "chat needs an id" };
+      }
+
+      const body = normalizeAnnotationBody(payload.body);
+      if (body === null) {
+        return {
+          ok: false,
+          error: `message must be 1 to ${MAX_ANNOTATION_BODY_LENGTH} characters`,
+        };
+      }
+
+      return { ok: true, value: { t: "chat", id: payload.id, body } };
+    }
+
+    case "chat-history": {
+      const parsed = parseChatCursor(payload.before);
+      if (!parsed.ok) return parsed;
+      return { ok: true, value: { t: "chat-history", before: parsed.value } };
     }
 
     case "follow": {

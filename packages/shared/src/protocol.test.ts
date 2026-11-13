@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_AGENT_PROMPT_LENGTH,
+  MAX_ANNOTATION_BODY_LENGTH,
   MAX_ELEMENT_BYTES,
   MAX_FILES_PER_MESSAGE,
   MAX_VIEWPORT_BOUNDS,
@@ -376,6 +377,168 @@ describe("parseClientMessage", () => {
     for (const socketId of [undefined, "", 42, null, "x".repeat(129)]) {
       expect(parseClientMessage({ t: "approve", socketId }).ok).toBe(false);
       expect(parseClientMessage({ t: "deny", socketId }).ok).toBe(false);
+    }
+  });
+});
+
+describe("parseClientMessage: comments and chat", () => {
+  test("accepts a root comment and normalises its body", () => {
+    const result = parseClientMessage({
+      t: "comment",
+      id: "c1",
+      x: 120,
+      y: -40,
+      body: "  move this left  \n",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "comment") {
+      expect(result.value).toMatchObject({ id: "c1", x: 120, y: -40 });
+      expect(result.value.parentId).toBeNull();
+      expect(result.value.body).toBe("move this left");
+    }
+  });
+
+  test("accepts a reply that names its parent", () => {
+    const result = parseClientMessage({
+      t: "comment",
+      id: "c2",
+      parentId: "c1",
+      x: 0,
+      y: 0,
+      body: "agreed",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "comment") {
+      expect(result.value.parentId).toBe("c1");
+    }
+  });
+
+  test("keeps newlines inside a body", () => {
+    const result = parseClientMessage({
+      t: "comment",
+      id: "c1",
+      x: 0,
+      y: 0,
+      body: "line one\nline two",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "comment") {
+      expect(result.value.body).toBe("line one\nline two");
+    }
+  });
+
+  test("rejects an empty or oversized comment", () => {
+    const base = { t: "comment", id: "c1", x: 0, y: 0 };
+    for (const body of ["", "   ", 7, "a".repeat(MAX_ANNOTATION_BODY_LENGTH + 1)]) {
+      expect(parseClientMessage({ ...base, body }).ok).toBe(false);
+    }
+  });
+
+  test("rejects a comment with no real position", () => {
+    const result = parseClientMessage({
+      t: "comment",
+      id: "c1",
+      x: "nope",
+      y: 0,
+      body: "hi",
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  test("rejects a position that would fly off the board", () => {
+    const result = parseClientMessage({
+      t: "comment",
+      id: "c1",
+      x: MAX_VIEWPORT_BOUNDS * 2,
+      y: 0,
+      body: "hi",
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  test("accepts a resolve and a delete", () => {
+    expect(
+      parseClientMessage({ t: "comment-resolve", id: "c1", resolved: true }).ok,
+    ).toBe(true);
+    expect(parseClientMessage({ t: "comment-delete", id: "c1" }).ok).toBe(true);
+  });
+
+  test("rejects a resolve without a boolean", () => {
+    expect(
+      parseClientMessage({ t: "comment-resolve", id: "c1", resolved: "yes" }).ok,
+    ).toBe(false);
+  });
+
+  test("accepts a chat line and trims it", () => {
+    const result = parseClientMessage({
+      t: "chat",
+      id: "m1",
+      body: "  hello everyone  ",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "chat") {
+      expect(result.value.body).toBe("hello everyone");
+    }
+  });
+
+  test("rejects an empty chat line", () => {
+    expect(parseClientMessage({ t: "chat", id: "m1", body: "  " }).ok).toBe(false);
+  });
+
+  test("asks for the newest page of history with a null cursor", () => {
+    for (const before of [null, undefined]) {
+      const result = parseClientMessage({ t: "chat-history", before });
+      expect(result.ok).toBe(true);
+      if (result.ok && result.value.t === "chat-history") {
+        expect(result.value.before).toBeNull();
+      }
+    }
+  });
+
+  test("accepts a cursor naming the oldest line held", () => {
+    const result = parseClientMessage({
+      t: "chat-history",
+      before: { createdAt: "2026-01-01T00:00:00.000Z", id: "m1" },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "chat-history") {
+      expect(result.value.before).toEqual({
+        createdAt: "2026-01-01T00:00:00.000Z",
+        id: "m1",
+      });
+    }
+  });
+
+  test("normalises a cursor timestamp to the form rows are stored in", () => {
+    const result = parseClientMessage({
+      t: "chat-history",
+      before: { createdAt: "2026-01-01T05:30:00+05:30", id: "m1" },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "chat-history") {
+      expect(result.value.before?.createdAt).toBe("2026-01-01T00:00:00.000Z");
+    }
+  });
+
+  test("rejects a cursor that could not be a row", () => {
+    const rejected = [
+      "yesterday",
+      { createdAt: "not a date", id: "m1" },
+      { createdAt: "2026-01-01T00:00:00.000Z" },
+      { createdAt: "2026-01-01T00:00:00.000Z", id: "" },
+      { createdAt: 0, id: "m1" },
+    ];
+
+    for (const before of rejected) {
+      expect(parseClientMessage({ t: "chat-history", before }).ok).toBe(false);
     }
   });
 });
