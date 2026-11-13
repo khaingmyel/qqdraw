@@ -59,6 +59,36 @@ describe("Room renderable elements", () => {
     expect(subject.elementList.map((drawn) => drawn.id)).toEqual(["a"]);
   });
 
+  test("repairs a stored connector, and the repair beats the copy that was there", () => {
+    // The row a board saved before the fix: a connector whose points were written
+    // as objects. It crashed every client on load until the door learned to read
+    // both forms.
+    const broken: SceneElement = {
+      id: "arrow",
+      type: "arrow",
+      version: 4,
+      versionNonce: 9,
+      points: [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+      ],
+    };
+
+    const subject = new Room("board-1", "Board", {
+      elements: [broken],
+      files: [],
+    });
+
+    const [healed] = subject.elementList;
+    expect(healed!.points).toEqual([[0, 0], [100, 0]]);
+
+    // A tab that still holds the broken copy sends it back on reconnect. It must
+    // lose to the repair, or the board would break again.
+    const result = subject.applyElements([broken]);
+    expect(result.accepted).toHaveLength(0);
+    expect(subject.elementList[0]!.points).toEqual([[0, 0], [100, 0]]);
+  });
+
   test("refuses a tombstone for an element it never had", () => {
     // Otherwise a client that still holds a cleaned-up tombstone can write it
     // straight back, and the board's tombstones can never be pruned.

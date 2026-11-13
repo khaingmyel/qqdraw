@@ -92,3 +92,65 @@ export function sortByFractionalIndex(
     return aIndex < bIndex ? -1 : 1;
   });
 }
+
+/**
+ * The element types whose geometry lives in `points`.
+ *
+ * These are the only ones where a stored shape can be structurally wrong in a
+ * way that throws in the renderer rather than merely looking odd.
+ */
+export const LINEAR_ELEMENT_TYPES = ["line", "arrow", "freedraw"] as const;
+
+export type PointPair = [number, number];
+
+export function isLinearElement(value: { type?: unknown }): boolean {
+  return (LINEAR_ELEMENT_TYPES as readonly unknown[]).includes(value.type);
+}
+
+/**
+ * One point of a linear element, read from either stored representation.
+ *
+ * The canvas stores `[x, y]` pairs and destructures them positionally —
+ * `points.map(([x, y]) => ...)`. A hand-built element that writes `{x, y}`
+ * instead is not a cosmetic difference: the destructuring throws
+ * "object is not iterable", and because bounds are computed for the whole scene
+ * at once, one such element takes *every* frame down, not just itself.
+ *
+ * Accepting both here is deliberate. Reading is what lets a bad board be
+ * repaired rather than emptied.
+ */
+export function readPoint(value: unknown): PointPair | null {
+  if (Array.isArray(value)) {
+    const x = Number(value[0]);
+    const y = Number(value[1]);
+    return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+  }
+
+  if (value && typeof value === "object") {
+    const { x, y } = value as { x?: unknown; y?: unknown };
+    const nx = Number(x);
+    const ny = Number(y);
+    if (Number.isFinite(nx) && Number.isFinite(ny)) return [nx, ny];
+  }
+
+  return null;
+}
+
+/**
+ * A linear element's points, in the form the canvas reads — or `null` when they
+ * cannot be read at all, which is the one case where the element must go.
+ *
+ * Two points is the floor: a one-point line has no direction, no bounds and
+ * nothing to draw, and Excalidraw never writes one.
+ */
+export function normaliseLinearPoints(points: unknown): PointPair[] | null {
+  if (!Array.isArray(points) || points.length < 2) return null;
+
+  const pairs: PointPair[] = [];
+  for (const entry of points) {
+    const pair = readPoint(entry);
+    if (!pair) return null;
+    pairs.push(pair);
+  }
+  return pairs;
+}

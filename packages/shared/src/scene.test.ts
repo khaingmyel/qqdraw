@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   compareElementVersions,
+  isLinearElement,
   mergeElements,
+  normaliseLinearPoints,
+  readPoint,
   sortByFractionalIndex,
   type SceneElement,
 } from "./scene";
@@ -106,5 +109,81 @@ describe("sortByFractionalIndex", () => {
     ]);
 
     expect(sorted.map((entry) => entry.id)).toEqual(["first", "missing"]);
+  });
+});
+
+/**
+ * A linear element's points are read positionally by the canvas. These are the
+ * readers that let a board with the wrong shape in it be repaired instead of
+ * dying on load.
+ */
+describe("readPoint", () => {
+  test("reads a stored pair", () => {
+    expect(readPoint([3, 4])).toEqual([3, 4]);
+  });
+
+  test("reads the object form a builder may have written", () => {
+    // `{x, y}` is not what the canvas stores, but it is unambiguous, and reading
+    // it is what makes an existing board repairable.
+    expect(readPoint({ x: 3, y: 4 })).toEqual([3, 4]);
+  });
+
+  test("refuses anything that is not a finite point", () => {
+    for (const value of [
+      null,
+      undefined,
+      "3,4",
+      [],
+      [1],
+      [Number.NaN, 2],
+      [1, "two"],
+      {},
+      { x: 1 },
+      { x: "a", y: 2 },
+    ]) {
+      expect(readPoint(value)).toBeNull();
+    }
+  });
+});
+
+describe("normaliseLinearPoints", () => {
+  test("keeps a run of good pairs as it is", () => {
+    expect(normaliseLinearPoints([[0, 0], [10, 5]])).toEqual([[0, 0], [10, 5]]);
+  });
+
+  test("converts a run of objects into pairs", () => {
+    expect(
+      normaliseLinearPoints([{ x: 0, y: 0 }, { x: 10, y: 5 }]),
+    ).toEqual([[0, 0], [10, 5]]);
+  });
+
+  test("refuses a run it cannot read in full", () => {
+    // Partly readable is not readable: a line missing a point is a different
+    // line, and drawing the remainder would be a lie about the request.
+    for (const value of [
+      null,
+      "[]",
+      {},
+      [],
+      [[0, 0]],
+      [[0, 0], { y: 1 }],
+      [[0, 0], null],
+    ]) {
+      expect(normaliseLinearPoints(value)).toBeNull();
+    }
+  });
+});
+
+describe("isLinearElement", () => {
+  test("knows which types carry points", () => {
+    for (const type of ["line", "arrow", "freedraw"]) {
+      expect(isLinearElement({ type })).toBe(true);
+    }
+  });
+
+  test("knows which types do not", () => {
+    for (const type of ["rectangle", "text", "frame", "image", "triangle"]) {
+      expect(isLinearElement({ type })).toBe(false);
+    }
   });
 });
