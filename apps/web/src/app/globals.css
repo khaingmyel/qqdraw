@@ -97,6 +97,16 @@
   }
 }
 
+/*
+ * Carbon Dark is drawn by inverting the canvas (`invert(93%) hue-rotate(180deg)`
+ * in the fork). Remote cursors live on that canvas, so identity chips apply the
+ * same transform — otherwise one person would be pastel in the header and a
+ * darkened hue-rotate on the board.
+ */
+:root[data-theme="dark"] .presence-avatar {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
 /* 24px spatial grid, the visual equivalent of a pinboard. */
 .grid-surface {
   background-image: radial-gradient(

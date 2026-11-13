@@ -142,7 +142,9 @@ loops without a suppress-broadcast flag.
 
 **Presence.** Pointer positions, button state and selection are sent at most
 every 40 ms and written into `appState.collaborators`, so Excalidraw draws the
-native cursors, selection boxes and avatar stack. No custom cursor maths.
+native cursor, selection box and name label. Each collaborator carries the
+`background`/`stroke` pair from `presenceColorForId`, so a person's cursor is the
+same colour as their chip in the header. No custom cursor maths.
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files

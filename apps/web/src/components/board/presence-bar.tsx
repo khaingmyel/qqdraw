@@ -1,6 +1,6 @@
 "use client";
 
-import { colorForId, initialsFor, type Peer } from "@qqdraw/shared";
+import { initialsFor, presenceColorForId, type Peer } from "@qqdraw/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Identity } from "@/lib/identity";
 
@@ -8,15 +8,16 @@ const MAX_VISIBLE_PEERS = 4;
 
 /**
  * Collaborator colours are content, not chrome — they map an avatar to a remote
- * cursor. Kept deliberately low-saturation: a tinted fill behind an ink
- * initial, over a hairline ring (docs/design-system.md §6).
+ * cursor. The fill is the same pastel the canvas uses for that user's cursor,
+ * so the chip and the cursor read as the same person
+ * (docs/design-system.md §6).
  */
 export function avatarStyle(id: string) {
-  const color = colorForId(id);
+  const { background, stroke } = presenceColorForId(id);
   return {
-    backgroundColor: `${color}1f`,
-    color,
-    borderColor: `${color}59`,
+    backgroundColor: background,
+    color: stroke,
+    borderColor: `${stroke}59`,
   } as const;
 }
 
@@ -32,11 +33,18 @@ function Avatar({
   return (
     <span
       title={name}
-      className={`grid size-7 place-items-center rounded-full border text-[10px] font-semibold tracking-wide uppercase ${className}`}
-      style={avatarStyle(id)}
+      className={`grid size-7 place-items-center rounded-full ${className}`}
       aria-label={name}
     >
-      {initialsFor(name)}
+      {/* `presence-avatar` carries the identity colour and is the element the
+          dark-theme inversion filter applies to (see globals.css). */}
+      <span
+        aria-hidden="true"
+        className="presence-avatar grid size-full place-items-center rounded-full border text-[10px] font-semibold tracking-wide uppercase"
+        style={avatarStyle(id)}
+      >
+        {initialsFor(name)}
+      </span>
     </span>
   );
 }

@@ -18,6 +18,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import {
   elementSignature,
+  presenceColorForId,
   type PresenceState,
   type SceneElement,
   type SceneFile,
@@ -26,14 +27,16 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTheme } from "@/components/theme/theme-provider";
 
 /**
- * Canvas surface and default ink per mode, mirrored from docs/design-system.md
- * (`canvas` and `textPrimary`). The chrome tokens themselves live in the fork's
- * `qqdraw/theme.scss`; only the scene background is passed from here.
+ * Canvas surface and default ink, authored for a *light* canvas in both modes:
+ * Excalidraw renders Carbon Dark by inverting the canvas with
+ * `invert(93%) hue-rotate(180deg)`, not by drawing dark scene colours. A dark
+ * `viewBackgroundColor` here would therefore come out light on screen.
+ *
+ * 0.93 - 0.86 * 1.0 = 0.07, so white lands at roughly #121212 once inverted,
+ * which is the closest the filter can get to the design system's #0C0C0D.
  */
-const SCENE_COLORS = {
-  light: { background: "#f5f5f3", stroke: "#111111" },
-  dark: { background: "#0c0c0d", stroke: "#f4f4f6" },
-} as const;
+const SCENE_BACKGROUND = { light: "#f5f5f3", dark: "#ffffff" } as const;
+const SCENE_INK = "#111111";
 
 export type CollaboratorView = {
   userId: string;
@@ -74,7 +77,7 @@ const SEND_COALESCE_MS = 40;
  */
 export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   const { mode } = useTheme();
-  const sceneColors = SCENE_COLORS[mode];
+  const sceneBackground = SCENE_BACKGROUND[mode];
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
 
   /** Element id → version signature that the server is known to have. */
@@ -247,6 +250,10 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         id: view.userId,
         socketId: view.userId as SocketId,
         username: view.name,
+        // Same palette as the presence chips, so an avatar and a cursor are
+        // recognisably the same person. Honoured by the fork's
+        // `getClientColor` (qqdraw divergence).
+        color: presenceColorForId(view.userId),
         pointer: view.pointer
           ? {
               x: view.pointer.x,
@@ -388,10 +395,10 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     if (!api) return;
 
     api.updateScene({
-      appState: { viewBackgroundColor: sceneColors.background },
+      appState: { viewBackgroundColor: sceneBackground },
       captureUpdate: CaptureUpdateAction.NEVER,
     });
-  }, [sceneColors.background]);
+  }, [sceneBackground]);
 
   useEffect(() => {
     return () => {
@@ -412,8 +419,8 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         theme={mode}
         initialData={{
           appState: {
-            viewBackgroundColor: sceneColors.background,
-            currentItemStrokeColor: sceneColors.stroke,
+            viewBackgroundColor: sceneBackground,
+            currentItemStrokeColor: SCENE_INK,
           },
         }}
         onChange={handleChange}

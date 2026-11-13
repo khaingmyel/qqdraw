@@ -156,6 +156,13 @@ Two rules that are easy to break silently:
    outranks the plain `.excalidraw` block, so a light-only token edit does not
    carry over.
 
+The fork also owns one collaboration-facing hook in `clients.ts`:
+`getClientColor` returns `collaborator.color.background` when the host supplies
+it, and only falls back to upstream's socket-id hash otherwise. That is what
+keeps a remote cursor the same colour as its presence chip; see
+[`design-system.md`](./design-system.md) §6 for the palette and
+[`FORK.md`](../vendor/excalidraw/FORK.md) for the divergence log.
+
 To change the palette, edit the tokens at the top of `theme.scss` and the
 matching `--ds-*` values in `apps/web/src/app/globals.css`. To add a tool icon,
 add it to `icons.tsx` with the shared `qqIconProps` and wire it in `shapes.tsx`.
