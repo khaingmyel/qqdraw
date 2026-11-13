@@ -44,10 +44,11 @@ Three rules, and everything else follows:
 2. **A link lets people in — unless the board is private.** The product's whole
    point is "send this board to someone", so a board is **public** by default:
    opening `/b/<id>` stays open to signed-out visitors, who appear as `Guest
-a1b2` exactly as today. A board can be switched to **private**, and then only
-   its owner and the accounts in `board_members` can open it. What always
-   requires sign-in is the _gallery_, _creating_ boards, and _changing_ a board's
-   title or visibility.
+a1b2` exactly as today — except that on a public board a guest now **knocks**
+   and the owner lets them in (see §6). A board can be switched to **private**,
+   and then only its owner and the accounts in `board_members` can open it. What
+   always requires sign-in is the _gallery_, _creating_ boards, and _changing_ a
+   board's title or visibility.
 3. **Identity comes from the session, never from the wire.** For signed-in
    users the server decides `userId` and `name` at the WebSocket handshake
    (cookie is sent with the upgrade). `hello.user` stays in the protocol for
@@ -187,7 +188,8 @@ callback", request.url)`. Google compares it byte for byte, and the browser's
 A board carries a `visibility` of `public` (default) or `private`, and the rule is
 implemented once, in `boardForViewer` in the server's board service:
 
-- **public** — anyone with the link, guests included. Unchanged behaviour.
+- **public** — anyone with the link; guests included, once the owner lets them in
+  (a guest knocks, see §6). Signed-in visitors are still admitted directly.
 - **private** — the owner, plus any account with a row in `board_members`. Every
   other viewer gets the same `404` as a board that does not exist, so the endpoint
   cannot be used to discover private boards.
@@ -227,10 +229,23 @@ implemented once, in `boardForViewer` in the server's board service:
   membership row and evicts with `4403`. `boardForViewer` checks a ban **before**
   visibility, so a ban also holds on a public board — that is the whole point.
   Guests can be kicked but not banned, because a ban is keyed on an account id.
+- **A closed tab leaves the room on screen too.** A fatal close (`4401`, `4403`,
+  `4404`, `4409`) is a state of its own, not a network blip: the client stops
+  retrying, clears the peer roster and the canvas cursors, and puts the same
+  veiled card used at the door in front of the board, naming what happened
+  (removed / refused / no access / gone) with the one action that makes sense.
+  A detached tab that still looks live is worse than a plain "you were removed":
+  it suggests the board is still shared and simply not updating.
 - **One people surface.** The header's presence chips were folded into the Members
   panel: it merges the access list (owner only) with the live roster, marks who is
   online, and carries follow and the guest rename. The header keeps its space, and
   presence no longer has a second place to disagree with the member list.
+- **A guest knocks.** The public link still reaches the board, but who comes in is
+  the owner's call: a guest waits on a centred panel that shows the name they will
+  join with (and lets them change it), while the owner sees "Waiting to join" in
+  the Members panel with Deny / Let in. The queue is live-only — it lives with the
+  guest's socket, not in the room, so an owner who arrives later still sees it.
+  See §6 for the protocol.
 
 On the board screen the owner gets a Public/Private toggle in the header, the
 gallery shows a `private` chip, and members see the state as a static label rather
@@ -367,10 +382,22 @@ At upgrade time, on the same origin as the cookie:
    still lets them say hello.
 3. Signed in → `session.userId` is the **account** id and the display name is
    the account's; ignore `hello.user`.
-4. Guest → behave exactly as today (`hello.user`, per-tab id) on a public board.
+4. Guest → **knock, not a seat.** On a public board the hello is queued as a
+   `PendingJoin` keyed by the socket — held outside the Room, because a room is
+   evicted as soon as nobody is inside it and the owner may arrive much later.
+   The guest is answered with `join-pending` (the board, and the name it would
+   join under) and the owner, if present, with `join-request`. While pending, a
+   socket only gets an answer to `ping`: a knock cannot write to the board.
+5. **The owner answers.** `approve` seats the guest through the same path as a
+   signed-in hello, so they arrive as an ordinary member — snapshot, presence,
+   cursor. `deny` answers `error { code: "join-denied" }` and closes `4403`,
+   which the client treats as final. Both are re-checked server-side against the
+   board's owner. The queue is handed to an owner who arrives late in
+   `welcome.requests`, and a pending socket that goes away withdraws its own
+   request (`join-request-gone`).
 
-Nothing changes in `packages/shared`: `hello.user` still carries a name, which is
-all presence needs. That keeps the protocol tests and the merge rules untouched.
+An account still walks straight in, and nothing changes in `packages/shared` for
+it: `hello.user` still carries a name, which is all presence needs.
 
 ---
 

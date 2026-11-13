@@ -3,6 +3,7 @@
 import type {
   ClientMessage,
   FollowAction,
+  JoinRequest,
   Peer,
   PresenceState,
   SceneElement,
@@ -34,6 +35,16 @@ export type CollabHandlers = {
   onError?(message: { code: string; message: string }): void;
   /** The socket closed; `code` says why, which the chrome renders. */
   onClosed?(code: number): void;
+  /**
+   * This guest is at the door, not in the room.
+   *
+   * Carries the name the tab would join under, so the waiting screen can show
+   * it without the client having to remember what it asked with.
+   */
+  onJoinPending(message: Extract<ServerMessage, { t: "join-pending" }>): void;
+  /** A guest knocked; only the board's owner receives these. */
+  onJoinRequest(request: JoinRequest): void;
+  onJoinRequestGone(socketId: string): void;
 };
 
 export type CollabOptions = {
@@ -182,6 +193,18 @@ export class CollabConnection {
   }
 
   /**
+   * Admitting a guest. Only the board's owner may send these; the server checks
+   * the account rather than trusting the button.
+   */
+  approveGuest(socketId: string): void {
+    this.send({ t: "approve", socketId });
+  }
+
+  denyGuest(socketId: string): void {
+    this.send({ t: "deny", socketId });
+  }
+
+  /**
    * Pointer moves arrive at input rate; coalesce to ~25fps.
    */
   sendPresence(presence: PresenceState): void {
@@ -264,6 +287,18 @@ export class CollabConnection {
       }
       case "agent": {
         this.handlers.onAgent(message);
+        break;
+      }
+      case "join-pending": {
+        this.handlers.onJoinPending(message);
+        break;
+      }
+      case "join-request": {
+        this.handlers.onJoinRequest(message.request);
+        break;
+      }
+      case "join-request-gone": {
+        this.handlers.onJoinRequestGone(message.socketId);
         break;
       }
       case "error": {

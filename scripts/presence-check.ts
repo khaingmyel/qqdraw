@@ -497,6 +497,97 @@ class WirePeer {
   }
 }
 
+/**
+ * The host, standing at the door on the harness's behalf.
+ *
+ * A guest no longer walks into a public board: the tab knocks and waits for the
+ * host to let it in. The browser here is deliberately signed out — that is what
+ * makes two tabs two cursors — so each board needs one *signed-in* socket to
+ * answer the door, otherwise every guest tab below would sit on the waiting
+ * screen forever. The cookie rides the upgrade, which is how the server resolves
+ * this socket to the board's owner.
+ *
+ * It also covers the race the queue exists for: a knock that arrives before the
+ * host is in the room is handed over in `welcome.requests`.
+ */
+class HostDoor {
+  private readonly socket: WebSocket;
+
+  private constructor(socket: WebSocket) {
+    this.socket = socket;
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as {
+        t?: string;
+        request?: { socketId?: string };
+        requests?: { socketId?: string }[];
+      };
+
+      if (message.t === "welcome") {
+        for (const request of message.requests ?? []) {
+          if (request.socketId) this.approve(request.socketId);
+        }
+        return;
+      }
+
+      if (message.t === "join-request" && message.request?.socketId) {
+        this.approve(message.request.socketId);
+      }
+    });
+  }
+
+  static async open(boardId: string, cookie: string): Promise<HostDoor> {
+    // Bun's client takes an options object, which is how the session cookie is
+    // presented to the upgrade the same way a browser presents it.
+    const socket = new WebSocket(`ws://localhost:${API_PORT}/ws`, {
+      headers: { cookie },
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener("open", () => resolve(), { once: true });
+      socket.addEventListener(
+        "error",
+        () => reject(new Error("host door socket failed")),
+        { once: true },
+      );
+    });
+
+    const door = new HostDoor(socket);
+    // The account decides identity, so the claimed user here is only what a peer
+    // without a session would have been called.
+    socket.send(
+      JSON.stringify({
+        t: "hello",
+        boardId,
+        user: { userId: "host-door", name: "Presence harness" },
+      }),
+    );
+    await door.welcomed();
+    return door;
+  }
+
+  private welcomed(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("the host door was never welcomed")),
+        5_000,
+      );
+      this.socket.addEventListener("message", (event) => {
+        const message = JSON.parse(String(event.data)) as { t?: string };
+        if (message.t !== "welcome") return;
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  private approve(socketId: string): void {
+    this.socket.send(JSON.stringify({ t: "approve", socketId }));
+  }
+
+  close(): void {
+    this.socket.close();
+  }
+}
+
 /** A rectangle whose stroke is easy to find in the rendered pixels. */
 const PROBE_STROKE = { r: 255, g: 0, b: 0 };
 
@@ -1179,6 +1270,8 @@ async function main(): Promise<void> {
   let cookie = "";
   const extraBoards: string[] = [];
   const tabs: Tab[] = [];
+  /** One signed-in socket per board, admitting the guest tabs this harness uses. */
+  const doors: HostDoor[] = [];
 
   try {
     // --- servers ---------------------------------------------------------
@@ -1231,6 +1324,11 @@ async function main(): Promise<void> {
       `POST /api/boards returned ${created.status}`,
     );
     boardId = ((await created.json()) as { id: string }).id;
+
+    // The browser tabs below stay signed out on purpose, so the board needs a
+    // signed-in socket to answer their knocks. Opening it first also means the
+    // host is inside before the first tab arrives.
+    doors.push(await HostDoor.open(boardId, cookie));
 
     // --- one browser, two tabs -------------------------------------------
     const profile = mkdtempSync(join(tmpdir(), "qqdraw-presence-"));
@@ -1307,8 +1405,10 @@ async function main(): Promise<void> {
       `tab A should list ${idB.name} in the members panel; it said:\n${rosterText}`,
     );
     assert(
-      /2 online/.test(rosterText),
-      `tab A should count both tabs as online; it said:\n${rosterText}`,
+      // Two guest tabs plus the host's own socket, which is in the room by
+      // design: it is the one that lets guests in.
+      /3 online/.test(rosterText),
+      `tab A should count both tabs and the host as online; it said:\n${rosterText}`,
     );
 
     await tabA.evaluate(
@@ -2200,6 +2300,73 @@ async function main(): Promise<void> {
         "  no upstream links in the library, the menu, or the help dialog",
       );
 
+      // The bottom-right corner is the app's: our shortcut-sheet button stands in
+      // for Excalidraw's help island, on the same 28px grid as the minimap. The
+      // forward is the one coupling left, so it is asserted rather than assumed.
+      await tabLib.evaluate(
+        `document.querySelector(".Modal__background")?.click()`,
+      );
+      await sleep(300);
+
+      type CornerSize = { width: number; height: number } | null;
+      const corner = await tabLib.evaluate<{
+        vendorDisplay: string | null;
+        minimap: CornerSize;
+        help: CornerSize;
+      }>(`(() => {
+        const size = (el) => {
+          if (!el) return null;
+          const rect = el.getBoundingClientRect();
+          return {
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          };
+        };
+        const vendor = document.querySelector(".help-icon");
+        return {
+          vendorDisplay: vendor ? getComputedStyle(vendor).display : null,
+          minimap: size(document.querySelector("[data-minimap-toggle]")),
+          help: size(document.querySelector("[data-help-toggle]")),
+        };
+      })()`);
+      assert(
+        corner.minimap && corner.help,
+        "the minimap toggle and the app's help button are both on the board",
+      );
+      assert(
+        corner.vendorDisplay === "none",
+        `Excalidraw's help island should be hidden, display=${corner.vendorDisplay}`,
+      );
+      assert(
+        corner.help.width === corner.minimap.width &&
+          corner.help.height === corner.minimap.height,
+        `the corner controls differ in size: ${JSON.stringify(corner)}`,
+      );
+
+      const helpClicked = await tabLib.evaluate<string>(`(() => {
+        const button = document.querySelector("[data-help-toggle]");
+        if (!button) return "missing";
+        button.click();
+        return "clicked";
+      })()`);
+      assert(helpClicked === "clicked", `the app help button: ${helpClicked}`);
+      await sleep(500);
+      const appHelpOpen = await tabLib.evaluate<boolean>(
+        `!!document.querySelector(".HelpDialog")`,
+      );
+      assert(
+        appHelpOpen,
+        "the app's help button did not open the shortcut sheet",
+      );
+      await tabLib.evaluate(
+        `document.querySelector(".Modal__background")?.click()`,
+      );
+      await sleep(300);
+      console.log(
+        `  corner: minimap ${corner.minimap!.width}×${corner.minimap!.height} · ` +
+          `help ${corner.help!.width}×${corner.help!.height} · vendor trigger hidden`,
+      );
+
       tabLib.close();
 
       // 10. the canvas background is selectable, and remembered
@@ -2219,6 +2386,8 @@ async function main(): Promise<void> {
       );
       const gridBoardId = ((await gridCreated.json()) as { id: string }).id;
       extraBoards.push(gridBoardId);
+
+      doors.push(await HostDoor.open(gridBoardId, cookie));
 
       const gridTab = await Tab.open(debugPort, `${WEB}/b/${gridBoardId}`);
       tabs.push(gridTab);
@@ -2410,6 +2579,7 @@ async function main(): Promise<void> {
 
     console.log("\n✓ Presence verified in a real browser");
   } finally {
+    for (const door of doors) door.close();
     for (const tab of tabs) tab.close();
     chrome?.kill();
     for (const process of started) process.kill();

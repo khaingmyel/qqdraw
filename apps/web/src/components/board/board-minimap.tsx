@@ -49,6 +49,9 @@ type Fitted = ReturnType<typeof fit>;
  * imperative API — scene elements plus scroll and zoom — so it needs nothing from
  * Excalidraw's internals and the fork stays untouched.
  *
+ * Draws the panel and its toggle only. The bottom-right cluster that positions
+ * them lives in `board-screen.tsx`, next to the shortcut sheet's button.
+ *
  * Achromatic by design (see `docs/design-system.md` §5): elements are muted
  * blocks, the viewport is the only thing drawn in ink.
  */
@@ -138,7 +141,7 @@ export function BoardMinimap({
     : null;
 
   return (
-    <div className="absolute bottom-16 right-3 z-10 flex flex-col items-end gap-2">
+    <>
       {open && fitted && viewport ? (
         <div className="overflow-hidden rounded-panel border border-line bg-glass shadow-floating backdrop-blur-md">
           <div className="flex h-7 items-center justify-between border-b border-line pl-2.5 pr-1">
@@ -259,6 +262,6 @@ export function BoardMinimap({
           <path d="M3.75 12h16.5M12 4.25v15.5" />
         </svg>
       </button>
-    </div>
+    </>
   );
 }

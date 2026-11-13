@@ -122,6 +122,23 @@ export async function boardOwner(
   return row ?? null;
 }
 
+/**
+ * The owner's display name, so a guest waiting at the door knows who has to let
+ * them in. A board with no owner (pre-accounts) has nobody to name.
+ */
+export async function boardHostName(
+  ownerId: string | null,
+): Promise<string | null> {
+  if (ownerId === null || !isUuid(ownerId)) return null;
+
+  const [row] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, ownerId));
+
+  return row?.name ?? null;
+}
+
 export async function getBoard(id: string): Promise<BoardMeta | null> {
   if (!isUuid(id)) return null;
 

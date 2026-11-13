@@ -38,6 +38,7 @@ type Waiter = {
 class TestSocket {
   readonly messages: ServerMessage[] = [];
   private readonly waiters: Waiter[] = [];
+  private readonly listeners: ((message: ServerMessage) => void)[] = [];
   readonly ws: WebSocket;
 
   private constructor(ws: WebSocket) {
@@ -45,6 +46,8 @@ class TestSocket {
     ws.onmessage = (event) => {
       const message = JSON.parse(String(event.data)) as ServerMessage;
       this.messages.push(message);
+
+      for (const listener of [...this.listeners]) listener(message);
 
       for (const waiter of [...this.waiters]) {
         if (!waiter.predicate(message)) continue;
@@ -97,8 +100,70 @@ class TestSocket {
     });
   }
 
+  /** Every frame, for callers that react rather than wait — a door that admits. */
+  onMessage(listener: (message: ServerMessage) => void): void {
+    this.listeners.push(listener);
+  }
+
   close(): void {
     this.ws.close();
+  }
+}
+
+/**
+ * The owner's own socket, standing at the door for one board.
+ *
+ * A guest no longer walks into a public board: it knocks, and the owner lets it
+ * in. Most sockets below are deliberately anonymous — that is what makes two
+ * tabs two cursors — so each board they open needs one signed-in connection to
+ * answer, and the cookie is how the server resolves it to the board's owner.
+ */
+class Door {
+  readonly socket: TestSocket;
+  private admitting = false;
+
+  private constructor(socket: TestSocket) {
+    this.socket = socket;
+  }
+
+  static async open(boardId: string, cookie: string): Promise<Door> {
+    const socket = await TestSocket.connect({ cookie });
+    socket.send({ t: "hello", boardId, user: { userId: "door", name: "Door" } });
+    await socket.waitFor("door welcome", (message) => message.t === "welcome");
+    return new Door(socket);
+  }
+
+  /**
+   * Admits everybody from here on — and anyone who knocked before this call,
+   * whose request the welcome carried because the room did not exist yet.
+   */
+  admitAll(): void {
+    if (this.admitting) return;
+    this.admitting = true;
+
+    this.socket.onMessage((message) => {
+      if (message.t === "join-request") this.approve(message.request.socketId);
+    });
+
+    const welcome = this.socket.messages.find(
+      (message): message is Extract<ServerMessage, { t: "welcome" }> =>
+        message.t === "welcome",
+    );
+    for (const waiting of welcome?.requests ?? []) {
+      this.approve(waiting.socketId);
+    }
+  }
+
+  approve(socketId: string): void {
+    this.socket.send({ t: "approve", socketId });
+  }
+
+  deny(socketId: string): void {
+    this.socket.send({ t: "deny", socketId });
+  }
+
+  close(): void {
+    this.socket.close();
   }
 }
 
@@ -482,6 +547,116 @@ async function main() {
 
     const publicGet = await fetch(`${BASE}/api/boards/${scopeId}`);
     assert(publicGet.status === 200, "a public board answers anyone");
+
+    // A guest does not walk in: it knocks, and the owner answers. The rest of
+    // the run opens a door that admits everybody, so the checks below stay about
+    // what they were about — this block is the one that exercises the queue.
+    const scopeDoor = await Door.open(scopeId, aliceAccount.cookie);
+    sockets.push(scopeDoor.socket);
+
+    const knocker = await TestSocket.connect();
+    sockets.push(knocker);
+    knocker.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "knocker", name: "Knocker" },
+    });
+    const knockPending = (await knocker.waitFor(
+      "knock acknowledged",
+      (message) => message.t === "join-pending",
+    )) as Extract<ServerMessage, { t: "join-pending" }>;
+    assert(
+      knockPending.self.name === "Knocker",
+      "the knock carries the name the guest would join under",
+    );
+    assert(
+      knockPending.host === "Alice",
+      `the waiting guest is told who has to answer (got ${knockPending.host})`,
+    );
+
+    const knockRequest = (await scopeDoor.socket.waitFor(
+      "owner sees the knock",
+      (message) => message.t === "join-request",
+    )) as Extract<ServerMessage, { t: "join-request" }>;
+    assert(
+      knockRequest.request.name === "Knocker",
+      "the owner is shown the name the guest wants to join with",
+    );
+    assert(
+      knockRequest.request.socketId === knockPending.self.socketId,
+      "the knock names the connection that is waiting",
+    );
+
+    // Waiting is not joining: nothing a guest at the door sends may reach the
+    // room, so this stays out of the scene the checks below write to.
+    knocker.send({ t: "elements", elements: [element("door-rect", 1, 1)] });
+    await sleep(300);
+    assert(
+      !scopeDoor.socket.messages.some(
+        (message) =>
+          message.t === "elements" &&
+          message.elements.some((entry) => entry.id === "door-rect"),
+      ),
+      "a guest still waiting at the door wrote to the board",
+    );
+
+    // Only the owner may answer. A signed-in account that does not own the
+    // board is refused here rather than trusted, because the button is a client
+    // convenience.
+    const outsider = await TestSocket.connect({ cookie: bobAccount.cookie });
+    sockets.push(outsider);
+    outsider.send({
+      t: "hello",
+      boardId: scopeId,
+      user: { userId: "bob", name: "Bob" },
+    });
+    await outsider.waitFor(
+      "outsider welcome",
+      (message) => message.t === "welcome",
+    );
+    outsider.send({ t: "approve", socketId: knockPending.self.socketId });
+    const outsiderRefusal = await outsider.waitFor(
+      "a non-owner cannot admit",
+      (message) => message.t === "error" && message.code === "not-owner",
+    );
+    assert(
+      outsiderRefusal.t === "error" && outsiderRefusal.code === "not-owner",
+      "only the board's owner may admit a guest",
+    );
+    outsider.close();
+
+    const knockerClosed = new Promise<number>((resolve) => {
+      knocker.ws.addEventListener("close", (event) => {
+        resolve((event as CloseEvent).code);
+      });
+    });
+    scopeDoor.deny(knockPending.self.socketId);
+
+    const knockRefusal = await knocker.waitFor(
+      "guest refused at the door",
+      (message) => message.t === "error",
+    );
+    assert(
+      knockRefusal.t === "error" && knockRefusal.code === "join-denied",
+      "a refused guest is told why",
+    );
+    const refuseCode = await Promise.race([
+      knockerClosed,
+      sleep(3_000).then(() => -1),
+    ]);
+    assert(
+      refuseCode === 4403,
+      `a refused guest closed with ${refuseCode}, expected 4403`,
+    );
+    assert(
+      !scopeDoor.socket.messages.some(
+        (message) =>
+          message.t === "peer-joined" && message.peer.userId === "knocker",
+      ),
+      "a guest who was refused was seated anyway",
+    );
+
+    scopeDoor.admitAll();
 
     // A guest with no account can hold a live connection to it.
     const publicGuest = await TestSocket.connect();
@@ -1053,6 +1228,13 @@ async function main() {
     );
 
     // --- WebSocket --------------------------------------------------------
+    // These sockets are anonymous on purpose (two tabs must be two cursors), so
+    // the board needs its owner present to answer their knocks. Its socket stays
+    // in the room for the whole section and therefore counts as a peer below.
+    const wsDoor = await Door.open(boardId, aliceAccount.cookie);
+    sockets.push(wsDoor.socket);
+    wsDoor.admitAll();
+
     const alice = await TestSocket.connect();
     sockets.push(alice);
     alice.send({
@@ -1229,7 +1411,12 @@ async function main() {
       welcomeC.files.some((entry) => entry.id === "file-1"),
       "Late joiner receives image bytes",
     );
-    assert(welcomeC.peers.length === 3, "Welcome lists every peer");
+    assert(
+      // Alice, Bob, Carol — and the owner's own socket, which is what lets the
+      // three of them in.
+      welcomeC.peers.length === 4,
+      `Welcome lists every peer (got ${welcomeC.peers.length})`,
+    );
 
     // Departure broadcast.
     bob.close();

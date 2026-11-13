@@ -22,6 +22,9 @@ import { BoardCanvas } from "./board-canvas";
 import { BoardHeader } from "./board-header";
 import { AgentDock } from "./agent-dock";
 import { BoardMinimap } from "./board-minimap";
+import { BoardHelpButton } from "./board-help-button";
+import { BoardClosed } from "./board-closed";
+import { JoinWaiting } from "./join-waiting";
 import type { CollaboratorView, StageHandle } from "./excalidraw-stage";
 
 type SceneMessage =
@@ -227,6 +230,19 @@ export function BoardScreen({
 
   const collab = useCollab({ boardId: board.id, identity, handlers });
 
+  /**
+   * A guest at the door: the socket is open but the board has not let them in.
+   * Nothing in the room belongs to them yet, so the canvas chrome steps aside.
+   */
+  const waiting = collab.pending;
+
+  /**
+   * A socket that stopped for good: kicked, refused, banned, or a board that is
+   * gone. Not the same as reconnecting — the client is not trying any more, so
+   * the tab has to leave the room on screen as well as on the wire.
+   */
+  const closed = collab.status === "closed" ? collab.closedCode : null;
+
   // The server replaces a guest's per-tab id with the account id once signed in,
   // so an unchanged id means this connection is anonymous.
   const isGuest =
@@ -236,6 +252,17 @@ export function BoardScreen({
     peersRef.current = collab.peers;
     pushCollaborators();
   }, [collab.peers, pushCollaborators]);
+
+  // A closed socket is in no room, so nobody's cursor on this canvas is live any
+  // more. Clearing here keeps a removed tab from showing people it has left (and
+  // stops it pushing a viewport to followers that are gone).
+  useEffect(() => {
+    if (collab.status !== "closed") return;
+    presenceRef.current.clear();
+    followersRef.current.clear();
+    stageRef.current?.setFollowers([]);
+    pushCollaborators();
+  }, [collab.status, pushCollaborators]);
 
   const handleReady = useCallback(
     (stage: StageHandle) => {
@@ -346,6 +373,10 @@ export function BoardScreen({
         canManage={canManage}
         visibilityPending={visibilityPending}
         onToggleVisibility={() => void commitVisibility()}
+        waiting={waiting !== null}
+        requests={collab.requests}
+        onApproveGuest={collab.approveGuest}
+        onDenyGuest={collab.denyGuest}
       />
 
       <main className="relative min-h-0 flex-1">
@@ -355,70 +386,79 @@ export function BoardScreen({
           onFollowChange={setFollowingUserId}
         />
 
-        <BoardMinimap
-          stage={stage}
-          open={minimapOpen}
-          onToggle={() => setMinimapOpen(!minimapOpen)}
-        />
+        {waiting ? (
+          <JoinWaiting
+            host={waiting.host}
+            name={waiting.self.name}
+            onRename={rename}
+          />
+        ) : closed !== null ? (
+          <BoardClosed
+            code={closed}
+            denied={collab.notice?.code === "join-denied"}
+          />
+        ) : (
+          <>
+            {/*
+              One cluster in the bottom-right corner: the minimap (map, then its
+              toggle) and the shortcut sheet's button, all on the 28px control
+              grid. Excalidraw's own help island is hidden, so this corner is
+              the app's.
+            */}
+            <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
+              <BoardMinimap
+                stage={stage}
+                open={minimapOpen}
+                onToggle={() => setMinimapOpen(!minimapOpen)}
+              />
+              <BoardHelpButton />
+            </div>
 
-        {/*
-          Docked opposite the minimap and above Excalidraw's own footer, so the
-          two overlays never fight for the same corner.
+            {/*
+              Docked opposite the minimap and above Excalidraw's own footer, so
+              the two overlays never fight for the same corner.
 
-          The dock is shown while the platform has the agent on, or while a turn
-          is still on screen. A signed-in account outside the allow-list never
-          gets it; the WS handler refuses the turn as well.
-        */}
-        {ai.reason !== "not-whitelisted" &&
-        (ai.enabled || collab.agentTurn) ? (
-          <div className="absolute bottom-16 left-3 z-10 flex justify-start">
-            <AgentDock
-              turn={collab.agentTurn}
-              notice={collab.notice}
-              onAsk={(prompt) =>
-                // Where this tab is looking, so the turn is drawn in front of the
-                // person who asked rather than at the scene origin.
-                collab.sendAsk(
-                  prompt,
-                  stageRef.current?.visibleBounds() ?? undefined,
-                )
-              }
-              onDismissNotice={collab.dismissNotice}
-              onUndo={collab.sendRevert}
-            />
-          </div>
-        ) : null}
+              The dock is shown while the platform has the agent on, or while a
+              turn is still on screen. A signed-in account outside the
+              allow-list never gets it; the WS handler refuses the turn as well.
+            */}
+            {ai.reason !== "not-whitelisted" &&
+            (ai.enabled || collab.agentTurn) ? (
+              <div className="absolute bottom-16 left-3 z-10 flex justify-start">
+                <AgentDock
+                  turn={collab.agentTurn}
+                  notice={collab.notice}
+                  onAsk={(prompt) =>
+                    // Where this tab is looking, so the turn is drawn in front of
+                    // the person who asked rather than at the scene origin.
+                    collab.sendAsk(
+                      prompt,
+                      stageRef.current?.visibleBounds() ?? undefined,
+                    )
+                  }
+                  onDismissNotice={collab.dismissNotice}
+                  onUndo={collab.sendRevert}
+                />
+              </div>
+            ) : null}
 
-        {!hasScene && collab.status !== "closed" ? (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-              Joining the board…
-            </p>
-          </div>
-        ) : null}
+            {!hasScene ? (
+              <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
+                  Joining the board…
+                </p>
+              </div>
+            ) : null}
 
-        {collab.status === "reconnecting" ? (
-          <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
-            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-              Connection lost — reconnecting…
-            </p>
-          </div>
-        ) : null}
-
-        {/* A stopped socket that will not retry has a reason worth naming. */}
-        {collab.closedCode === 4409 ? (
-          <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
-            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-              Removed from this session — reload to rejoin
-            </p>
-          </div>
-        ) : collab.closedCode === 4403 ? (
-          <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
-            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-              You no longer have access to this board
-            </p>
-          </div>
-        ) : null}
+            {collab.status === "reconnecting" ? (
+              <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
+                <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
+                  Connection lost — reconnecting…
+                </p>
+              </div>
+            ) : null}
+          </>
+        )}
       </main>
     </div>
   );

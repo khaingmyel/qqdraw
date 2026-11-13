@@ -291,4 +291,23 @@ describe("parseClientMessage", () => {
       expect(parseClientMessage({ t: "revert", requestId }).ok).toBe(false);
     }
   });
+
+  test("accepts admitting or refusing a guest at the door", () => {
+    for (const t of ["approve", "deny"] as const) {
+      const result = parseClientMessage({ t, socketId: "socket-1" });
+      expect(result.ok).toBe(true);
+      if (result.ok && (result.value.t === "approve" || result.value.t === "deny")) {
+        expect(result.value).toEqual({ t, socketId: "socket-1" });
+      }
+    }
+  });
+
+  test("refuses a knock decision that names no connection", () => {
+    // The server looks the id up in the queue it kept; anything that is not a
+    // short string could not be a key in it.
+    for (const socketId of [undefined, "", 42, null, "x".repeat(129)]) {
+      expect(parseClientMessage({ t: "approve", socketId }).ok).toBe(false);
+      expect(parseClientMessage({ t: "deny", socketId }).ok).toBe(false);
+    }
+  });
 });

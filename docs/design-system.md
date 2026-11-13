@@ -188,9 +188,35 @@ as the floating toolbar, because both float over the canvas.
 - Viewport: the only ink — 1.25px `selection` stroke, `selection` fill at 4 %.
 - Toggle below the panel: 28×28 icon button. On: `surfaceActive` + `textPrimary`.
   Off: `glass` + `textSecondary`, hover `surfaceActive`.
-- The anchor clears Excalidraw's own islands in the bottom corners (zoom and
-  undo/redo on the left, help on the right) rather than sitting on top of them.
-  `presence:check` asserts that, so moving either side breaks loudly.
+- The shortcut sheet's button stacks directly under the toggle, on the same
+  28px grid (`board-help-button.tsx`). Excalidraw's own help island is hidden, so
+  the bottom-right corner is the app's end to end; the sheet itself stays the
+  fork's (there is no second shortcut list to maintain) and is themed in
+  `globals.css`.
+- The cluster clears Excalidraw's zoom and undo/redo island in the bottom-left
+  rather than sitting on top of it. `presence:check` asserts that, so moving
+  either side breaks loudly.
+
+**Waiting at the door**
+
+A guest who knocks on a public board gets a 320px card centred over a full-size
+`glass` veil (`backdrop-filter: blur(10px)`), so the canvas behind reads as not
+theirs yet. Mono 10px `Knocking` label, then `Asking to join` in 13px medium with
+one sentence naming the host.
+
+- `Joining as` carries the name the request was made with — it is what the host
+  reads before answering — and a `Change` button on the 28px control grid. The
+  rename is the same act as renaming once inside: the connection re-handshakes.
+- The hint is mono 10px `textMuted`: `the host sees this name · keep this tab
+open`. No spinner: the request is live, not loading.
+- While it is up, the corner cluster and the agent dock are hidden, so the only
+  thing on screen is the door.
+- The same card, veil and all, is what a tab sees when the room is closed to it
+  (`board-closed.tsx`): removed by the owner, refused at the door, no longer
+  allowed in, or a board that is gone. Same shape because it is the same fact —
+  this tab is not in the room — and the label, title and one button change with
+  the close code. The roster and the canvas cursors are cleared first, so
+  nothing behind the veil is pretending to be live.
 
 ---
 
@@ -376,17 +402,18 @@ The reference shell above is the vocabulary; qqdraw applies it to the surfaces i
 actually has. Nothing here re-implements the canvas — Excalidraw owns that — so
 the mapping is explicit:
 
-| System element               | qqdraw surface                                                                           |
-| ---------------------------- | ---------------------------------------------------------------------------------------- |
-| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.                  |
-| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.           |
-| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                        |
-| Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall. |
-| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.     |
-| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                     |
-| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                |
-| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                     |
-| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                                  |
+| System element               | qqdraw surface                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.                    |
+| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.             |
+| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                          |
+| Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall.   |
+| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.       |
+| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                       |
+| Help dialog                  | Excalidraw's shortcut sheet, opened from `board-help-button.tsx`, themed in `globals.css`. |
+| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                  |
+| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                       |
+| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                                    |
 
 Things the reference mockup has that qqdraw deliberately does **not** rebuild:
 its own canvas engine, its own layer list, and its own zoom HUD. Excalidraw

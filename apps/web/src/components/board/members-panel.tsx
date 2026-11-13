@@ -5,6 +5,7 @@ import {
   presenceColorForId,
   type BoardBan,
   type BoardMember,
+  type JoinRequest,
   type Peer,
   type PendingInvite,
 } from "@qqdraw/shared";
@@ -71,6 +72,9 @@ export function MembersPanel({
   onFollowUser,
   onRenameSelf,
   selfName,
+  requests,
+  onApproveGuest,
+  onDenyGuest,
 }: {
   boardId: string;
   ownerId: string | null;
@@ -83,6 +87,10 @@ export function MembersPanel({
   onFollowUser: (userId: string) => void;
   onRenameSelf: (name: string) => void;
   selfName: string;
+  /** Guests at the door, newest last. Only the owner is ever sent any. */
+  requests: JoinRequest[];
+  onApproveGuest: (socketId: string) => void;
+  onDenyGuest: (socketId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [members, setMembers] = useState<BoardMember[] | null>(null);
@@ -264,6 +272,7 @@ export function MembersPanel({
   );
 
   const onlineCount = people.length;
+  const waitingCount = canManage ? requests.length : 0;
 
   function followButton(userId: string, name: string) {
     const online = onlineIds.has(userId);
@@ -374,6 +383,15 @@ export function MembersPanel({
         <span className="font-mono text-[11px] tabular-nums text-muted">
           {onlineCount}
         </span>
+        {waitingCount > 0 ? (
+          <span
+            title={`${waitingCount} waiting to join`}
+            aria-label={`${waitingCount} waiting to join`}
+            className="rounded-[3px] bg-ink px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums text-surface"
+          >
+            +{waitingCount}
+          </span>
+        ) : null}
       </button>
 
       {open ? (
@@ -396,6 +414,64 @@ export function MembersPanel({
               ? "Only these accounts can open this board. The owner always has access."
               : "Everyone drawing on this board right now."}
           </p>
+
+          {waitingCount > 0 ? (
+            <>
+              <p className="mt-3 flex items-center gap-1.5 text-[10px] font-medium tracking-[0.08em] text-muted uppercase">
+                Waiting to join
+                <span className="font-mono tabular-nums">
+                  {waitingCount}
+                </span>
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {requests.map((request) => (
+                  <li
+                    key={request.socketId}
+                    className="flex items-start gap-2 rounded-control border border-line-strong bg-surface-subtle px-2 py-1.5"
+                  >
+                    <Avatar id={request.userId} name={request.name} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[12px] font-medium">
+                          {request.name}
+                        </span>
+                        <span className="shrink-0 font-mono text-[9px] tracking-[0.06em] text-muted uppercase">
+                          guest
+                        </span>
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 shrink-0 rounded-[1px] bg-muted"
+                        />
+                        <span className="truncate font-mono text-[10px] text-muted">
+                          no account · asking to open the board
+                        </span>
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onDenyGuest(request.socketId)}
+                        title={`Do not let ${request.name} in`}
+                        className={TINY_BUTTON}
+                      >
+                        Deny
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onApproveGuest(request.socketId)}
+                        title={`Let ${request.name} in`}
+                        className="h-6 shrink-0 rounded-control bg-ink px-2 text-[10px] font-medium leading-none text-surface transition-opacity hover:opacity-90"
+                      >
+                        Let in
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
 
           <ul className="mt-3 max-h-60 space-y-1.5 overflow-y-auto">
             {canManage ? (
