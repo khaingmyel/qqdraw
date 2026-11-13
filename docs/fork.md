@@ -244,6 +244,46 @@ keys, so adding a field without a conf entry is a type error rather than a
 silent default — and upstream's `contextmenu` snapshots enumerate app state, so
 they carry one stale line (`gridStyle`) until someone regenerates them.
 
+### No upstream branding in the product
+
+Provenance is a marketing fact, not a canvas fact. The landing page says the
+board is built on a fork of Excalidraw, and so do the fork's `README.md`,
+`FORK.md`, and `LICENSE`; the board itself is qqdraw's. Excalidraw is MIT, which
+asks for the copyright notice to travel with the source — not for a link in the
+product UI.
+
+These are the upstream files touched for that reason. Every one is a deletion or
+a copy change; none changes behaviour:
+
+| File                                                      | Change                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components/LayerUI.tsx`                                  | The hamburger menu no longer renders the **Excalidraw links** group (`MainMenu.DefaultItems.Socials` → GitHub / X / Discord). `Socials` stays exported, so the package's public shape is unchanged.                                                                                                 |
+| `components/HelpDialog.tsx`                               | Dropped the header linking to their docs, blog, GitHub issues, and YouTube. The shortcut reference below it is untouched.                                                                                                                                                                           |
+| `components/LibraryMenuControlButtons.tsx`                | Renders only its children. The **browse libraries** button (`LibraryMenuBrowseButton` → libraries.excalidraw.com) is deleted, so the library is import-only: **Open** a file, **Save to…**, **Reset library**. `libraryReturnUrl` / `id` / `theme` stay in the prop type, so callers are unchanged. |
+| `components/LibraryMenuHeaderContent.tsx`                 | Removed the **Publish library** item and its success dialog (both uploaded to libraries.excalidraw.com). `components/PublishLibrary.tsx` and its `.scss` went with it — nothing referenced them once the item was gone.                                                                             |
+| `components/BraveMeasureTextError.tsx`, `locales/en.json` | The Brave fingerprinting notice is plain text: no docs link, no "open an issue" / Discord prompt.                                                                                                                                                                                                   |
+| `data/json.ts`, `components/App.tsx`                      | Native file-picker descriptions read "Drawing file(s)" / "Library file", and the embed iframe's title is "Embedded content" instead of naming the upstream project to screen readers.                                                                                                               |
+
+Locale keys that still contain the upstream name are the ones this product never
+renders: `addWatermark`, `madeWithExcalidraw`, `installPWA`, `uploadedSecurly`,
+`shareTitle`, the `excalidrawplus_*` set, and the end-to-end-encryption share
+strings. They belong to Excalidraw+ surfaces gated behind `onExportToBackend`,
+`addWatermark`, and the share-dialog component — none of which
+`excalidraw-stage.tsx` passes or mounts. If that ever changes, neutralise the copy
+in the same commit.
+
+Do not turn this into a rename. The package name, the `.excalidraw` /
+`.excalidrawlib` extensions (`VERSIONS.excalidrawLibrary` still backs the format),
+and the `Excalidraw*` type names stay upstream's, so imports, exports, and future
+merges keep working.
+
+`bun run presence:check` enforces the outcome rather than the intent: it opens the
+library dropdown, the canvas menu, and the help dialog, and fails on a browse or
+publish item, an "Excalidraw links" group, or any `a[href]` on the board pointing
+at the upstream project or its community. (Upstream's welcome screen never mounts
+under this host — `showWelcomeScreen` is only turned on by upstream's own app — so
+the check scans the live page instead of that one named panel.)
+
 ---
 
 ## 5. Invariants

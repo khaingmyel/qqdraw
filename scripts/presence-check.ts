@@ -2003,9 +2003,197 @@ async function main(): Promise<void> {
       );
       console.log("  the other tab still has no library, by design");
 
+      // 9. the board chrome is ours
+      //
+      // qqdraw is a fork of Excalidraw and the landing page says so, but inside
+      // the board there should be no upstream branding and no way out to their
+      // docs, libraries, or community: the library is import-only. Provenance
+      // lives in the fork's README/FORK.md, not in the product UI.
+      console.log("• board chrome:");
+      await tabLib.bringToFront();
+      await sleep(300);
+
+      // The sidebar may have been dismissed by the insert above; make sure it
+      // is open before reading its dropdown (a closed sidebar renders nothing).
+      const libraryOpenState = `(() => {
+        if (document.querySelector(".library-menu-items-container")) {
+          return "open";
+        }
+        if (document.querySelector(".layer-ui__library-message")) {
+          return "loading";
+        }
+        return "closed";
+      })()`;
+
+      if ((await tabLib.evaluate<string>(libraryOpenState)) === "closed") {
+        const reopened = await tabLib.evaluate<string>(`(() => {
+          const label = document
+            .querySelector(".default-sidebar-trigger")
+            ?.closest("label");
+          if (!label) return "no trigger";
+          label.click();
+          return "clicked";
+        })()`);
+        assert(reopened === "clicked", `re-opening the library: ${reopened}`);
+      }
+
+      for (let attempt = 0; attempt < 30; attempt++) {
+        if (
+          (await tabLib.evaluate<string>(libraryOpenState)) === "open" &&
+          (await tabLib.evaluate<boolean>(
+            `!!document.querySelector(".library-menu-dropdown-container")`,
+          ))
+        ) {
+          break;
+        }
+        await sleep(150);
+      }
+
+      const libraryTrigger = await tabLib.evaluate<string>(`(() => {
+        const container = document.querySelector(
+          ".library-menu-dropdown-container",
+        );
+        if (!container) return "no library dropdown";
+        const trigger = container.querySelector(
+          '[data-testid="dropdown-menu-button"]',
+        );
+        if (!trigger) return "no trigger";
+        trigger.click();
+        return "clicked";
+      })()`);
+      assert(
+        libraryTrigger === "clicked",
+        `plumbing the library dropdown: ${libraryTrigger}`,
+      );
+      await sleep(400);
+
+      const libraryMenu = await tabLib.evaluate<{
+        browse: boolean;
+        items: string[];
+        hrefs: string[];
+      }>(`(() => {
+        const container = document.querySelector(
+          ".library-menu-dropdown-container",
+        );
+        const menu = container?.querySelector(".dropdown-menu");
+        return {
+          browse: !!document.querySelector(".library-menu-browse-button"),
+          items: [...(menu?.querySelectorAll(".dropdown-menu-item") ?? [])].map(
+            (el) => (el.textContent ?? "").trim(),
+          ),
+          hrefs: [...(menu?.querySelectorAll("a[href]") ?? [])].map(
+            (a) => a.getAttribute("href") ?? "",
+          ),
+        };
+      })()`);
+      console.log(
+        `  library menu: ${libraryMenu.items.join(" · ") || "empty"}`,
+      );
+      assert(
+        !libraryMenu.browse,
+        'the library still offers a "browse libraries" button',
+      );
+      assert(
+        libraryMenu.items.some((item) => /open/i.test(item)),
+        `the library dropdown lost its file import: ${libraryMenu.items.join(", ")}`,
+      );
+      assert(
+        !libraryMenu.items.some((item) => /publish/i.test(item)),
+        `the library dropdown still offers publishing: ${libraryMenu.items.join(", ")}`,
+      );
+      assert(
+        libraryMenu.hrefs.every((href) => !/excalidraw|discord/i.test(href)),
+        `the library dropdown links upstream: ${libraryMenu.hrefs.join(", ")}`,
+      );
+
+      // Close the library dropdown, then look at the canvas menu and its help
+      // dialog, which are the two other places upstream links lived.
+      await tabLib.evaluate(`document.body.click()`);
+      await sleep(300);
+
+      const menuOpened = await tabLib.evaluate<string>(`(() => {
+        const trigger = document.querySelector(
+          '[data-testid="main-menu-trigger"]',
+        );
+        if (!trigger) return "no trigger";
+        trigger.click();
+        return "open";
+      })()`);
+      assert(menuOpened === "open", "the main menu trigger was not found");
+      await sleep(400);
+
+      const mainMenu = await tabLib.evaluate<{
+        text: string;
+        hrefs: string[];
+      }>(`(() => {
+        const menu = [...document.querySelectorAll(".dropdown-menu")].find(
+          (el) => !el.classList.contains("library-menu"),
+        );
+        return {
+          text: (menu?.textContent ?? "").trim(),
+          hrefs: [...(menu?.querySelectorAll("a[href]") ?? [])].map(
+            (a) => a.getAttribute("href") ?? "",
+          ),
+        };
+      })()`);
+      console.log(`  main menu links: ${mainMenu.hrefs.length}`);
+      assert(
+        /help/i.test(mainMenu.text),
+        `the canvas menu did not open: ${mainMenu.text.slice(0, 160)}`,
+      );
+      assert(
+        !/excalidraw links/i.test(mainMenu.text),
+        `the main menu still groups upstream links: ${mainMenu.text.slice(0, 160)}`,
+      );
+      assert(
+        mainMenu.hrefs.every(
+          (href) => !/excalidraw|discord|x\.com/i.test(href),
+        ),
+        `the main menu still links upstream: ${mainMenu.hrefs.join(", ")}`,
+      );
+
+      const helpOpened = await tabLib.evaluate<string>(`(() => {
+        const item = [...document.querySelectorAll(".dropdown-menu-item")].find(
+          (el) => (el.getAttribute("aria-label") ?? "") === "Help",
+        );
+        if (!item) return "no help item";
+        item.click();
+        return "clicked";
+      })()`);
+      assert(helpOpened === "clicked", `the help menu item: ${helpOpened}`);
+      await sleep(500);
+
+      const helpDialog = await tabLib.evaluate<{
+        title: string;
+        hrefs: string[];
+      }>(`(() => {
+        const dialog = document.querySelector(".HelpDialog");
+        return {
+          title: (dialog?.querySelector(".Dialog__title")?.textContent ?? "").trim(),
+          hrefs: [...(dialog?.querySelectorAll("a[href]") ?? [])].map(
+            (a) => a.getAttribute("href") ?? "",
+          ),
+        };
+      })()`);
+      console.log(
+        `  help dialog: ${helpDialog.title || "missing"} · ${helpDialog.hrefs.length} link(s)`,
+      );
+      assert(helpDialog.title !== "", "the help dialog did not open");
+      assert(
+        helpDialog.hrefs.length === 0,
+        `the help dialog still links out: ${helpDialog.hrefs.join(", ")}`,
+      );
+      await tabLib.evaluate(
+        `document.querySelector(".Dialog__close")?.click()`,
+      );
+      await sleep(300);
+      console.log(
+        "  no upstream links in the library, the menu, or the help dialog",
+      );
+
       tabLib.close();
 
-      // 9. the canvas background is selectable, and remembered
+      // 10. the canvas background is selectable, and remembered
       //
       // A fresh, empty board, because the count below reads every non-paper
       // pixel on the static canvas: with no elements, that is only the grid.
@@ -2029,6 +2217,33 @@ async function main(): Promise<void> {
       await waitForLive(gridTab, "grid tab");
       await gridTab.bringToFront();
       await sleep(400);
+
+      // Whatever chrome the board mounts — empty state included — must not lead
+      // out to the upstream project. Upstream's welcome screen is gated on a flag
+      // our host never turns on, so scan the live page instead of a named panel.
+      const upstreamLinks = await gridTab.evaluate<{
+        welcome: boolean;
+        hrefs: string[];
+      }>(`(() => {
+        const screen = document.querySelector(".welcome-screen-center");
+        return {
+          welcome: !!screen,
+          hrefs: [...document.querySelectorAll("a[href]")]
+            .map((a) => a.getAttribute("href") ?? "")
+            .filter((href) =>
+              /excalidraw|discord\\.gg|x\\.com\\/excalidraw/i.test(href),
+            ),
+        };
+      })()`);
+      console.log(
+        `  upstream links on a fresh board: ${upstreamLinks.hrefs.length}${
+          upstreamLinks.welcome ? " (welcome screen showing)" : ""
+        }`,
+      );
+      assert(
+        upstreamLinks.hrefs.length === 0,
+        `the board links upstream: ${upstreamLinks.hrefs.join(", ")}`,
+      );
 
       const openMenu = `(() => {
         const trigger = document.querySelector('[data-testid="main-menu-trigger"]');
