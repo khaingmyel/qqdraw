@@ -5,15 +5,15 @@ infinite canvas with other people, in realtime.
 
 Built as a small, readable stack:
 
-| Piece     | Choice                                                                   |
-| --------- | ------------------------------------------------------------------------ |
-| Runtime   | [Bun](https://bun.sh) 1.4 (workspaces, native TS, built-in test)         |
-| Frontend  | Next.js 16 (App Router, Turbopack, Cache Components), React 19           |
-| Styling   | Tailwind CSS v4                                                          |
-| Canvas    | **our Excalidraw fork** (`vendor/excalidraw`, branch `qqdraw` @ v0.18.1) |
-| Backend   | [Elysia](https://elysiajs.com) 1.4 on `Bun.serve`, plus Swagger          |
-| Database  | PostgreSQL 17 via Drizzle ORM                                            |
-| Transport | Native WebSockets (`/ws`)                                                |
+| Piece     | Choice                                                                                                                                                |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime   | [Bun](https://bun.sh) 1.4 (workspaces, native TS, built-in test)                                                                                      |
+| Frontend  | Next.js 16 (App Router, Turbopack, Cache Components), React 19                                                                                        |
+| Styling   | Tailwind CSS v4                                                                                                                                       |
+| Canvas    | **our Excalidraw fork** — [`kmkhant/excalidraw-qqdraw`](https://github.com/kmkhant/excalidraw-qqdraw), `vendor/excalidraw`, branch `qqdraw` @ v0.18.1 |
+| Backend   | [Elysia](https://elysiajs.com) 1.4 on `Bun.serve`, plus Swagger                                                                                       |
+| Database  | PostgreSQL 17 via Drizzle ORM                                                                                                                         |
+| Transport | Native WebSockets (`/ws`)                                                                                                                             |
 
 We ship our own canvas: the Excalidraw repo is vendored in `vendor/excalidraw`
 and built into `packages/canvas`, which the web app depends on. See
