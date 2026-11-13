@@ -63,6 +63,31 @@ export type PlanNode = {
    */
   label: string;
   kind: PlanNodeKind;
+  /**
+   * The boundary this sits inside, if any.
+   *
+   * A boundary is where something runs rather than what it is: a region, a
+   * network, a cluster. It is the one thing a cloud architecture cannot be drawn
+   * without and a concept diagram can do without, which is why it is optional and
+   * why the prompt gives it a rule of its own.
+   */
+  group?: string;
+};
+
+/**
+ * A labelled boundary around other things.
+ *
+ * Groups nest — a subnet inside a VPC inside a region — because that nesting is
+ * the meaning being drawn: what is inside a boundary is reachable from inside it.
+ * The reader then sees the containment, which a side-by-side split cannot say.
+ */
+export type PlanGroup = {
+  /** Local to this plan; used to nest and to look up, never shown. */
+  id: string;
+  /** The words written in the boundary's own label. */
+  label: string;
+  /** The group this one sits inside, or null when it is the outermost. */
+  parent: string | null;
 };
 
 export type PlanEdge = {
@@ -86,12 +111,27 @@ export type DiagramPlan = {
   title: string;
   nodes: PlanNode[];
   edges: PlanEdge[];
+  /** Absent when nothing is grouped, which is most diagrams. */
+  groups?: PlanGroup[];
 };
 
 export const MAX_PLAN_TITLE_LENGTH = 80;
 export const MAX_PLAN_LABEL_LENGTH = 64;
 export const MAX_PLAN_NODES = 40;
 export const MAX_PLAN_EDGES = 80;
+/**
+ * Boundaries, not boxes: a diagram with more than a dozen is a diagram of
+ * boundaries, and nobody can read one of those.
+ */
+export const MAX_PLAN_GROUPS = 12;
+
+/**
+ * How deep boundaries may nest.
+ *
+ * Region, network, subnet is three; a fourth leaves room for a pod or a node
+ * pool without allowing a diagram whose margins are thicker than its content.
+ */
+export const MAX_PLAN_GROUP_DEPTH = 4;
 
 export type PlanParse =
   | { ok: true; plan: DiagramPlan }
@@ -142,6 +182,9 @@ export function parsePlan(value: unknown): PlanParse {
     };
   }
 
+  const groups = parseGroups(value.groups);
+  if (!groups.ok) return groups;
+
   const nodes: PlanNode[] = [];
   const byId = new Set<string>();
 
@@ -161,7 +204,31 @@ export function parsePlan(value: unknown): PlanParse {
       };
     }
 
-    nodes.push({ id, label, kind: kindOf(raw.kind) });
+    // A boundary is optional, and a node may not be in one that nobody declared:
+    // a rectangle drawn round nothing is not a picture.
+    let group: string | undefined;
+    if (raw.group !== undefined && raw.group !== null) {
+      const named = text(raw.group, MAX_PLAN_LABEL_LENGTH);
+      if (!named) {
+        return {
+          ok: false,
+          error: `nodes[${index}].group must be a non-empty string up to ${MAX_PLAN_LABEL_LENGTH} characters`,
+        };
+      }
+      if (!groups.byId.has(named)) {
+        return {
+          ok: false,
+          error: `nodes[${index}].group names an unknown group: ${named}`,
+        };
+      }
+      group = named;
+    }
+
+    nodes.push(
+      group === undefined
+        ? { id, label, kind: kindOf(raw.kind) }
+        : { id, label, kind: kindOf(raw.kind), group },
+    );
   }
 
   const edges: PlanEdge[] = [];
@@ -208,5 +275,121 @@ export function parsePlan(value: unknown): PlanParse {
     edges.push(label ? { from, to, label } : { from, to });
   }
 
-  return { ok: true, plan: { title, nodes, edges } };
+  return {
+    ok: true,
+    plan:
+      groups.list.length > 0
+        ? { title, nodes, edges, groups: groups.list }
+        : { title, nodes, edges },
+  };
+}
+
+/**
+ * Reads the boundaries, and refuses ones that cannot be drawn.
+ *
+ * A parent that does not exist would be a boundary around nothing, and a cycle
+ * would be a boundary inside itself — neither has a picture, so both are refused
+ * with the path that says so.
+ */
+function parseGroups(
+  value: unknown,
+):
+  | { ok: true; list: PlanGroup[]; byId: Set<string> }
+  | { ok: false; error: string } {
+  if (value === undefined || value === null) {
+    return { ok: true, list: [], byId: new Set() };
+  }
+  if (!Array.isArray(value)) return { ok: false, error: "groups must be an array" };
+  if (value.length > MAX_PLAN_GROUPS) {
+    return {
+      ok: false,
+      error: `too many groups: ${value.length} > ${MAX_PLAN_GROUPS}`,
+    };
+  }
+
+  const list: PlanGroup[] = [];
+  const byId = new Set<string>();
+  /** Kept beside the list so the second pass does not re-read and re-validate. */
+  const ids: string[] = [];
+
+  for (const [index, raw] of value.entries()) {
+    if (!isRecord(raw)) return { ok: false, error: `groups[${index}] must be an object` };
+
+    const id = text(raw.id, MAX_PLAN_LABEL_LENGTH);
+    if (!id) {
+      return { ok: false, error: `groups[${index}].id must be a short non-empty string` };
+    }
+    if (byId.has(id)) {
+      return { ok: false, error: `groups[${index}].id is a duplicate: ${id}` };
+    }
+
+    const label = text(raw.label, MAX_PLAN_LABEL_LENGTH);
+    if (!label) {
+      return {
+        ok: false,
+        error: `groups[${index}].label must be a non-empty string up to ${MAX_PLAN_LABEL_LENGTH} characters`,
+      };
+    }
+
+    byId.add(id);
+    ids.push(id);
+    list.push({ id, label, parent: null });
+  }
+
+  // Parents in a second pass, so a group may be written before the one it sits
+  // in: the nesting is checked against the whole list rather than its order.
+  const parentOf = new Map<string, string | null>();
+  for (const [index, raw] of value.entries()) {
+    const id = ids[index]!;
+    const parentRaw = (raw as Record<string, unknown>).parent;
+    if (parentRaw === undefined || parentRaw === null) {
+      parentOf.set(id, null);
+      continue;
+    }
+
+    const parent = text(parentRaw, MAX_PLAN_LABEL_LENGTH);
+    if (!parent) {
+      return {
+        ok: false,
+        error: `groups[${index}].parent must be a non-empty string up to ${MAX_PLAN_LABEL_LENGTH} characters`,
+      };
+    }
+    if (!byId.has(parent)) {
+      return {
+        ok: false,
+        error: `groups[${index}].parent names an unknown group: ${parent}`,
+      };
+    }
+    parentOf.set(id, parent);
+  }
+
+  for (const group of list) {
+    group.parent = parentOf.get(group.id) ?? null;
+  }
+
+  for (const group of list) {
+    const chain = new Set<string>([group.id]);
+    let depth = 1;
+    let cursor = group.parent;
+
+    while (cursor !== null) {
+      if (chain.has(cursor)) {
+        return {
+          ok: false,
+          error: `groups.${group.id} is inside itself: ${[...chain, cursor].join(" > ")}`,
+        };
+      }
+      chain.add(cursor);
+      depth++;
+      if (depth > MAX_PLAN_GROUP_DEPTH) {
+        return {
+          ok: false,
+          error: `groups.${group.id} nests deeper than ${MAX_PLAN_GROUP_DEPTH} boundaries`,
+        };
+      }
+      cursor = parentOf.get(cursor) ?? null;
+    }
+  }
+
+  return { ok: true, list, byId };
 }

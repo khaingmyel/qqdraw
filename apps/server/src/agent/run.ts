@@ -552,7 +552,13 @@ function countDrawable(artifact: ArtifactLayout): number {
     return artifact.layout.steps.length;
   }
 
-  return artifact.layout.nodes.length + artifact.layout.edges.length;
+  // A boundary is work too: it is drawn before the boxes it holds, so a region
+  // with subnets makes more stops than it has nodes and edges.
+  return (
+    artifact.layout.nodes.length +
+    artifact.layout.edges.length +
+    artifact.layout.groups.length
+  );
 }
 
 /** Where a stop sits: the only thing a wave needs to pace itself. */

@@ -33,6 +33,20 @@ import type { LaidOutSequence } from "./sequence.ts";
 /** Muted, so a frame reads as a container and not as content. */
 export const FRAME_STROKE = "#adb5bd";
 export const NODE_STROKE = "#1e1e1e";
+/**
+ * A boundary's line, and the wash inside it.
+ *
+ * Grey rather than a colour: a boundary says where something runs, and a colour
+ * would read as a category — the same job a node's fill does. The wash is pale
+ * enough that a node's own tint still separates from it.
+ */
+const GROUP_STROKE = "#868e96";
+const GROUP_INNER_STROKE = "#adb5bd";
+const GROUP_FILL = "#f8f9fa";
+const GROUP_FONT_SIZE = 13;
+const GROUP_LABEL_COLOR = "#495057";
+/** Inset of a boundary's own words from its top-left corner. */
+const GROUP_LABEL_INSET = 14;
 /** Softer than a node outline: an edge is a connection, not a thing. */
 const EDGE_STROKE = "#495057";
 const HEADER_TEXT_COLOR = "#343a40";
@@ -478,6 +492,59 @@ export function buildDiagram(
   // The heading comes first, so a worker's reveal reads as a titled card being
   // filled rather than as boxes landing in an empty frame.
   buildHeader(elements, layout, options, frameId, customData, now);
+
+  // Boundaries before their contents. A rectangle is opaque to the painter, so a
+  // boundary drawn after its boxes would cover them; this is also the order a
+  // person draws one in — the box round the network, then what goes in it. The
+  // outermost comes first, so a nested boundary's wash sits over its parent's.
+  for (const group of layout.groups) {
+    const outer = group.depth === 0;
+    const x = originX + group.x;
+    const y = originY + group.y;
+
+    elements.push(
+      element({
+        id: `${prefix}-g-${group.id}`,
+        type: "rectangle",
+        x,
+        y,
+        width: group.width,
+        height: group.height,
+        strokeColor: outer ? GROUP_STROKE : GROUP_INNER_STROKE,
+        strokeWidth: outer ? 1.5 : 1,
+        // A nested boundary inside a boundary reads as a lighter line: two solid
+        // borders a few units apart look like a mistake.
+        strokeStyle: outer ? "solid" : "dashed",
+        backgroundColor: outer ? GROUP_FILL : TRANSPARENT,
+        roundness: { type: 3 },
+        frameId,
+        customData,
+        now,
+      }),
+    );
+
+    elements.push(
+      textElement(
+        {
+          id: `${prefix}-g-${group.id}-t`,
+          x: x + GROUP_LABEL_INSET,
+          y: y + GROUP_LABEL_INSET / 2,
+          width: Math.max(1, group.width - GROUP_LABEL_INSET * 2),
+          height: GROUP_FONT_SIZE * LINE_HEIGHT,
+          text: group.label,
+          fontSize: GROUP_FONT_SIZE,
+          align: "left",
+          // A caption, not a label inside a shape: the boundary is a place, and
+          // the words name it rather than describe one of its contents.
+          containerId: null,
+          strokeColor: GROUP_LABEL_COLOR,
+        },
+        frameId,
+        customData,
+        now,
+      ),
+    );
+  }
 
   for (const node of layout.nodes) {
     const shapeId = `${prefix}-n-${node.id}`;
@@ -1370,6 +1437,18 @@ export function artifactStops(
   }
 
   if (artifact.kind === "diagram") {
+    // Boundaries, outermost first, so a container lands before what it holds.
+    for (const group of artifact.layout.groups) {
+      const key = `g:${group.id}`;
+      anchorAt.set(key, {
+        x: originX + group.x + GROUP_LABEL_INSET,
+        y: originY + group.y + GROUP_LABEL_INSET / 2,
+      });
+      groupOf.set(`${prefix}-g-${group.id}`, key);
+      groupOf.set(`${prefix}-g-${group.id}-t`, key);
+      kindOf.set(key, "node");
+    }
+
     for (const node of artifact.layout.nodes) {
       const key = `n:${node.id}`;
       anchorAt.set(key, {

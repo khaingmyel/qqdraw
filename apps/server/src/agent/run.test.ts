@@ -174,6 +174,63 @@ describe("LocalOrchestrator", () => {
     expect(frames[0]!.x).not.toBe(frames[1]!.x);
   });
 
+  test("draws a cloud answer's boundaries inside the region's frame", async () => {
+    const recorded = recordingBoard();
+    const planner = {
+      partition: async () => ({
+        mode: "diagram",
+        regions: [
+          {
+            role: "deployed",
+            title: "Orders, deployed",
+            mermaid:
+              "flowchart TD\n  subgraph vpc [VPC 10.0.0.0/16]\n    api[Orders API]\n  end\n  user((Customer)) -->|HTTPS| api",
+          },
+        ],
+      }),
+    };
+
+    const result = await orchestrator().run({
+      board: recorded.board,
+      planner,
+      prompt: "our aws architecture",
+      by: "user-alice",
+      requestId: "req-cloud",
+    });
+
+    expect(result.state).toBe("done");
+
+    const drawn = recorded.batches.flatMap((batch) => batch.elements);
+    const boundary = drawn.find((element) => element.id === "req-cloud-deployed-g-vpc");
+
+    expect(boundary).toBeDefined();
+    expect(boundary!.type).toBe("rectangle");
+    // The words that name a place are drawn with it, as a caption.
+    const label = drawn.find(
+      (element) => element.id === "req-cloud-deployed-g-vpc-t",
+    );
+    expect(label?.text).toBe("VPC 10.0.0.0/16");
+
+    // A boundary is content, so it lives inside the region's own frame.
+    const frame = drawn.find((element) => element.type === "frame")!;
+    const at = (key: string) => Number(boundary![key]);
+    expect(at("x")).toBeGreaterThanOrEqual(Number(frame.x));
+    expect(at("y")).toBeGreaterThanOrEqual(Number(frame.y));
+    expect(at("x") + at("width")).toBeLessThanOrEqual(
+      Number(frame.x) + Number(frame.width),
+    );
+    expect(at("y") + at("height")).toBeLessThanOrEqual(
+      Number(frame.y) + Number(frame.height),
+    );
+
+    // A boundary is a stop of its own, so it has to count towards the worker's
+    // progress — otherwise the bar overshoots what it promised.
+    const worker = recorded.turns
+      .at(-1)!
+      .nodes.find((node) => node.role === "deployed")!;
+    expect(worker.progress.done).toBe(worker.progress.total);
+  });
+
   test("draws a calculation a line at a time, under one worker", async () => {
     const recorded = recordingBoard();
     const planner = {
