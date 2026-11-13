@@ -8,18 +8,23 @@ give people accounts, and make every board belong to one.
 This file is the plan and the reasoning. It is written to be executed in phases,
 each of which leaves the app working.
 
+> **Status:** Phase 0 (accounts and sessions) is shipped. Phase 1 (Google OAuth)
+> is next and needs a Google Cloud OAuth client. §3.1 records the decisions
+> taken while building Phase 0, where they differ from the sketch below; the
+> sketch is left intact because the reasoning still holds.
+
 ---
 
 ## 1. What is actually in the way
 
 Four facts about the current code, in order of severity:
 
-| Where | Today | Why it blocks SaaS |
-| --- | --- | --- |
-| `apps/server/src/routes/boards.ts` → `GET /api/boards` | Calls `listBoards()`, which selects **every row** | Every visitor sees every customer's boards. This is the whole tenancy problem. |
-| `apps/server/src/db/schema.ts` | `boards`, `board_files` only — no users, no ownership | There is nobody to bill, and nothing to scope a query by. |
-| `apps/server/src/realtime/ws.ts` (`handleHello`) | `session.userId = message.user.userId`, taken from the client | The wire is not trusted for *editing* (it is a shared canvas, by design), but it cannot be trusted for *identity* either. Once a name appears in a gallery or a plan limit is enforced, a client-asserted id is an impersonation hole. |
-| `apps/web/src/lib/identity.ts` | Random id per **tab** in `sessionStorage` | Correct for presence (two tabs *are* two cursors) and wrong for accounts: it cannot survive a browser, let alone a device. |
+| Where                                                  | Today                                                         | Why it blocks SaaS                                                                                                                                                                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/routes/boards.ts` → `GET /api/boards` | Calls `listBoards()`, which selects **every row**             | Every visitor sees every customer's boards. This is the whole tenancy problem.                                                                                                                                                         |
+| `apps/server/src/db/schema.ts`                         | `boards`, `board_files` only — no users, no ownership         | There is nobody to bill, and nothing to scope a query by.                                                                                                                                                                              |
+| `apps/server/src/realtime/ws.ts` (`handleHello`)       | `session.userId = message.user.userId`, taken from the client | The wire is not trusted for _editing_ (it is a shared canvas, by design), but it cannot be trusted for _identity_ either. Once a name appears in a gallery or a plan limit is enforced, a client-asserted id is an impersonation hole. |
+| `apps/web/src/lib/identity.ts`                         | Random id per **tab** in `sessionStorage`                     | Correct for presence (two tabs _are_ two cursors) and wrong for accounts: it cannot survive a browser, let alone a device.                                                                                                             |
 
 The good news: none of this touches the canvas. `packages/shared` and the fork
 stay as they are; the collab protocol already carries a display name, so an
@@ -35,8 +40,8 @@ Three rules, and everything else follows:
    `boards.owner_id` + a session are enough. No teams, no orgs, no invitations.
 2. **A link still lets people in.** The product's whole point is "send this board
    to someone". Opening `/b/<id>` stays open to signed-out visitors, who appear
-   as `Guest a1b2` exactly as today. What requires sign-in is the *gallery* and
-   *creating* boards.
+   as `Guest a1b2` exactly as today. What requires sign-in is the _gallery_ and
+   _creating_ boards.
 3. **Identity comes from the session, never from the wire.** For signed-in
    users the server decides `userId` and `name` at the WebSocket handshake
    (cookie is sent with the upgrade). `hello.user` stays in the protocol for
@@ -52,22 +57,62 @@ client id is not.
 Auth first, because nothing else is possible without it. Billing is last, and
 mostly a seam.
 
-### Phase 0 — Accounts and sessions (no Google yet)
+### Phase 0 — Accounts and sessions (no Google yet) — shipped
 
 The substrate. Testable on its own, before any OAuth credential exists.
 
 - New tables: `users`, `sessions` (§4). `boards.owner_id`, nullable at first so
   existing boards survive.
 - Opaque session cookie (`qqdraw_session`): 256-bit random token, stored as its
-  SHA-256, `HttpOnly`, `Path=/`, `SameSite=Lax`, `Secure` in production, 30-day
-  sliding expiry.
+  SHA-256, `HttpOnly`, `Path=/`, `SameSite=Lax`, `Secure` in production, fixed
+  30-day expiry.
 - An Elysia `auth` plugin that resolves cookie → session → user and exposes it
   on the context, plus a `requireUser` guard.
 - A **dev-only** sign-in (`AUTH_DEV_BYPASS=1`, refused when
   `NODE_ENV=production`) so the app, `bun run smoke` and `bun run
-  presence:check` can authenticate before Google credentials exist.
+presence:check` can authenticate before Google credentials exist.
 
 Done when: `curl` with the cookie sees "my" boards and without it sees none.
+
+#### 3.1 What Phase 0 actually built
+
+The plan above survived contact almost unchanged. The differences worth
+remembering:
+
+- **`google_sub` exists now and is nullable.** Creating the column in Phase 1
+  would have meant a second migration on the same table for no benefit, so
+  `users.google_sub` is there from the start, `unique`, and `null` for accounts
+  made by the dev sign-in. Postgres allows many nulls under one unique
+  constraint, so Phase 1 simply fills it in.
+- **The timeframe is a fixed 30 days, not sliding.** `SESSION_TTL_DAYS` sets it;
+  the row carries `expires_at` and an expired session is deleted on lookup.
+  Sliding expiry means writing to the database on every request, which is a
+  cache problem in disguise. Rotation belongs with the hardening pass (Phase 4).
+- **No Elysia plugin.** A `requireUser` guard adds indirection around a
+  three-line lookup, so the routes call `sessionUser(request)` and branch. There
+  are four such routes; the dev route and the WebSocket handshake use the same
+  function, which is the property that matters.
+- **The dev sign-in is gated twice.** `AUTH_DEV_BYPASS=1` _and_
+  `NODE_ENV !== "production"`. When either fails the route returns **404**, not
+  403: outside development it should not appear to exist. `GET /api/auth/me`
+  reports `methods.dev` so the sign-in panel renders only real options, and
+  Phase 1 adds `methods.google` with no client-side flag to keep in sync.
+- **Signed-in tabs share one identity; guests do not.** The account id replaces
+  the per-tab id at the WebSocket handshake, so two signed-in tabs of one browser
+  are one roster entry but still two cursors (presence is keyed by socket).
+  Guests keep `identity.ts` untouched — that is what makes two anonymous tabs two
+  people, and the smoke test asserts both behaviours.
+- **Board reads stay open by link** (`GET /api/boards/:id`, and the scene writes
+  over `/ws`), while the gallery, creation, rename and delete require a session
+  and the owner. This is §2.2, and it is the one place a reviewer will ask
+  "shouldn't this be private?" — the answer is no, a link is the invitation.
+- **Server Components forward the cookie.** `serverApi()` in the web app reads
+  the incoming `cookie` header; without it the gallery is empty server-side and
+  full in the browser, which is a confusing bug to chase. It is the §5 caveat
+  made real.
+
+Billing has not started. `users.plan` exists and is `'free'`; `assertCanCreateBoard`
+(§3, Phase 3) is still the one function to write when plans arrive.
 
 ### Phase 1 — Google OAuth
 
@@ -119,7 +164,7 @@ the row and the cookie.
 ```sql
 create table users (
   id            uuid primary key default gen_random_uuid(),
-  google_sub    text not null unique,          -- subject id, stable forever
+  google_sub    text unique,                   -- null for dev-made accounts
   email         text not null unique,
   name          text not null,
   avatar_url    text,
@@ -135,6 +180,8 @@ create table sessions (
   expires_at    timestamptz not null,
   user_agent    text
 );
+
+create index sessions_user_id_idx on sessions (user_id);
 
 alter table boards add column owner_id uuid references users(id) on delete cascade;
 create index boards_owner_idx on boards (owner_id);
@@ -192,12 +239,12 @@ all presence needs. That keeps the protocol tests and the merge rules untouched.
 
 ## 7. Decisions needed before Phase 0 lands
 
-| Decision | Recommendation |
-| --- | --- |
+| Decision                                                  | Recommendation                                                                                                                |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in required to create a board, open to join by link? | Yes — the alternative (account-less boards that get "claimed" later) needs a claim flow and a story for boards nobody claims. |
-| Same-origin `/api` proxy in production? | Yes — it removes CORS, cross-site cookies and CSRF machinery in one move. |
-| Google only, or email/password too? | Google only for now; the `users` table already allows adding a credential table later. |
-| Free plan shape | One plan, no counter UI. Put the limits behind `assertCanCreateBoard` so pricing is a config change, not a schema change. |
+| Same-origin `/api` proxy in production?                   | Yes — it removes CORS, cross-site cookies and CSRF machinery in one move.                                                     |
+| Google only, or email/password too?                       | Google only for now; the `users` table already allows adding a credential table later.                                        |
+| Free plan shape                                           | One plan, no counter UI. Put the limits behind `assertCanCreateBoard` so pricing is a config change, not a schema change.     |
 
 ## 8. Explicitly not now
 

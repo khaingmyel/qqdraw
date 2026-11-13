@@ -8,6 +8,13 @@
       "when": 1794545909338,
       "tag": "0000_powerful_wasp",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794559051504,
+      "tag": "0001_accounts_and_sessions",
+      "breakpoints": true
     }
   ]
 }

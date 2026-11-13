@@ -55,8 +55,14 @@ class TestSocket {
     };
   }
 
-  static async connect(): Promise<TestSocket> {
-    const ws = new WebSocket(WS_URL);
+  static async connect(
+    headers?: Record<string, string>,
+  ): Promise<TestSocket> {
+    // Bun's client accepts an options object, which is how a test presents a
+    // session cookie to the upgrade the same way a browser would.
+    const ws = headers
+      ? new WebSocket(WS_URL, { headers })
+      : new WebSocket(WS_URL);
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
       ws.onerror = () => reject(new Error("WebSocket failed to open"));
@@ -117,6 +123,38 @@ function element(
   };
 }
 
+type SignInResult = {
+  cookie: string;
+  user: { id: string; email: string; name: string };
+};
+
+/**
+ * Sign in through the dev route and keep the cookie header, so the rest of the
+ * test can act as that person exactly like a browser would.
+ */
+async function signIn(email: string, name: string): Promise<SignInResult> {
+  const response = await fetch(`${BASE}/api/auth/dev`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, name }),
+  });
+  assert(
+    response.status === 200,
+    `POST /api/auth/dev returned ${response.status}`,
+  );
+
+  const setCookie = response.headers.getSetCookie()[0];
+  assert(setCookie, "dev sign-in sets a cookie");
+  const cookie = setCookie.split(";")[0]!;
+  assert(
+    cookie.startsWith("qqdraw_session="),
+    `expected a session cookie, got ${cookie.slice(0, 32)}`,
+  );
+
+  const body = (await response.json()) as { user: SignInResult["user"] };
+  return { cookie, user: body.user };
+}
+
 async function waitForServer(): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
@@ -133,7 +171,9 @@ async function waitForServer(): Promise<void> {
 async function main() {
   const server = Bun.spawn(["bun", "src/index.ts"], {
     cwd: new URL("..", import.meta.url).pathname,
-    env: { ...process.env, PORT: String(PORT) },
+    // The dev sign-in must not depend on the developer's `.env`: set it here so
+    // `bun run smoke` behaves the same on a fresh checkout and in CI.
+    env: { ...process.env, PORT: String(PORT), AUTH_DEV_BYPASS: "1" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -146,10 +186,28 @@ async function main() {
     await waitForServer();
     console.log("• API is up");
 
+    // --- Accounts and ownership -------------------------------------------
+    const anonymous = await fetch(`${BASE}/api/boards`);
+    assert(
+      anonymous.status === 401,
+      `anonymous GET /api/boards returned ${anonymous.status}`,
+    );
+
+    const aliceAccount = await signIn("alice@smoke.test", "Alice");
+    const bobAccount = await signIn("bob@smoke.test", "Bob");
+    assert(
+      aliceAccount.user.id !== bobAccount.user.id,
+      "each email signs in as its own account",
+    );
+    console.log("• Dev sign-in issues sessions");
+
     // --- HTTP -------------------------------------------------------------
     const created = await fetch(`${BASE}/api/boards`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
       body: JSON.stringify({ title: "Smoke test board" }),
     });
     assert(created.status === 201, `POST /api/boards returned ${created.status}`);
@@ -157,16 +215,58 @@ async function main() {
     boardId = board.id;
     assert(board.title === "Smoke test board", "Board title round-trips");
 
-    const listed = await fetch(`${BASE}/api/boards`);
+    const listed = await fetch(`${BASE}/api/boards`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
     const boards = (await listed.json()) as { id: string }[];
     assert(
       boards.some((entry) => entry.id === boardId),
-      "New board appears in the list",
+      "New board appears in your own list",
     );
+
+    // The whole point of tenancy: another account's gallery must not see it.
+    const strangers = await fetch(`${BASE}/api/boards`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    const strangerBoards = (await strangers.json()) as { id: string }[];
+    assert(
+      !strangerBoards.some((entry) => entry.id === boardId),
+      "Another account's gallery does not list the board",
+    );
+
+    // ...and the board link still works without any account at all.
+    const byLink = await fetch(`${BASE}/api/boards/${boardId}`);
+    assert(
+      byLink.status === 200,
+      "A board link is still open to signed-out visitors",
+    );
+
+    const stolenRename = await fetch(`${BASE}/api/boards/${boardId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: bobAccount.cookie,
+      },
+      body: JSON.stringify({ title: "Hijacked" }),
+    });
+    assert(
+      stolenRename.status === 403,
+      `non-owner PATCH returned ${stolenRename.status}`,
+    );
+
+    const anonymousRename = await fetch(`${BASE}/api/boards/${boardId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Nope" }),
+    });
+    assert(anonymousRename.status === 401, "anonymous PATCH is refused");
 
     const renamed = await fetch(`${BASE}/api/boards/${boardId}`, {
       method: "PATCH",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
       body: JSON.stringify({ title: "Renamed board" }),
     });
     assert(renamed.status === 200, "PATCH renames the board");
@@ -175,7 +275,10 @@ async function main() {
     // fall back to "Untitled board" rather than reject it.
     const blank = await fetch(`${BASE}/api/boards`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
       body: JSON.stringify({ title: "" }),
     });
     assert(blank.status === 201, `empty title returned ${blank.status}`);
@@ -184,7 +287,11 @@ async function main() {
       blankBoard.title === "Untitled board",
       "empty title falls back to the default",
     );
-    await fetch(`${BASE}/api/boards/${blankBoard.id}`, { method: "DELETE" });
+    const blankDelete = await fetch(`${BASE}/api/boards/${blankBoard.id}`, {
+      method: "DELETE",
+      headers: { cookie: aliceAccount.cookie },
+    });
+    assert(blankDelete.status === 200, "owner DELETE removes the board");
 
     console.log("• HTTP routes OK");
 
@@ -401,6 +508,30 @@ async function main() {
       welcomeE.peers.filter((entry) => entry.userId === "dave").length === 1,
       "A user still present in another tab keeps one roster slot",
     );
+
+    // Identity comes from the session, never from the wire: a signed-in socket
+    // that claims to be someone else is the account behind the cookie.
+    const impostor = await TestSocket.connect({ cookie: aliceAccount.cookie });
+    sockets.push(impostor);
+    impostor.send({
+      t: "hello",
+      boardId,
+      user: { userId: "mallory", name: "Mallory" },
+    });
+    const welcomeImpostor = (await impostor.waitFor(
+      "signed-in welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      welcomeImpostor.self.userId === aliceAccount.user.id,
+      `signed-in socket kept the claimed id: ${welcomeImpostor.self.userId}`,
+    );
+    assert(
+      welcomeImpostor.self.name === "Alice",
+      `signed-in socket kept the claimed name: ${welcomeImpostor.self.name}`,
+    );
+    impostor.close();
+
     console.log("• Realtime protocol OK");
 
     // --- Persistence ------------------------------------------------------
@@ -418,6 +549,7 @@ async function main() {
     // --- Delete -----------------------------------------------------------
     const deleted = await fetch(`${BASE}/api/boards/${boardId}`, {
       method: "DELETE",
+      headers: { cookie: aliceAccount.cookie },
     });
     assert(deleted.status === 200, "DELETE removes the board");
     const afterDelete = await fetch(`${BASE}/api/boards/${boardId}`);
@@ -425,13 +557,28 @@ async function main() {
     boardId = null;
     console.log("• Delete OK");
 
+    // --- Sign out ---------------------------------------------------------
+    const signedOut = await fetch(`${BASE}/api/auth/sign-out`, {
+      method: "POST",
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(signedOut.status === 200, "sign-out succeeds");
+    const afterSignOut = await fetch(`${BASE}/api/boards`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      afterSignOut.status === 401,
+      `revoked session still listed boards: ${afterSignOut.status}`,
+    );
+    console.log("• Sign out revokes the session");
+
     console.log("\n✓ All smoke checks passed");
   } finally {
     for (const socket of sockets) socket.close();
-    if (boardId) {
-      await fetch(`${BASE}/api/boards/${boardId}`, { method: "DELETE" }).catch(
-        () => {},
-      );
+    // Deleting the accounts cascades their sessions and boards, so a failed run
+    // cannot leave smoke data (or a half-deleted board) behind.
+    for (const email of ["alice@smoke.test", "bob@smoke.test"]) {
+      await sql`delete from users where email = ${email}`.catch(() => {});
     }
     await sql.end({ timeout: 3 });
     server.kill();

@@ -1,10 +1,12 @@
 import { Elysia } from "elysia";
 import {
   parseClientMessage,
+  type AccountUser,
   type ClientMessage,
   type PresenceState,
   type ServerMessage,
 } from "@qqdraw/shared";
+import { sessionUser } from "../auth/session.ts";
 import { roomRegistry } from "./rooms.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -32,6 +34,12 @@ type Session = {
   joined: boolean;
   boardId: string | null;
   userId: string | null;
+  /**
+   * The account behind this upgrade, resolved once from the session cookie and
+   * kept as a promise: `open` may return before the lookup does, and `hello`
+   * must never race it.
+   */
+  account: Promise<AccountUser | null>;
   helloTimeout: ReturnType<typeof setTimeout> | null;
 };
 
@@ -71,6 +79,10 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       joined: false,
       boardId: null,
       userId: null,
+      // The browser sends the session cookie with the upgrade, so the server
+      // can decide who this is without asking the client. A failed lookup is a
+      // guest, not a broken socket.
+      account: sessionUser(ws.data.request).catch(() => null),
       helloTimeout: setTimeout(() => {
         const session = sessions.get(socketId);
         if (session && !session.joined) {
@@ -260,6 +272,13 @@ async function handleHello(
     return;
   }
 
+  // Signed in: the account decides, and `hello.user` is ignored. Guests keep the
+  // per-connection identity the client made, which is what makes two tabs two
+  // cursors and two presence entries.
+  const account = await session.account;
+  const userId = account?.id ?? message.user.userId;
+  const name = account?.name ?? message.user.name;
+
   if (session.helloTimeout) {
     clearTimeout(session.helloTimeout);
     session.helloTimeout = null;
@@ -267,14 +286,14 @@ async function handleHello(
 
   session.joined = true;
   session.boardId = message.boardId;
-  session.userId = message.user.userId;
+  session.userId = userId;
 
   const joinedAt = Date.now();
 
   room.addMember({
     socketId: session.socketId,
-    userId: message.user.userId,
-    name: message.user.name,
+    userId,
+    name,
     joinedAt,
     presence: EMPTY_PRESENCE,
     send: (payload) => {
@@ -294,8 +313,8 @@ async function handleHello(
   });
 
   const self = {
-    userId: message.user.userId,
-    name: message.user.name,
+    userId,
+    name,
     joinedAt,
     socketId: session.socketId,
   };

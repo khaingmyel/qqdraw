@@ -5,6 +5,7 @@ import { sql } from "./db/index.ts";
 import { env } from "./env.ts";
 import { roomRegistry } from "./realtime/rooms.ts";
 import { realtime, startHeartbeat } from "./realtime/ws.ts";
+import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 
 const base = new Elysia()
@@ -12,8 +13,13 @@ const base = new Elysia()
     cors({
       origin: env.allowedOrigins,
       methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+      // The session cookie has to survive localhost:3000 → localhost:3001.
+      // In production the API sits under the web origin (docs/saas.md §5), so
+      // this stops mattering there.
+      credentials: true,
     }),
   )
+  .use(authRoutes)
   .use(boardRoutes)
   .use(realtime);
 

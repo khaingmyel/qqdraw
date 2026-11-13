@@ -9,21 +9,79 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export const boards = pgTable("boards", {
+/**
+ * Accounts.
+ *
+ * `google_sub` is the identity key, not `email`: Google's subject id is stable
+ * for the life of the account, while an email can be renamed, reassigned when
+ * someone leaves a Workspace, or shared by an alias. It is nullable because the
+ * dev-only sign-in (Phase 0) creates accounts without a provider, and Postgres
+ * allows many nulls under a unique constraint.
+ */
+export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
-  title: text("title").notNull().default("Untitled board"),
-  /**
-   * Full element list, tombstones included. Excalidraw needs the tombstones to
-   * converge with clients that still hold a stale copy of a deleted element.
-   */
-  elements: jsonb("elements").$type<SceneElement[]>().notNull().default([]),
+  googleSub: text("google_sub").unique(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  avatarUrl: text("avatar_url"),
+  /** The plan seam. Always "free" until Phase 3. */
+  plan: text("plan").notNull().default("free"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
 });
+
+/**
+ * Session cookies.
+ *
+ * `id` is the SHA-256 of the cookie's token, never the token itself: a database
+ * leak must not be a set of working logins. Lookup is by hash, so this costs
+ * nothing.
+ */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    userAgent: text("user_agent"),
+  },
+  (table) => [index("sessions_user_id_idx").on(table.userId)],
+);
+
+export const boards = pgTable(
+  "boards",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull().default("Untitled board"),
+    /**
+     * Who the board belongs to. Nullable only for boards created before
+     * accounts existed: they are unreachable from every gallery and only
+     * reachable by link, which is exactly what they were.
+     */
+    ownerId: uuid("owner_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    /**
+     * Full element list, tombstones included. Excalidraw needs the tombstones to
+     * converge with clients that still hold a stale copy of a deleted element.
+     */
+    elements: jsonb("elements").$type<SceneElement[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("boards_owner_idx").on(table.ownerId)],
+);
 
 export const boardFiles = pgTable(
   "board_files",
@@ -45,5 +103,7 @@ export const boardFiles = pgTable(
   ],
 );
 
+export type UserRow = typeof users.$inferSelect;
+export type SessionRow = typeof sessions.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type BoardFileRow = typeof boardFiles.$inferSelect;
