@@ -332,6 +332,13 @@ export type ServerMessage =
   | ({ t: "presence"; socketId: string; userId: string } & PresenceState)
   | { t: "peer-joined"; peer: Peer; socketId: string }
   | { t: "peer-left"; userId: string; socketId: string }
+  /**
+   * The owner renamed the board while people were inside it.
+   *
+   * Visibility has no equivalent message: closing a board evicts the people who
+   * may no longer see it, so there is nobody left to tell.
+   */
+  | { t: "board-title"; title: string }
   /** `from` started or stopped following `target`. */
   | { t: "follow"; from: string; target: string; action: FollowAction }
   /** The followed connection's viewport, pushed only while it is followed. */

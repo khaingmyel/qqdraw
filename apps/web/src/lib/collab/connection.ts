@@ -24,6 +24,8 @@ export type CollabHandlers = {
   onPresence(message: Extract<ServerMessage, { t: "presence" }>): void;
   onPeerJoined(peer: Peer, socketId: string): void;
   onPeerLeft(userId: string, socketId: string): void;
+  /** The owner renamed the board while this connection was inside it. */
+  onBoardTitle(title: string): void;
   onFollow(message: Extract<ServerMessage, { t: "follow" }>): void;
   onViewport(message: Extract<ServerMessage, { t: "viewport" }>): void;
   /** The whole supervision tree, whenever a stage or a count changes. */
@@ -246,6 +248,10 @@ export class CollabConnection {
       }
       case "peer-left": {
         this.handlers.onPeerLeft(message.userId, message.socketId);
+        break;
+      }
+      case "board-title": {
+        this.handlers.onBoardTitle(message.title);
         break;
       }
       case "follow": {
