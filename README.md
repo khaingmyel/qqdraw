@@ -222,6 +222,36 @@ memory while someone is connected and are rebuilt from Postgres afterwards.
 
 ---
 
+## The minimap
+
+A board larger than your window needs a way to see where you are without
+zooming out. The minimap is the bottom-right panel: muted element blocks, and the
+viewport as the only ink on it. Drag or arrow-key it to move the viewport; the
+toggle below it hides it, and the choice is remembered per browser
+(`localStorage`, not on the board — whether you like the minimap open is about
+your screen, not the drawing, and one person's layout should not change what
+everybody else sees).
+
+It is **app chrome**, not a fork change: everything it needs is public API
+(`getSceneElements`, `getAppState().scrollX/scrollY/zoom`) and one write
+(`updateScene({ appState: { scrollX, scrollY } })`). `apps/web/src/lib/
+board-overview.ts` holds the pure geometry — union, pad, fit, map↔scene — and
+`apps/web/src/components/board/board-minimap.tsx` only draws.
+
+The viewport rectangle is computed from the inverse of the canvas's own
+transform (`viewport = (scene + scroll) * zoom + offset`), so it cannot drift
+from what is on screen. Updates are pushed from the stage (on local change, on
+remote apply, and on scroll/zoom) coalesced onto a frame with the same timer
+fallback presence uses, and **only while the panel is open** — a closed minimap
+costs the canvas nothing.
+
+`bun run presence:check` covers it in the browser: it asserts the panel clears
+all three of Excalidraw's own corners, that a click up-and-right moves the
+viewport that way, that the toggle closes and reopens it, and that the choice
+survives a reload.
+
+---
+
 ## Scripts
 
 | Command                  | What it does                                        |
@@ -234,7 +264,7 @@ memory while someone is connected and are rebuilt from Postgres afterwards.
 | `bun run lint`           | ESLint (Next config)                                |
 | `bun test`               | unit tests for merge rules and protocol validation  |
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
-| `bun run presence:check` | two real browser tabs: cursors, motion, no echo     |
+| `bun run presence:check` | real browser: cursors, motion, minimap, no echo     |
 | `bun run db:generate`    | generate a migration after editing the schema       |
 | `bun run db:migrate`     | apply pending migrations                            |
 | `bun run db:studio`      | Drizzle Studio                                      |
