@@ -180,6 +180,7 @@ export function useCollab(options: {
       connectionRef.current?.sendFollow(target, action),
     sendViewport: (bounds: ViewportBounds) =>
       connectionRef.current?.sendViewport(bounds),
-    sendAsk: (prompt: string) => connectionRef.current?.sendAsk(prompt),
+    sendAsk: (prompt: string, viewport?: ViewportBounds) =>
+      connectionRef.current?.sendAsk(prompt, viewport),
   };
 }

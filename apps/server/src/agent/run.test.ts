@@ -6,6 +6,7 @@ import {
 } from "@qqdraw/shared";
 import { stubPartition } from "./partition";
 import {
+  askOrigin,
   LocalOrchestrator,
   roomBoard,
   type AgentBoard,
@@ -355,5 +356,42 @@ describe("roomBoard", () => {
     expect(room.presenceSnapshot()).toEqual({});
 
     room.dispose();
+  });
+});
+
+describe("askOrigin", () => {
+  test("draws just inside the asker's viewport", () => {
+    expect(askOrigin({ viewport: { x: -400, y: 250 } })).toEqual({
+      x: -360,
+      y: 290,
+    });
+  });
+
+  test("falls back to the pointer, which is also where they are looking", () => {
+    expect(askOrigin({ pointer: { x: 1_119, y: 624 } })).toEqual({
+      x: 1_159,
+      y: 664,
+    });
+  });
+
+  test("prefers the viewport to the pointer when both are known", () => {
+    expect(
+      askOrigin({ viewport: { x: 10, y: 20 }, pointer: { x: 900, y: 900 } }),
+    ).toEqual({ x: 50, y: 60 });
+  });
+
+  test("goes past what is already there when nobody says where they are", () => {
+    const elements = [
+      { id: "a", type: "frame", version: 1, versionNonce: 1, x: 0, width: 400 },
+      { id: "b", type: "frame", version: 1, versionNonce: 1, x: 500, width: 200 },
+      // A tombstone must not hold space: reverting a turn gives the room back.
+      { id: "c", type: "frame", version: 2, versionNonce: 1, x: 2_000, width: 900, isDeleted: true },
+    ] as SceneElement[];
+
+    expect(askOrigin({ elements })).toEqual({ x: 740, y: 0 });
+  });
+
+  test("starts at the origin on an empty board", () => {
+    expect(askOrigin({})).toEqual({ x: 40, y: 0 });
   });
 });

@@ -347,7 +347,14 @@ export function BoardScreen({
           <AgentDock
             turn={collab.agentTurn}
             notice={collab.notice}
-            onAsk={collab.sendAsk}
+            onAsk={(prompt) =>
+              // Where this tab is looking, so the turn is drawn in front of the
+              // person who asked rather than at the scene origin.
+              collab.sendAsk(
+                prompt,
+                stageRef.current?.visibleBounds() ?? undefined,
+              )
+            }
             onDismissNotice={collab.dismissNotice}
           />
         </div>

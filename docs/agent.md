@@ -51,6 +51,24 @@ nobody chose, and a label can end up _before_ the box it labels — which the
 canvas treats as a broken scene and, in development, throws on. Assigning the
 order where it is known is what makes a rejoin safe.
 
+## Where a turn lands
+
+A turn is drawn where its asker is looking. The browser sends the rectangle it
+currently shows, and the supervisor puts the top-left corner of the diagram just
+inside it. This matters more than it sounds: an agent working at the scene origin
+draws off-screen for anyone who has panned, and a cursor nobody can see is not a
+collaborator — it is a diagram that appeared from nowhere.
+
+Two fallbacks follow the same reasoning. A client that does not send bounds is
+placed at its pointer instead, and an ask with neither goes past the right edge of
+what is already on the board rather than to the origin, so a second ask cannot
+land on top of the first.
+
+The known tradeoff: asking while looking at existing content still draws over it.
+The agent does not nudge around what is there or pan the asker's view — both are
+more intrusive than the overlap they would prevent. Draw somewhere clear, or
+scroll the new plan aside afterwards.
+
 ## What the model is and is not asked
 
 The planner is asked for meaning only: what the boxes are, what kind each one is,

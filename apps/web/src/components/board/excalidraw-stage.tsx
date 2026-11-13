@@ -97,6 +97,8 @@ export type StageHandle = {
    * the followed person's to push.
    */
   follow(target: { socketId: string; name: string } | null): void;
+  /** Where this tab is looking, in scene coordinates. */
+  visibleBounds(): ViewportBounds | null;
   /** Connections that are currently following *this* tab. */
   setFollowers(socketIds: string[]): void;
   /** A followed connection's viewport arrived; move ours to match. */
@@ -978,6 +980,8 @@ export function ExcalidrawStage({
       setCollaborators,
       subscribeOverview,
       centerOn,
+      /** Where this tab is looking, in scene coordinates. */
+      visibleBounds: () => readOverview()?.visible ?? null,
       follow: (target) => {
         const api = apiRef.current;
         if (!api) return;
@@ -1011,6 +1015,7 @@ export function ExcalidrawStage({
       applyRemoteFiles,
       applyRemoteViewport,
       publishViewport,
+      readOverview,
       scanLocalChanges,
       setCollaborators,
       subscribeOverview,

@@ -93,6 +93,51 @@ export interface Orchestrator {
   run(input: RunInput): Promise<RunResult>;
 }
 
+/** Breathing room between where the asker is looking and the artifact. */
+export const ASK_MARGIN = 40;
+
+/** The right edge of everything already on the board, ignoring tombstones. */
+function rightEdgeOf(elements: readonly SceneElement[]): number {
+  let right = 0;
+
+  for (const element of elements) {
+    if (element.isDeleted === true) continue;
+
+    const { x, width } = element;
+    if (typeof x !== "number" || typeof width !== "number") continue;
+    right = Math.max(right, x + Math.abs(width));
+  }
+
+  return right;
+}
+
+/**
+ * Where a turn draws.
+ *
+ * The asker's viewport is the honest answer: an agent drawing at the scene
+ * origin draws off-screen for anyone who has panned, and an agent cursor nobody
+ * can see is not a collaborator. Their pointer is the fallback for a client that
+ * does not send bounds.
+ *
+ * With neither, the turn goes past the right edge of what is already there, so
+ * a second ask cannot land on top of the first the way it would at the origin.
+ */
+export function askOrigin(input: {
+  viewport?: Point | null;
+  pointer?: Point | null;
+  elements?: readonly SceneElement[];
+  margin?: number;
+}): Point {
+  const margin = input.margin ?? ASK_MARGIN;
+  const anchor = input.viewport ?? input.pointer;
+
+  if (anchor) {
+    return { x: Math.round(anchor.x + margin), y: Math.round(anchor.y + margin) };
+  }
+
+  return { x: Math.round(rightEdgeOf(input.elements ?? []) + margin), y: 0 };
+}
+
 export type Timings = {
   /** Gap between two workers starting, so a wave reads as a wave. */
   staggerMs: number;
