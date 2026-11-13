@@ -72,6 +72,11 @@ type ExcalidrawStageProps = {
 };
 
 const SEND_COALESCE_MS = 40;
+/**
+ * Presence coalesces onto a frame, but a hidden tab never gets one. This is how
+ * long a collaborator update may wait for a frame before it is applied anyway.
+ */
+const FLUSH_FALLBACK_MS = 120;
 
 /**
  * The only module that imports `@excalidraw/excalidraw`. It owns the bridge
@@ -94,6 +99,7 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
 
   const collaboratorsRef = useRef<CollaboratorView[]>([]);
   const collaboratorsFrameRef = useRef<number | null>(null);
+  const collaboratorsTimerRef = useRef<number | null>(null);
   const loggedCursorsRef = useRef("");
   const lastPointerRef = useRef<PresenceState["pointer"]>(null);
   const selectedIdsRef = useRef<string[]>([]);
@@ -238,8 +244,20 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     );
   }, []);
 
+  /** Drops whichever coalescing callback is still queued. */
+  const clearPendingFlush = useCallback(() => {
+    if (collaboratorsFrameRef.current !== null) {
+      cancelAnimationFrame(collaboratorsFrameRef.current);
+      collaboratorsFrameRef.current = null;
+    }
+    if (collaboratorsTimerRef.current !== null) {
+      window.clearTimeout(collaboratorsTimerRef.current);
+      collaboratorsTimerRef.current = null;
+    }
+  }, []);
+
   const flushCollaborators = useCallback(() => {
-    collaboratorsFrameRef.current = null;
+    clearPendingFlush();
 
     const api = apiRef.current;
     if (!api) return;
@@ -279,22 +297,44 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     // canvas whenever the set of remote cursors changes. Dev only.
     if (process.env.NODE_ENV !== "production") {
       const summary = collaboratorsRef.current
-        .map((view) => `${view.name}@${view.socketId.slice(0, 8)}`)
+        .map(
+          (view) =>
+            `${view.name}@${view.socketId.slice(0, 8)}${
+              view.pointer
+                ? `(${Math.round(view.pointer.x)},${Math.round(view.pointer.y)})`
+                : "(no pointer)"
+            }`,
+        )
         .join(", ");
       if (summary !== loggedCursorsRef.current) {
         loggedCursorsRef.current = summary;
         console.debug(`[qqdraw] remote cursors: ${summary || "none"}`);
       }
     }
-  }, []);
+  }, [clearPendingFlush]);
 
   const setCollaborators = useCallback(
     (collaborators: CollaboratorView[]) => {
       collaboratorsRef.current = collaborators;
 
-      // Presence arrives faster than a screen refresh; coalesce per frame.
-      if (collaboratorsFrameRef.current !== null) return;
+      // Presence arrives faster than a screen refresh, so coalesce. A frame is
+      // the right alignment, but it is not enough on its own: a hidden tab never
+      // gets one, and a callback requested while hidden can be dropped for good,
+      // which would leave the guard below set and freeze remote cursors until a
+      // reload. The timer is the safety net - it still fires when hidden, so a
+      // tab that is looked at again already has the current collaborators.
+      if (
+        collaboratorsFrameRef.current !== null ||
+        collaboratorsTimerRef.current !== null
+      ) {
+        return;
+      }
+
       collaboratorsFrameRef.current = requestAnimationFrame(flushCollaborators);
+      collaboratorsTimerRef.current = window.setTimeout(
+        flushCollaborators,
+        FLUSH_FALLBACK_MS,
+      );
     },
     [flushCollaborators],
   );
@@ -417,15 +457,28 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   }, [sceneBackground]);
 
   useEffect(() => {
+    // Frames do not run while the tab is hidden, so anything a peer sent in the
+    // meantime may never have been painted. Re-apply on return so the cursors
+    // are right the moment the tab is looked at again.
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (collaboratorsRef.current.length === 0) return;
+      flushCollaborators();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [flushCollaborators]);
+
+  useEffect(() => {
     return () => {
       if (sendTimerRef.current !== null) {
         window.clearTimeout(sendTimerRef.current);
       }
-      if (collaboratorsFrameRef.current !== null) {
-        cancelAnimationFrame(collaboratorsFrameRef.current);
-      }
+      clearPendingFlush();
     };
-  }, []);
+  }, [clearPendingFlush]);
 
   return (
     <div className="h-full w-full">
