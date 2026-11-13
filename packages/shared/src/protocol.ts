@@ -16,7 +16,23 @@ export type Peer = {
   userId: string;
   name: string;
   joinedAt: number;
+  /**
+   * Whether this participant is a person or an agent acting for one.
+   *
+   * Decided by the server, never claimed by a client, so it can be trusted for
+   * how a cursor is drawn. It says nothing about permission: an agent acts on
+   * behalf of the connection that asked for it, and that connection's access
+   * was already checked.
+   *
+   * Optional on the wire so a peer from an older build still arrives, and reads
+   * as a person — the same lenient defaulting the pointer's tool uses.
+   */
+  kind?: PeerKind;
 };
+
+export const PEER_KINDS = ["human", "agent"] as const;
+
+export type PeerKind = (typeof PEER_KINDS)[number];
 
 /**
  * Tools a peer can hold. Mirrors the tool types the canvas reports, plus
@@ -174,6 +190,64 @@ export type ViewportBounds = {
   height: number;
 };
 
+/**
+ * The lifecycle of one agent turn, from the question to the last element.
+ *
+ * These are real stages of a pipeline the server owns, not a cosmetic spinner:
+ * a viewer can tell "waiting on the model" from "drawing", which is the whole
+ * point of watching an agent work.
+ */
+export const AGENT_TURN_STATES = [
+  "thinking",
+  "partitioning",
+  "drawing",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
+
+export type AgentTurnState = (typeof AGENT_TURN_STATES)[number];
+
+/**
+ * One cursor in a turn.
+ *
+ * A worker's `id` is a synthetic connection id, so its cursor is real presence:
+ * it is keyed, eased and cleaned up by exactly the machinery that already draws
+ * a person's cursor.
+ */
+export const AGENT_NODE_STATES = ["waiting", "drawing", "done", "failed"] as const;
+
+export type AgentNodeState = (typeof AGENT_NODE_STATES)[number];
+
+export type AgentNode = {
+  id: string;
+  /** The supervisor's id, or null for the supervisor itself. */
+  parentId: string | null;
+  /** Shown on the cursor and the rail: "lead", "checkout", "api". */
+  role: string;
+  state: AgentNodeState;
+  progress: { done: number; total: number };
+};
+
+/**
+ * A turn is one supervision tree, sent whole rather than as deltas.
+ *
+ * The tree is tiny (one supervisor plus at most a few workers), and a snapshot
+ * is idempotent: a reconnect or a late join needs no ordering guarantees, the
+ * same reason `welcome` carries a presence snapshot instead of a replay.
+ */
+export type AgentTurn = {
+  requestId: string;
+  /** The person who asked, so a shared board can attribute what appeared. */
+  by: string;
+  state: AgentTurnState;
+  nodes: AgentNode[];
+};
+
+/** Workers are capped: each one is a cursor, a model call and a region. */
+export const MAX_AGENT_NODES = 6;
+export const MAX_AGENT_ROLE_LENGTH = 32;
+
 /** Whether a follow message starts a subscription or ends one. */
 export type FollowAction = "follow" | "unfollow";
 
@@ -210,6 +284,8 @@ export type ServerMessage =
       peers: Peer[];
       /** Keyed by socket id, so every connection is a cursor. */
       presence: Record<string, PresenceEntry>;
+      /** A turn already in flight, so a late join sees "drawing 3 of 5". */
+      agent?: AgentTurn | null;
     }
   | { t: "elements"; elements: SceneElement[]; from: string }
   | { t: "files"; files: SceneFile[]; from: string }
@@ -220,6 +296,8 @@ export type ServerMessage =
   | { t: "follow"; from: string; target: string; action: FollowAction }
   /** The followed connection's viewport, pushed only while it is followed. */
   | { t: "viewport"; from: string; bounds: ViewportBounds }
+  /** The whole supervision tree, sent whenever a stage or a count changes. */
+  | ({ t: "agent" } & AgentTurn)
   | { t: "error"; code: string; message: string }
   | { t: "pong" };
 

@@ -1,7 +1,9 @@
 import {
   mergeElements,
   sortByFractionalIndex,
+  type AgentTurn,
   type Peer,
+  type PeerKind,
   type PresenceEntry,
   type PresenceState,
   type SceneElement,
@@ -16,6 +18,8 @@ export type Member = {
   userId: string;
   name: string;
   joinedAt: number;
+  /** A person, or an agent drawing on one's behalf. Decided here, not by a client. */
+  kind: PeerKind;
   presence: PresenceState;
   /** Sends a pre-serialised payload to this socket. */
   send: (payload: string) => void;
@@ -40,6 +44,16 @@ export class Room {
   private dirty = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushInFlight: Promise<void> | null = null;
+
+  /**
+   * The turn in flight, kept in the room rather than in a request handler.
+   *
+   * A turn lasts seconds, so someone joining or reconnecting mid-run has to be
+   * told what is happening instead of seeing an empty board and then elements
+   * appearing from nowhere. Live state, deliberately not persisted: a restarted
+   * server has no cursor to show, and claiming otherwise would be a lie.
+   */
+  private turn: AgentTurn | null = null;
 
   constructor(
     boardId: string,
@@ -89,10 +103,30 @@ export class Room {
           userId: member.userId,
           name: member.name,
           joinedAt: member.joinedAt,
+          kind: member.kind,
         });
       }
     }
     return [...byUser.values()];
+  }
+
+  /** The turn in flight, for the welcome payload and for the agent rail. */
+  get agentTurn(): AgentTurn | null {
+    return this.turn;
+  }
+
+  /**
+   * Replaces the turn snapshot and tells the room.
+   *
+   * Whole snapshots rather than deltas: the tree is one supervisor plus a few
+   * workers, so sending it whole is cheaper than the ordering guarantees a
+   * delta stream would need.
+   */
+  setAgentTurn(turn: AgentTurn | null): void {
+    this.turn = turn;
+    if (turn) {
+      this.broadcast({ t: "agent", ...turn });
+    }
   }
 
   /**

@@ -312,6 +312,10 @@ async function handleHello(
     userId,
     name,
     joinedAt,
+    // Everything that arrives over /ws is a person at a browser. An agent is
+    // seated by the room itself, with its own connection id, and never by a
+    // client claiming to be one.
+    kind: "human",
     presence: EMPTY_PRESENCE,
     send: (payload) => {
       try {
@@ -334,6 +338,7 @@ async function handleHello(
     name,
     joinedAt,
     socketId: session.socketId,
+    kind: "human" as const,
   };
 
   send(session, {
@@ -344,6 +349,7 @@ async function handleHello(
     files: room.fileList,
     peers: room.peers(),
     presence: room.presenceSnapshot(),
+    agent: room.agentTurn,
   });
 
   room.broadcast(
