@@ -157,7 +157,7 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-paper">
+    <div className="flex h-dvh flex-col bg-canvas">
       <BoardHeader
         boardId={board.id}
         title={title}
@@ -174,7 +174,7 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
 
         {!hasScene && collab.status !== "closed" ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <p className="rounded-full border border-line bg-surface/90 px-4 py-2 text-sm text-muted shadow-sm">
+            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
               Joining the board…
             </p>
           </div>
@@ -182,7 +182,7 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
 
         {collab.status === "reconnecting" ? (
           <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
-            <p className="rounded-full border border-line bg-surface/95 px-3 py-1.5 text-xs text-muted shadow-sm">
+            <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
               Connection lost — reconnecting…
             </p>
           </div>

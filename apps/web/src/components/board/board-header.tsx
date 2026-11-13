@@ -5,13 +5,18 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
 import type { Identity } from "@/lib/identity";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { PresenceBar } from "./presence-bar";
 
-const STATUS_COPY: Record<CollabStatus, { label: string; dot: string }> = {
-  connecting: { label: "Connecting", dot: "bg-amber-500" },
-  open: { label: "Live", dot: "bg-emerald-600" },
-  reconnecting: { label: "Reconnecting", dot: "bg-amber-500 animate-pulse" },
-  closed: { label: "Offline", dot: "bg-red-500" },
+/**
+ * Status is text plus a small square, never a coloured dot — the design system
+ * keeps colour out of the chrome (docs/design-system.md §1).
+ */
+const STATUS_COPY: Record<CollabStatus, { label: string; live: boolean }> = {
+  connecting: { label: "Connecting", live: false },
+  open: { label: "Live", live: true },
+  reconnecting: { label: "Reconnecting", live: false },
+  closed: { label: "Offline", live: false },
 };
 
 export function BoardHeader({
@@ -53,25 +58,28 @@ export function BoardHeader({
   }
 
   return (
-    <header className="z-20 flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-paper/85 px-4 py-3 backdrop-blur-md sm:px-6">
+    <header className="z-20 flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
       <Link
         href="/"
-        className="grid size-8 shrink-0 place-items-center rounded-full border border-line text-muted transition-colors hover:border-ink/25 hover:text-ink"
+        className="grid size-7 shrink-0 place-items-center rounded-control border border-line text-secondary transition-colors hover:bg-surface-active hover:text-ink"
         aria-label="Back to all boards"
       >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-          <path
-            d="M8.5 2.5 4 7l4.5 4.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M15 6l-6 6 6 6" />
         </svg>
       </Link>
 
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <input
           value={title}
           onChange={(event) => onTitleChange(event.target.value)}
@@ -84,27 +92,33 @@ export function BoardHeader({
           }}
           aria-label="Board title"
           maxLength={120}
-          className="min-w-0 flex-1 truncate border-b border-transparent bg-transparent pb-0.5 font-display text-lg leading-tight tracking-tight outline-none transition-colors hover:border-line focus:border-ink/30 sm:text-xl"
+          className="min-w-0 flex-1 truncate rounded-control bg-transparent px-1.5 py-1 text-sm font-medium outline-none transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle"
         />
+
         <span
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-medium text-muted"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-control border border-line px-2 py-1 font-mono text-[11px] text-secondary"
           title={`Realtime status: ${statusCopy.label}`}
         >
-          <span className={`size-1.5 rounded-full ${statusCopy.dot}`} />
-          <span className="hidden sm:inline">{statusCopy.label}</span>
-          <span className="sr-only sm:hidden">{statusCopy.label}</span>
+          <span
+            aria-hidden="true"
+            className={`size-1.5 rounded-[1px] ${
+              statusCopy.live ? "bg-ink" : "bg-muted"
+            }`}
+          />
+          {statusCopy.label}
         </span>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-2">
         <PresenceBar peers={peers} self={self} onRenameSelf={onRenameSelf} />
         <button
           type="button"
           onClick={() => void copyShareLink()}
-          className="rounded-full border border-line px-3 py-1.5 text-xs font-medium transition-colors hover:border-ink/25 hover:bg-surface"
+          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
-          {shareState === "copied" ? "Link copied" : "Share"}
+          {shareState === "copied" ? "Copied" : "Share"}
         </button>
+        <ThemeToggle />
       </div>
     </header>
   );
