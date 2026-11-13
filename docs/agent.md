@@ -61,10 +61,10 @@ the same `DiagramPlan` the JSON path produces. One source of geometry for the
 whole board, and a reader that is testable in Bun with no browser.
 
 A **sketch** is a picture: a shape, an object, a scene, a table, a few words. It
-comes back as primitives — rectangle, ellipse and diamond, a grid, plus text and
-arrows — and code places them. "Draw a big circle in the centre" is one ellipse,
-not a flow of boxes. "Draw a cat" is a head, two ears, a body, eyes and a nose.
-"Draw a periodic table" is one grid, not four boxes naming the blocks.
+comes back as primitives — rectangle, ellipse and diamond, a note, a grid, plus
+text and arrows — and code places them. "Draw a big circle in the centre" is one
+ellipse, not a flow of boxes. "Draw a cat" is a head, two ears, a body, eyes and
+a nose. "Draw a periodic table" is one grid, not four boxes naming the blocks.
 
 Asking for a circle must never produce a grid, and asking for an architecture
 must never produce a scatter of shapes. The prompt states both rules, and the
@@ -518,7 +518,7 @@ and an answer that names them wins.
 
 The model still never sees a coordinate. It says what to draw and roughly where:
 
-- `shape` — `rectangle`, `ellipse`, `diamond`
+- `shape` — `rectangle`, `ellipse`, `diamond`, `note`
 - `text` — words, at a size that is a word rather than a number
 - `grid` — a table: `columns`, `rows`, and a cell per entry, addressed by
   column and row
@@ -534,6 +534,13 @@ what the asker can see; "big" means `large`. Style is a named colour plus
 `dashed`, `rounded`, `opacity` and `angle`. Everything stays inside the view: a
 shape is fitted to it, and a stroke that would hang off it is moved back in
 rather than squashed.
+
+`note` is a sticky note, and it is deliberately not just "a rectangle with a
+label": it is built by `noteElements()` in `@qqdraw/shared`, the same builder the
+board's note button uses. "Add a sticky saying buy milk" therefore produces the
+object a person would have made, down to the pale fill and the words centred in
+it — and either can be typed into afterwards by double-clicking. A note takes no
+style, because a note that is not a note is a rectangle.
 
 ### Strokes
 
@@ -551,6 +558,14 @@ Both store their geometry as a bounding box with the points rebased onto its top
 corner. That is not cosmetic: a stroke that goes left or up from its origin would
 otherwise be stored with a negative width, and every box drawn around it — the
 frame, the selection, the undo target — would sit on the wrong side of it.
+
+The points themselves are `[x, y]` **pairs**, never `{x, y}` objects. The canvas
+reads them positionally, and because it computes bounds for the whole scene at
+once, one object-shaped point throws "object is not iterable" before a single
+frame is painted — for every client in the room, not just the line's own. The
+room's door (`renderableElements`) reads both forms and repairs an element that
+arrived wrong, so a board saved by a buggy builder heals on load instead of dying;
+but a builder should write pairs.
 
 ```json
 { "op": "line", "length": 0.6, "angle": 90, "dashed": true }
@@ -688,6 +703,43 @@ A turn that was stopped part-way keeps whatever it drew, so it can be undone too
 A failed turn, or one already undone, offers `retry` instead, for the person who
 asked — asking again is the useful thing there, and undoing work that no longer
 exists is not.
+
+## When a turn does not finish
+
+A board has one agent slot, so a turn that never ends would block every later
+request. Three mechanisms, in the order a person meets them:
+
+**Stop.** While a turn is running the rail offers `stop`. It aborts the turn on
+this connection — the only one a connection can be running — and the run unwinds
+at its next checkpoint: cursors are unseated, the turn reports `cancelled`, and
+whatever it had already drawn stays on the board and can be undone from the same
+row. A person is the fastest judge of "this is not coming back".
+
+**The deadline.** A turn gets `TURN_DEADLINE_MS` (three minutes), sized from the
+slowest legitimate turn: a judgement, two planner attempts, and the drawing
+budget. When it passes, the watchdog aborts the run _and_ ends the turn itself,
+because a promise wedged somewhere the abort cannot reach would otherwise never
+settle.
+
+**Staleness.** `turnInFlight` is false for a turn older than that deadline, even
+if nothing ended it. The clock starts at the turn's _first_ publish and is not
+restarted by progress, so a turn that keeps reporting cannot keep itself alive —
+which is exactly how a wedged turn hid before.
+
+Two distinctions matter here, and both were once bugs:
+
+- **"There is a turn" is not "an agent is busy".** The room keeps the last
+  turn — finished ones included — so a late joiner sees what just happened. Every
+  surface that gates on busy asks `isTurnInFlight()`, never `turn !== null`.
+- **Slow is not stuck.** A drawing is paced to five seconds, but the model in
+  front of it is not the same budget: `thinking` may legitimately last a minute on
+  a slow provider. The five-second ceiling is a promise about drawing, not about
+  waiting for an answer.
+
+A stopped or lost turn keeps its provenance, so it reverts like any other. A
+turn that ends without drawing anything offers `retry`, which re-sends the last
+prompt — the person who asked is the one who knows whether the request was still
+wanted.
 
 ## What happens in one turn
 
@@ -993,6 +1045,86 @@ Answers are validated before anything is drawn. When an answer is unusable, the
 model is told exactly what failed — `line 4: the arrow after "cart" points at
 nothing` for a flowchart, `nodes[3].label` for a plan — and gets one chance to
 correct it.
+
+## One model, two producers
+
+The board has surfaces a person drives directly — open a template, jump to a
+section, drop a note, download the result — and the rule that keeps them from
+drifting is that **none of them is a second implementation**. Each one is the
+agent's own machinery, reached without asking a model:
+
+| Surface   | A person                          | The agent                             | One implementation                                 |
+| --------- | --------------------------------- | ------------------------------------- | -------------------------------------------------- |
+| Templates | picks one from the gallery        | chooses one from a described request  | `SCAFFOLDS`, in `@qqdraw/shared`                   |
+| Sections  | reads the outline, clicks to jump | draws a frame per region and names it | `frameOutline()` reads the frames it already makes |
+| Notes     | presses the note button           | fills a column of them in a scaffold  | `noteElements()`, in `@qqdraw/shared`              |
+| Export    | downloads PNG, SVG or the scene   | —                                     | client-side only, by nature                        |
+
+The catalog and the note recipe live in `@qqdraw/shared` rather than in the
+server, because both sides have to agree on them. A gallery offering a layout the
+agent cannot draw, or a note that does not sit next to an agent's note, would be
+two products sharing a canvas.
+
+### A plan, not a prompt
+
+A blank template is a deterministic picture: a retro is three empty columns, and
+no model needs to be asked which. So the gallery sends the ask with a **plan**:
+
+```json
+{
+  "t": "ask",
+  "prompt": "retrospective",
+  "plan": { "mode": "scaffold", "scaffold": { "template": "retro" } }
+}
+```
+
+The turn is otherwise identical — it seats cursors, draws a frame, lands the
+columns one at a time, and reverts as one request. Two differences are deliberate:
+
+- **No planner is called.** `run()` draws the plan it was handed instead of asking
+  for one, so a template costs no tokens and cannot be misrouted by a model that
+  reads "retro" as something else.
+- **No "thinking" state.** That state means "waiting for a model". A plan arrives
+  already decided, so the rail goes straight to drawing rather than claiming time
+  is being spent somewhere it is not.
+
+The client's plan is validated before it travels and again on arrival. The wire
+parser checks only what needs no context — that the mode is `scaffold` and that
+the template is one this build can draw, so a tab left open across a deploy is
+refused rather than silently drawing something else. The server then reads it
+with the same `parseAgentPlan` it uses on a model's answer: neither side is
+trusted more than the other.
+
+A plan-carrying ask still needs a prompt. The prompt is what the turn is recorded
+and replayed as; it is simply never sent to a model.
+
+### Notes are cards
+
+A note is not an element type. It is a rectangle with a text element bound to it,
+which is what makes resize, edit, undo and collaboration work without teaching the
+canvas anything new. `noteElements()` in `@qqdraw/shared` is the one builder: the
+note button calls it with a pale fill and centred words, a scaffold's card calls
+it with a white fill and left-aligned words. What a producer chooses is only what
+makes it that producer's — the fill, the size, the alignment.
+
+Every note carries `customData.qqdraw.note`, beside `agent` when an agent drew it,
+so "is this a note" is answerable from an element alone and does not depend on
+matching a colour.
+
+### Export is the one exception
+
+The board can be downloaded as PNG, as SVG (with the scene embedded, so it opens
+again here editable) or as a `.excalidraw` scene file. There is no agent
+equivalent, and there cannot be: the bytes come from **this tab's renderer**, and
+the server holds elements rather than pictures. An agent that announced "I
+exported your board" would be describing a file it has no way to produce or
+hand over. So export is documented as a person's surface, not quietly given a
+fake agent twin.
+
+Two details are worth knowing. Export always renders the light board: the canvas
+is authored light in both themes and Carbon Dark inverts it with a CSS filter, so
+a dark export would be inverted twice. And the export covers the _whole board_,
+not the viewport — what is downloaded is the drawing, not the camera.
 
 ## Where agents differ from people
 
