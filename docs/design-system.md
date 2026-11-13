@@ -175,10 +175,44 @@ labels at 11–12px, values mono. No card-inside-card nesting.
 
 ## 6. What is deliberately not achromatic
 
-Collaborator identity colours (avatars, remote cursors) are **content**: they
-distinguish people, and mapping an avatar to a cursor matters more than palette
-purity. They are hash-derived, low-saturation tints over a hairline ring, and
-they are the only sanctioned colour in the chrome.
+Collaborator identity colours are **content**: they distinguish people, and
+mapping an avatar to a cursor matters more than palette purity. They are the
+only sanctioned colour in the chrome.
+
+Each user gets one colour pair from `presenceColorForId` in `@qqdraw/shared`.
+It is derived from the user id, so every client agrees, and it names both halves
+upfront because they do different jobs:
+
+| Use                                                             | Token        | Why                                                                                         |
+| --------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------- |
+| Avatar fill, canvas cursor, remote selection outline, name chip | `background` | Pastel (light enough for the cursor's charcoal name label and for a hairline-ringed avatar) |
+| Avatar initials, borders                                        | `stroke`     | Darker partner of the same hue, readable as text                                            |
+
+| Hue    | `background` | `stroke`  |
+| ------ | ------------ | --------- |
+| clay   | `#f6c6b8`    | `#b4462a` |
+| amber  | `#f3dcaf`    | `#8a6417` |
+| olive  | `#dce7b4`    | `#5f7327` |
+| green  | `#bee4ce`    | `#2c6e4f` |
+| teal   | `#b7e1e4`    | `#1b6673` |
+| blue   | `#c3d6f5`    | `#35559c` |
+| violet | `#d6ccf3`    | `#5b3e9e` |
+| pink   | `#f2c6d8`    | `#9c3963` |
+
+Rules:
+
+- One colour per **user**, not per socket: reconnecting, or opening the same
+  board in a second tab, keeps the identity.
+- The avatar chip and the cursor must use the same entry. A user seeing a blue
+  avatar and a green cursor will assume they are two people.
+- Never use these hues for chrome (toolbars, buttons, status).
+- Excalidraw derives its own cursor colour from a hash unless it is given
+  `Collaborator.color`; the fork honours the supplied value, so pass it.
+- In Carbon Dark the canvas is rendered by inverting it, so cursors are
+  transformed as well. Identity chips apply the same
+  `invert(93%) hue-rotate(180deg)`, which is what keeps a chip and its cursor
+  the same colour in both modes. The palette itself is authored for light; do
+  not add a second, dark palette.
 
 ---
 
