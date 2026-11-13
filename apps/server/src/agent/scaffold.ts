@@ -1,206 +1,56 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { SceneElement } from "@qqdraw/shared";
+import {
+  MAX_SCAFFOLD_ITEMS,
+  MAX_SCAFFOLD_ITEM,
+  MAX_SCAFFOLD_LABEL,
+  MAX_SCAFFOLD_SECTIONS,
+  MAX_SCAFFOLD_TITLE,
+  SCAFFOLDS,
+  isScaffoldTemplate,
+  noteElements,
+  noteTextHeight,
+  scaffoldOption,
+  type Quadrant,
+  type ScaffoldFamily,
+  type ScaffoldOption,
+  type ScaffoldPlan,
+  type ScaffoldSection,
+  type SceneElement,
+} from "@qqdraw/shared";
 import { frameIdFor, frameIndexFor } from "./build.ts";
 
 /**
- * A planning scaffold: the box a thought goes in.
+ * Turning a scaffold plan into elements, and the stops a cursor draws them with.
  *
- * A diagram answers "what are the parts". A scaffold answers "where does my
- * thinking go" — a retro with three columns, a 2×2 to sort a backlog into, a
- * mind map with a middle to branch from. The model's job is the content; the
- * geometry, the headings and the empty state are decided here, which is what
- * lets a bare template draw in a few hundred milliseconds with no tokens spent.
+ * The catalog itself — the templates, their headings and the caps — lives in
+ * `@qqdraw/shared`, because the board's gallery offers the same list. This file
+ * is only the geometry: four families, one builder each, and the frame that
+ * holds them. Everything below is deterministic and content-independent, so the
+ * same plan always produces the same picture and a blank template needs no
+ * model at all.
  *
- * Templates are the vocabulary. Like `DIALECTS`, this list may only name things
- * that have a builder: a template with no geometry is a card that draws nothing,
- * and code cannot tell by looking at it.
- *
- * Four families rather than thirteen layouts, because people recognise the
- * family and not the instance: a retro and a kanban are the same columns with
- * different headings, and adding a third is a line in the catalog.
+ * Re-exported so the rest of the server keeps one import site for scaffold
+ * vocabulary and does not have to know it moved.
  */
+export {
+  MAX_SCAFFOLD_ITEMS,
+  MAX_SCAFFOLD_ITEM,
+  MAX_SCAFFOLD_LABEL,
+  MAX_SCAFFOLD_SECTIONS,
+  MAX_SCAFFOLD_TITLE,
+  SCAFFOLDS,
+  isScaffoldTemplate,
+  scaffoldOption,
+} from "@qqdraw/shared";
 
-export type ScaffoldTemplate =
-  | "brainstorm"
-  | "retro"
-  | "kanban"
-  | "roadmap"
-  | "journey"
-  | "review"
-  | "themes"
-  | "why"
-  | "compare"
-  | "sprint"
-  | "matrix"
-  | "mindmap"
-  | "fishbone";
-
-export type ScaffoldFamily = "columns" | "axes" | "radial" | "spine";
-
-/** Where a section sits in a 2×2. Only the `axes` family reads it. */
-export type Quadrant = "tl" | "tr" | "bl" | "br";
-
-export type ScaffoldOption = {
-  id: ScaffoldTemplate;
-  /** The Choice's criteria, and the name the hint uses. */
-  name: string;
-  description: string;
-  family: ScaffoldFamily;
-  /**
-   * The headings a blank template opens with.
-   *
-   * Required, because a template that cannot draw without a model is not a
-   * template: "draw an empty retro" must work with no content at all.
-   */
-  sections: readonly string[];
-  /** The two ends of each axis, low then high. Only `axes` reads it. */
-  axes?: { x: [string, string]; y: [string, string] };
-};
-
-export const SCAFFOLDS: readonly ScaffoldOption[] = [
-  {
-    id: "brainstorm",
-    name: "sticky-note wall",
-    description:
-      "A pile of ideas to generate before judging any of them: options for a name, features to consider, everything we could try. The picture is a wide space of separate short notes.",
-    family: "columns",
-    sections: ["Ideas", "Build on", "Park"],
-  },
-  {
-    id: "retro",
-    name: "retrospective",
-    description:
-      "A look back at work that has already happened: what went well, what did not, what to change next time. The picture is three columns of notes.",
-    family: "columns",
-    sections: ["Went well", "Didn't work", "Try next"],
-  },
-  {
-    id: "kanban",
-    name: "kanban board",
-    description:
-      "Work in flight, moving through stages: to do, doing, done; backlog, in progress, shipped. The picture is columns that stand for a status.",
-    family: "columns",
-    sections: ["Backlog", "Doing", "Done"],
-  },
-  {
-    id: "roadmap",
-    name: "roadmap",
-    description:
-      "Work ordered by when it happens: now, next, later; this quarter, next quarter; phase one to three. The picture is columns that stand for a period of time.",
-    family: "columns",
-    sections: ["Now", "Next", "Later"],
-  },
-  {
-    id: "journey",
-    name: "story map",
-    description:
-      "What a person does, in the order they do it: sign up, browse, buy, return; discover, decide, use, come back. The picture is stages read left to right.",
-    family: "columns",
-    sections: ["Discover", "Decide", "Use", "Return"],
-  },
-  {
-    id: "review",
-    name: "critique",
-    description:
-      "A structured pass over something that exists, finding what to keep and what to fix: a design review, a read-through, a critique of a plan. The picture separates what works from what does not.",
-    family: "columns",
-    sections: ["Keep", "Problems", "Fix"],
-  },
-  {
-    id: "themes",
-    name: "grouping by theme",
-    description:
-      "Loose material sorted into named groups: everything said in a workshop, the findings of a study, a wall of notes to cluster. The picture is one column per theme.",
-    family: "columns",
-    sections: ["Theme", "Evidence", "Next step"],
-  },
-  {
-    id: "why",
-    name: "five whys",
-    description:
-      "One problem chased down through its causes: why it happened, why that happened, until the root cause. The picture is a chain of questions ending in one conclusion.",
-    family: "columns",
-    sections: ["Problem", "Why", "Why", "Root cause"],
-  },
-  {
-    id: "compare",
-    name: "comparison",
-    description:
-      "Two or three options weighed against shared criteria: which database, which supplier, which design. The picture is a criterion per row and an option per column.",
-    family: "columns",
-    sections: ["Criterion", "Option A", "Option B"],
-  },
-  {
-    id: "sprint",
-    name: "design sprint",
-    description:
-      "A fixed run of workshop days: understand, sketch, decide, prototype, test. The picture is the days in order, each holding what happens in it.",
-    family: "columns",
-    sections: ["Understand", "Sketch", "Decide", "Prototype", "Test"],
-  },
-  {
-    id: "matrix",
-    name: "2×2 matrix",
-    description:
-      "Things sorted by two measures at once: impact against effort, urgency against importance, cost against value. The picture is four quadrants around a crossing pair of axes.",
-    family: "axes",
-    // No headings: a 2×2's four corners are named by its axes, so a blank matrix
-    // that shipped with "Quick wins" hard-coded would contradict the first person
-    // to ask for a different pair of measures.
-    sections: [],
-    axes: {
-      x: ["low effort", "high effort"],
-      y: ["low impact", "high impact"],
-    },
-  },
-  {
-    id: "mindmap",
-    name: "mind map",
-    description:
-      "One idea opening into branches, each with its own points: a topic explored outward, a plan broken into areas, notes radiating from a centre. The picture is a centre with branches around it.",
-    family: "radial",
-    sections: ["Branch", "Branch", "Branch"],
-  },
-  {
-    id: "fishbone",
-    name: "fishbone",
-    description:
-      "One effect with the causes that produced it, sorted into categories: why a launch failed, what makes a process slow, the reasons for a defect. The picture is a spine, a head and bones.",
-    family: "spine",
-    sections: ["People", "Process", "Tooling", "Environment"],
-  },
-];
-
-export function scaffoldOption(id: ScaffoldTemplate): ScaffoldOption {
-  return SCAFFOLDS.find((entry) => entry.id === id)!;
-}
-
-export function isScaffoldTemplate(value: string): value is ScaffoldTemplate {
-  return SCAFFOLDS.some((entry) => entry.id === value);
-}
-
-/** Caps, so a model answering a workshop into one section cannot fill a board. */
-export const MAX_SCAFFOLD_SECTIONS = 8;
-export const MAX_SCAFFOLD_ITEMS = 12;
-export const MAX_SCAFFOLD_LABEL = 48;
-export const MAX_SCAFFOLD_ITEM = 120;
-export const MAX_SCAFFOLD_TITLE = 80;
-
-export type ScaffoldSection = {
-  label: string;
-  items: string[];
-  /** Where it sits, for the `axes` family. Absent everywhere else. */
-  at: Quadrant | null;
-};
-
-export type ScaffoldPlan = {
-  template: ScaffoldTemplate;
-  /** Blank when the answer gave none; the frame then carries the template name. */
-  title: string;
-  sections: ScaffoldSection[];
-  /** Overrides the catalog's axis ends when the person's words differ. */
-  axes: { x: [string, string]; y: [string, string] } | null;
-};
+export type {
+  Quadrant,
+  ScaffoldFamily,
+  ScaffoldOption,
+  ScaffoldPlan,
+  ScaffoldSection,
+  ScaffoldTemplate,
+} from "@qqdraw/shared";
 
 export type ScaffoldParse =
   | { ok: true; scaffold: ScaffoldPlan }
@@ -637,9 +487,14 @@ function segment(input: Segment): SceneElement {
     // Points are offsets from the box's top-left, not from the first point: a
     // line that runs up and to the left still sits inside its own bounds, which
     // is what the editor expects when it re-commits the element.
+    //
+    // `[x, y]` pairs, not `{x, y}` objects. That is the stored representation of
+    // a linear element — the editor destructures each point positionally, so an
+    // object throws "object is not iterable" deep in the renderer and takes the
+    // whole board down with it, not just the line.
     points: [
-      { x: input.from.x - minX, y: input.from.y - minY },
-      { x: input.to.x - minX, y: input.to.y - minY },
+      [input.from.x - minX, input.from.y - minY],
+      [input.to.x - minX, input.to.y - minY],
     ],
     lastCommittedPoint: null,
     startBinding: null,
@@ -649,28 +504,13 @@ function segment(input: Segment): SceneElement {
   } as SceneElement;
 }
 
-/** How many lines a label needs at a given width, hard breaks included. */
-function lineCount(text: string, width: number, fontSize: number): number {
-  const perLine = Math.max(1, Math.floor(width / (fontSize * 0.56)));
-  return text
-    .split("\n")
-    .reduce(
-      (total, line) => total + Math.max(1, Math.ceil(line.length / perLine)),
-      0,
-    );
-}
-
-function textHeight(text: string, width: number, fontSize: number): number {
-  return lineCount(text, width, fontSize) * fontSize * LINE_HEIGHT;
-}
-
 /** A card tall enough for its words, and never shorter than the family's minimum. */
 function cardHeight(text: string, width: number, minimum: number): number {
   // Measured at the width the words actually get, not the width of the card:
   // twelve points of inset on each side is a whole word on a narrow column.
   return Math.max(
     minimum,
-    textHeight(text, width - CARD_TEXT_INSET, CARD_FONT) + 28,
+    noteTextHeight(text, width - CARD_TEXT_INSET, CARD_FONT) + 28,
   );
 }
 
@@ -813,49 +653,35 @@ function buildFamily(
   return columns(input);
 }
 
-/** A card with its words bound inside it: the unit every family stacks. */
+/**
+ * A card with its words bound inside it: the unit every family stacks.
+ *
+ * The recipe is the shared note's — see `noteElements` — because an agent's card
+ * and a person's sticky note are the same object on a board. What stays local is
+ * what makes it a card: it is read from the left, it is white so the column's
+ * wash shows around it, and it is shorter in the type than a note someone will
+ * type into.
+ */
 function card(
   input: FamilyInput,
   key: string,
   rect: Rect,
   text: string,
 ): { shape: SceneElement; label: SceneElement } {
-  const shapeId = `${input.prefix}-c-${key}`;
-  const labelId = `${input.prefix}-c-${key}-t`;
-  const inner = Math.max(1, rect.width - CARD_TEXT_INSET);
-  const height = textHeight(text, inner, CARD_FONT);
-
-  return {
-    shape: shape({
-      id: shapeId,
-      type: "rectangle",
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-      strokeColor: CARD_STROKE,
-      backgroundColor: CARD_FILL,
-      rounded: true,
-      bound: labelId,
-      frameId: input.frameId,
-      customData: input.customData,
-      now: input.now,
-    }),
-    label: label({
-      id: labelId,
-      x: rect.x + CARD_INSET,
-      y: rect.y + (rect.height - height) / 2,
-      width: inner,
-      height,
-      text,
-      fontSize: CARD_FONT,
-      align: "left",
-      containerId: shapeId,
-      frameId: input.frameId,
-      customData: input.customData,
-      now: input.now,
-    }),
-  };
+  return noteElements({
+    shapeId: `${input.prefix}-c-${key}`,
+    labelId: `${input.prefix}-c-${key}-t`,
+    rect,
+    text,
+    fill: CARD_FILL,
+    stroke: CARD_STROKE,
+    fontSize: CARD_FONT,
+    align: "left",
+    inset: CARD_INSET,
+    frameId: input.frameId,
+    customData: input.customData,
+    now: input.now,
+  });
 }
 
 /**
@@ -1261,7 +1087,7 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
         x: centreRect.x + 14,
         y: centreRect.y + 12,
         width: centreRect.width - 28,
-        height: textHeight(centreText, centreRect.width - 28, HEAD_FONT),
+        height: noteTextHeight(centreText, centreRect.width - 28, HEAD_FONT),
         text: centreText,
         fontSize: HEAD_FONT,
         containerId: centreId,
@@ -1446,7 +1272,7 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
         x: headRect.x + 14,
         y: headRect.y + 14,
         width: headRect.width - 28,
-        height: textHeight(headText, headRect.width - 28, HEAD_FONT),
+        height: noteTextHeight(headText, headRect.width - 28, HEAD_FONT),
         text: headText,
         fontSize: HEAD_FONT,
         containerId: headId,
@@ -1490,7 +1316,7 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
     const material = [bone.label, ...bone.items].join("\n");
     const height = Math.max(
       BONE_CARD_MIN,
-      textHeight(material, BONE_CARD_WIDTH - 24, CARD_FONT) + 24,
+      noteTextHeight(material, BONE_CARD_WIDTH - 24, CARD_FONT) + 24,
     );
 
     const rect: Rect = {
@@ -1531,9 +1357,9 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
       label({
         id: boneTextId,
         x: rect.x + 12,
-        y: rect.y + (rect.height - textHeight(material, rect.width - 24, CARD_FONT)) / 2,
+        y: rect.y + (rect.height - noteTextHeight(material, rect.width - 24, CARD_FONT)) / 2,
         width: rect.width - 24,
-        height: textHeight(material, rect.width - 24, CARD_FONT),
+        height: noteTextHeight(material, rect.width - 24, CARD_FONT),
         text: material,
         fontSize: CARD_FONT,
         align: "left",
