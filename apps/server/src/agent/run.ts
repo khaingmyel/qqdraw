@@ -1,0 +1,514 @@
+import {
+  type AgentNode,
+  type AgentTurn,
+  type AgentTurnState,
+  type SceneElement,
+} from "@qqdraw/shared";
+import { buildDiagram } from "./build.ts";
+import {
+  layoutPlan,
+  packArtifacts,
+  type PlacedArtifact,
+} from "./layout.ts";
+import { parsePartition, type RegionPlan } from "./partition.ts";
+import type { Room } from "../realtime/rooms.ts";
+
+/**
+ * Runs one agent turn: think, split the work, reserve space, then draw.
+ *
+ * The shape of this file is the answer to "who does what". A supervisor decides
+ * the split and draws the frames; workers each fill exactly one frame. A worker
+ * is a cursor, a region, and one batch of elements — no worker ever touches
+ * another's region, so nothing has to be locked and a failure costs one region
+ * rather than the turn.
+ *
+ * Nothing here talks to a model directly. `Planner` is the seam: today a stub,
+ * tomorrow an OpenAI-compatible call, later possibly a graph engine. The
+ * orchestrator only knows what it needs from each.
+ */
+
+export type Point = { x: number; y: number };
+
+/**
+ * The five things an orchestrator needs from the board. Narrow on purpose: a
+ * test can implement it in twenty lines, and the real adapter is the only place
+ * that knows about rooms, sockets or broadcasts.
+ */
+export type AgentBoard = {
+  /** Seats a cursor. The same id is used as its user id, so one agent is one peer. */
+  seat(input: { id: string; userId: string; name: string; at: Point }): void;
+  move(id: string, at: Point | null): void;
+  unseat(id: string): void;
+  add(elements: SceneElement[], from: string): void;
+  /** Publishes the whole supervision tree, which is what the rail renders. */
+  publish(turn: AgentTurn): void;
+};
+
+export type Planner = {
+  /**
+   * Untrusted by construction: an LLM answer. The orchestrator validates it with
+   * `parsePartition` rather than trusting the type, because a model that returns
+   * the wrong shape is a bad day, not a broken build.
+   */
+  partition(input: { prompt: string; signal: AbortSignal }): Promise<unknown>;
+};
+
+export type RunInput = {
+  board: AgentBoard;
+  planner: Planner;
+  /** What the person asked, verbatim. */
+  prompt: string;
+  /** The person who asked, stamped on every element. */
+  by: string;
+  requestId: string;
+  /** Top-left of the whole turn in scene coordinates. */
+  origin?: Point;
+  /**
+   * Stops the wave. What has already been drawn stays: a half-finished diagram a
+   * person can keep editing beats a board that empties itself under them.
+   */
+  signal?: AbortSignal;
+};
+
+export type RunResult = {
+  state: "done" | "failed" | "cancelled";
+  /** Set when the turn drew less than it planned. */
+  reason: string | null;
+  regions: number;
+  elements: number;
+};
+
+export interface Orchestrator {
+  run(input: RunInput): Promise<RunResult>;
+}
+
+export type Timings = {
+  /** Gap between two workers starting, so a wave reads as a wave. */
+  staggerMs: number;
+  /** One cursor waypoint. The client already eases between them. */
+  cursorStepMs: number;
+  /** Distance between waypoints, in scene units. */
+  cursorStepPx: number;
+  /** How long a finished worker's cursor parks before it leaves. */
+  settleMs: number;
+  /** Packed regions wrap at about this width. */
+  packWidth: number;
+};
+
+const DEFAULT_TIMINGS: Timings = {
+  staggerMs: 280,
+  cursorStepMs: 40,
+  cursorStepPx: 140,
+  settleMs: 700,
+  packWidth: 1_600,
+};
+
+/** A long trip is still a few hundred milliseconds, not a tour of the board. */
+const MAX_CURSOR_STEPS = 24;
+
+export const LEAD_ROLE = "lead";
+
+export function agentUserId(requestId: string, role: string): string {
+  return `agent:${requestId}:${role}`;
+}
+
+function countDrawable(region: RegionPlan): number {
+  return region.plan.nodes.length + region.plan.edges.length;
+}
+
+export type LocalOrchestratorOptions = {
+  timings?: Partial<Timings>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+/**
+ * The in-process orchestrator.
+ *
+ * Kept behind `Orchestrator` because the next step after a fixed wave is a graph
+ * that can re-plan mid-turn — a worker fails, the split was wrong, the person
+ * changes their mind. That is a different data structure, not a different idea,
+ * so the caller should not have to care which one it is holding.
+ */
+export class LocalOrchestrator implements Orchestrator {
+  private readonly timings: Timings;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(options: LocalOrchestratorOptions = {}) {
+    this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+    this.now = options.now ?? Date.now;
+    this.sleep =
+      options.sleep ??
+      ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  }
+
+  async run(input: RunInput): Promise<RunResult> {
+    const { board, planner, prompt, by, requestId } = input;
+    const signal = input.signal ?? new AbortController().signal;
+    const origin = input.origin ?? { x: 0, y: 0 };
+
+    const supervisor: AgentNode = {
+      id: agentUserId(requestId, LEAD_ROLE),
+      parentId: null,
+      role: LEAD_ROLE,
+      state: "waiting",
+      progress: { done: 0, total: 0 },
+    };
+    const nodes: AgentNode[] = [supervisor];
+    const seated = new Set<string>();
+    let elementsDrawn = 0;
+    let regionsPlanned = 0;
+
+    const publish = (state: AgentTurnState): void => {
+      board.publish({
+        requestId,
+        by,
+        state,
+        // A copy per publish: the room stores the snapshot it was handed, and a
+        // shared array would keep mutating after it had been sent.
+        nodes: nodes.map((node) => ({ ...node, progress: { ...node.progress } })),
+      });
+    };
+
+    const finish = (
+      state: "done" | "failed" | "cancelled",
+      reason: string | null,
+    ): RunResult => {
+      for (const id of seated) board.unseat(id);
+      seated.clear();
+
+      // The node vocabulary has no "cancelled": a cursor that stopped is, from
+      // the board's point of view, one that did not finish.
+      supervisor.state = state === "done" ? "done" : "failed";
+      publish(state);
+
+      return { state, reason, regions: regionsPlanned, elements: elementsDrawn };
+    };
+
+    try {
+      publish("thinking");
+
+      const raw = await planner.partition({ prompt, signal });
+      if (signal.aborted) return finish("cancelled", "The request was cancelled.");
+
+      const parsed = parsePartition(raw);
+      if (!parsed.ok) return finish("failed", parsed.error);
+
+      const { regions } = parsed.partition;
+      regionsPlanned = regions.length;
+
+      const layouts = regions.map((region) => layoutPlan(region.plan));
+      const packed = packArtifacts(layouts, {
+        maxWidth: this.timings.packWidth,
+      });
+
+      for (const region of regions) {
+        nodes.push({
+          id: agentUserId(requestId, region.role),
+          parentId: supervisor.id,
+          role: region.role,
+          state: "waiting",
+          progress: { done: 0, total: countDrawable(region) },
+        });
+      }
+      supervisor.progress = { done: 0, total: regions.length };
+      publish("partitioning");
+
+      const centre = {
+        x: origin.x + packed.width / 2,
+        y: origin.y + packed.height / 2,
+      };
+
+      const lead = agentUserId(requestId, LEAD_ROLE);
+      board.seat({ id: lead, userId: lead, name: LEAD_ROLE, at: centre });
+      seated.add(lead);
+
+      // Frames first, in one batch. The frame is the reservation: it tells a
+      // person where the agents are about to work before anything lands there.
+      const frames: SceneElement[] = [];
+      for (const [index, artifact] of packed.artifacts.entries()) {
+        const region = regions[index]!;
+        frames.push(
+          ...buildDiagram(artifact.layout, {
+            requestId,
+            workerId: region.role,
+            regionId: region.role,
+            by,
+            originX: origin.x + artifact.x,
+            originY: origin.y + artifact.y,
+            part: "frame",
+            now: this.now(),
+          }),
+        );
+      }
+      board.add(frames, lead);
+
+      publish("drawing");
+
+      const outcomes = await Promise.all(
+        regions.map((region, index) =>
+          this.drawRegion({
+            board,
+            region,
+            artifact: packed.artifacts[index]!,
+            index,
+            requestId,
+            by,
+            origin,
+            centre,
+            signal,
+            seated,
+            nodes,
+            supervisor,
+            publish,
+            onDrawn: (count) => {
+              elementsDrawn += count;
+            },
+          }),
+        ),
+      );
+
+      if (signal.aborted) return finish("cancelled", "The request was cancelled.");
+
+      const failed = outcomes.filter((outcome) => outcome === "failed").length;
+      if (failed === outcomes.length) {
+        return finish("failed", "None of the regions could be drawn.");
+      }
+
+      return finish(
+        "done",
+        failed > 0 ? `${failed} of ${outcomes.length} regions could not be drawn.` : null,
+      );
+    } catch (error) {
+      return finish("failed", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /**
+   * One worker: sit down at its frame, draw it, then leave.
+   */
+  private async drawRegion(args: {
+    board: AgentBoard;
+    region: RegionPlan;
+    artifact: PlacedArtifact;
+    index: number;
+    requestId: string;
+    by: string;
+    origin: Point;
+    centre: Point;
+    signal: AbortSignal;
+    seated: Set<string>;
+    nodes: AgentNode[];
+    supervisor: AgentNode;
+    publish: (state: AgentTurnState) => void;
+    onDrawn: (count: number) => void;
+  }): Promise<"done" | "failed" | "cancelled"> {
+    const {
+      board,
+      region,
+      artifact,
+      index,
+      requestId,
+      by,
+      origin,
+      centre,
+      signal,
+      seated,
+      nodes,
+      supervisor,
+      publish,
+    } = args;
+
+    await this.sleep(this.timings.staggerMs * index);
+    if (signal.aborted) return "cancelled";
+
+    const node = nodes.find((entry) => entry.role === region.role);
+    if (!node) return "failed";
+
+    node.state = "drawing";
+    publish("drawing");
+
+    const id = agentUserId(requestId, region.role);
+    const topLeft = { x: origin.x + artifact.x, y: origin.y + artifact.y };
+
+    // Workers emerge from the supervisor rather than materialising at their
+    // frame, which is what makes the turn read as one agent directing others.
+    board.seat({ id, userId: id, name: region.role, at: centre });
+    seated.add(id);
+
+    await this.travel(
+      board,
+      id,
+      centre,
+      {
+        x: topLeft.x + artifact.layout.width / 2,
+        y: topLeft.y + artifact.layout.height / 2,
+      },
+      signal,
+    );
+    if (signal.aborted) return "cancelled";
+
+    try {
+      const elements = buildDiagram(artifact.layout, {
+        requestId,
+        workerId: region.role,
+        regionId: region.role,
+        by,
+        originX: topLeft.x,
+        originY: topLeft.y,
+        part: "contents",
+        now: this.now(),
+      });
+
+      board.add(elements, id);
+      args.onDrawn(elements.length);
+
+      node.state = "done";
+      node.progress = { done: node.progress.total, total: node.progress.total };
+      supervisor.progress = {
+        done: supervisor.progress.done + 1,
+        total: supervisor.progress.total,
+      };
+      publish("drawing");
+    } catch {
+      node.state = "failed";
+      this.releaseFrame({ board, region, artifact, requestId, by, origin });
+      publish("drawing");
+      return "failed";
+    } finally {
+      await this.sleep(this.timings.settleMs);
+      board.unseat(id);
+      seated.delete(id);
+    }
+
+    return "done";
+  }
+
+  private async travel(
+    board: AgentBoard,
+    id: string,
+    from: Point,
+    to: Point,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const distance = Math.hypot(dx, dy);
+    const steps = Math.min(
+      MAX_CURSOR_STEPS,
+      Math.max(1, Math.round(distance / this.timings.cursorStepPx)),
+    );
+
+    for (let step = 1; step <= steps; step++) {
+      if (signal.aborted) return;
+      await this.sleep(this.timings.cursorStepMs);
+      if (signal.aborted) return;
+
+      const ratio = step / steps;
+      board.move(id, { x: from.x + dx * ratio, y: from.y + dy * ratio });
+    }
+  }
+
+  /**
+   * Takes back the frame of a region that could not be drawn.
+   *
+   * The tombstone is the frame rebuilt with the same deterministic id, so there
+   * is no lookup and no chance of deleting someone else's element.
+   */
+  private releaseFrame(args: {
+    board: AgentBoard;
+    region: RegionPlan;
+    artifact: PlacedArtifact;
+    requestId: string;
+    by: string;
+    origin: Point;
+  }): void {
+    try {
+      const [frame] = buildDiagram(args.artifact.layout, {
+        requestId: args.requestId,
+        workerId: args.region.role,
+        regionId: args.region.role,
+        by: args.by,
+        originX: args.origin.x + args.artifact.x,
+        originY: args.origin.y + args.artifact.y,
+        part: "frame",
+        now: this.now(),
+      });
+      if (!frame) return;
+
+      args.board.add(
+        [
+          {
+            ...frame,
+            isDeleted: true,
+            version: (frame.version as number) + 1,
+            versionNonce: (frame.versionNonce as number) + 1,
+          },
+        ],
+        agentUserId(args.requestId, args.region.role),
+      );
+    } catch {
+      // Releasing is best-effort: a frame left behind is untidy, not unsafe, and
+      // must not mask the failure that caused it.
+    }
+  }
+}
+
+/**
+ * Wires an orchestrator to a live room.
+ *
+ * The only place that knows an agent is a `Member` with a no-op socket. That is
+ * deliberate: an agent is not a client, and giving it a socket would mean
+ * inventing a connection that does not exist.
+ */
+export function roomBoard(room: Room): AgentBoard {
+  return {
+    seat({ id, userId, name, at }) {
+      const joinedAt = Date.now();
+      room.addMember({
+        socketId: id,
+        userId,
+        name,
+        joinedAt,
+        kind: "agent",
+        presence: {
+          pointer: { x: at.x, y: at.y },
+          button: "up",
+          selectedElementIds: [],
+        },
+        send: () => {},
+        close: () => {},
+      });
+      room.broadcast({
+        t: "peer-joined",
+        peer: { userId, name, joinedAt, kind: "agent" },
+        socketId: id,
+      });
+    },
+
+    move(id, at) {
+      room.moveCursor(id, at);
+    },
+
+    unseat(id) {
+      const left = room.removeMember(id);
+      if (!left) return;
+      room.broadcast({
+        t: "peer-left",
+        userId: left.userId,
+        socketId: left.socketId,
+      });
+    },
+
+    add(elements, from) {
+      const { accepted } = room.applyElements(elements);
+      if (accepted.length === 0) return;
+      room.broadcast({ t: "elements", elements: accepted, from });
+    },
+
+    publish(turn) {
+      room.setAgentTurn(turn);
+    },
+  };
+}

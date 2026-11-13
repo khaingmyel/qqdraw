@@ -244,21 +244,26 @@ export function MembersPanel({
     }
   }
 
-  const onlineIds = new Set(peers.map((peer) => peer.userId));
+  // Agents are peers on the wire — a cursor needs a name and a colour — but they
+  // are not people, so they never appear in a roster of people. Their turn has
+  // its own place on screen.
+  const people = peers.filter((peer) => peer.kind !== "agent");
+
+  const onlineIds = new Set(people.map((peer) => peer.userId));
   const memberIds = new Set((members ?? []).map((member) => member.userId));
   const memberNames = new Map(
     (members ?? []).map((member) => [member.userId, member.name]),
   );
 
-  const selfPeer = peers.find((peer) => peer.userId === selfUserId) ?? null;
+  const selfPeer = people.find((peer) => peer.userId === selfUserId) ?? null;
   const displaySelfName =
     selfPeer?.name ?? memberNames.get(selfUserId ?? "") ?? selfName;
 
-  const guests = peers.filter(
+  const guests = people.filter(
     (peer) => peer.userId !== selfUserId && !memberIds.has(peer.userId),
   );
 
-  const onlineCount = peers.length;
+  const onlineCount = people.length;
 
   function followButton(userId: string, name: string) {
     const online = onlineIds.has(userId);
@@ -482,7 +487,7 @@ export function MembersPanel({
                 })
               )
             ) : (
-              peers.map((peer) => {
+              people.map((peer) => {
                 const isSelf = peer.userId === selfUserId;
 
                 return (

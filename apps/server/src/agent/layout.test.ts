@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { ARTIFACT_PADDING, layoutPlan, measureNode } from "./layout";
+import {
+  ARTIFACT_PADDING,
+  FRAME_GAP,
+  layoutPlan,
+  measureNode,
+  packArtifacts,
+} from "./layout";
 import type { DiagramPlan } from "./plan";
 
 function plan(nodes: DiagramPlan["nodes"], edges: DiagramPlan["edges"] = []): DiagramPlan {
@@ -123,5 +129,61 @@ describe("layoutPlan", () => {
     );
 
     expect(result.nodes).toHaveLength(2);
+  });
+});
+
+describe("packArtifacts", () => {
+  const one = layoutPlan(plan([{ id: "a", label: "A", kind: "service" }]));
+  const two = layoutPlan(plan([{ id: "b", label: "B", kind: "service" }]));
+
+  function overlaps(
+    a: { x: number; y: number; layout: { width: number; height: number } },
+    b: { x: number; y: number; layout: { width: number; height: number } },
+  ): boolean {
+    return (
+      a.x < b.x + b.layout.width &&
+      b.x < a.x + a.layout.width &&
+      a.y < b.y + b.layout.height &&
+      b.y < a.y + a.layout.height
+    );
+  }
+
+  test("lays the first artifact at the origin of the packed area", () => {
+    const packed = packArtifacts([one]);
+
+    expect(packed.artifacts[0]!.x).toBe(0);
+    expect(packed.artifacts[0]!.y).toBe(0);
+    expect(packed.width).toBe(one.width);
+    expect(packed.height).toBe(one.height);
+  });
+
+  test("puts artifacts side by side, a gap apart", () => {
+    const packed = packArtifacts([one, two]);
+
+    expect(packed.artifacts[1]!.x).toBe(one.width + FRAME_GAP);
+    expect(packed.artifacts[1]!.y).toBe(0);
+    expect(packed.width).toBe(one.width + FRAME_GAP + two.width);
+  });
+
+  test("wraps to a new shelf when the row is full", () => {
+    const packed = packArtifacts([one, two], { maxWidth: one.width * 2 });
+
+    expect(packed.artifacts[1]!.x).toBe(0);
+    expect(packed.artifacts[1]!.y).toBe(one.height + FRAME_GAP);
+    expect(packed.height).toBe(one.height * 2 + FRAME_GAP);
+  });
+
+  test("never overlaps two regions", () => {
+    const packed = packArtifacts([one, two, one, two], { maxWidth: one.width * 2 });
+
+    for (const [index, left] of packed.artifacts.entries()) {
+      for (const right of packed.artifacts.slice(index + 1)) {
+        expect(overlaps(left, right)).toBe(false);
+      }
+    }
+  });
+
+  test("is the same on every run", () => {
+    expect(packArtifacts([one, two])).toEqual(packArtifacts([one, two]));
   });
 });

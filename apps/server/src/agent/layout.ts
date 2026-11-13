@@ -42,6 +42,12 @@ export const RANK_GAP = 88;
 export const NODE_GAP = 48;
 export const ARTIFACT_PADDING = 24;
 
+/** Distance between two regions' frames. Wide enough to read as separate work. */
+export const FRAME_GAP = 96;
+
+/** Packed regions wrap at about this width, so one turn does not run off-screen. */
+export const PACK_MAX_WIDTH = 1_600;
+
 const FONT_SIZE = 16;
 /** Helvetica-ish average advance; only used to size boxes, never to draw. */
 const CHAR_WIDTH = 0.55;
@@ -238,4 +244,58 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
     width: contentWidth + ARTIFACT_PADDING * 2,
     height: Math.max(ARTIFACT_PADDING, y - RANK_GAP) + ARTIFACT_PADDING,
   };
+}
+
+export type PlacedArtifact = {
+  layout: LaidOutPlan;
+  /** Top-left, relative to the packed area rather than the scene. */
+  x: number;
+  y: number;
+};
+
+export type PackedArtifacts = {
+  artifacts: PlacedArtifact[];
+  width: number;
+  height: number;
+};
+
+/**
+ * Places several artifacts side by side, wrapping into shelves.
+ *
+ * Regions are independent by design — a worker draws inside its own frame and
+ * never another's — so they only need to not overlap, not to share a grid. A
+ * shelf is enough for that, and deterministic, which a force layout is not.
+ *
+ * `layoutPlan` already includes its own padding, so a frame's reported size is
+ * exactly the rectangle this has to keep clear.
+ */
+export function packArtifacts(
+  layouts: readonly LaidOutPlan[],
+  options: { maxWidth?: number; gap?: number } = {},
+): PackedArtifacts {
+  const maxWidth = Math.max(1, options.maxWidth ?? PACK_MAX_WIDTH);
+  const gap = Math.max(0, options.gap ?? FRAME_GAP);
+
+  const artifacts: PlacedArtifact[] = [];
+  let x = 0;
+  let y = 0;
+  let shelfHeight = 0;
+  let width = 0;
+
+  for (const layout of layouts) {
+    // A single artifact wider than the shelf keeps its own row rather than
+    // being squashed or pushed to an infinite x.
+    if (x > 0 && x + layout.width > maxWidth) {
+      y += shelfHeight + gap;
+      x = 0;
+      shelfHeight = 0;
+    }
+
+    artifacts.push({ layout, x, y });
+    width = Math.max(width, x + layout.width);
+    shelfHeight = Math.max(shelfHeight, layout.height);
+    x += layout.width + gap;
+  }
+
+  return { artifacts, width, height: y + shelfHeight };
 }
