@@ -130,6 +130,31 @@ bun run dev            # terminal 2: app (Turbopack HMR)
 Only one app file imports the canvas. If a fork change requires touching more
 than that file, the change probably belongs in the fork instead.
 
+### The brand layer
+
+All canvas visual divergence — icons, palette, chrome — lives in one folder,
+`vendor/excalidraw/packages/excalidraw/qqdraw/`. Upstream files are left alone so
+merges stay mechanical.
+
+| File         | Role                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `icons.tsx`  | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`. |
+| `theme.scss` | Brand tokens (paper/ink/clay), toolbar and island styling, dark variants. Imported **last** from `index.tsx`.                                              |
+| `logo.tsx`   | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                               |
+
+Two rules that are easy to break silently:
+
+1. **`theme.scss` must remain the last CSS import in `index.tsx`.** It wins on
+   equal specificity purely by position in the bundled stylesheet; move it
+   earlier and the build still passes while the UI reverts to Excalidraw's look.
+2. **Repeat dark values under `&.theme--dark`.** `.excalidraw.theme--dark`
+   outranks the plain `.excalidraw` block, so a light-only token edit does not
+   carry over.
+
+To change the accent, edit the tokens at the top of `theme.scss`; to add a tool
+icon, add it to `icons.tsx` with the shared `qqIconProps` and wire it in
+`shapes.tsx`.
+
 ---
 
 ## 5. Invariants
