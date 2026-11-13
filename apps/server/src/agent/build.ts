@@ -117,6 +117,9 @@ function element(base: ElementBase): SceneElement {
 function shapeFor(kind: LaidOutNode["kind"]): string {
   switch (kind) {
     case "queue":
+    case "decision":
+      // Both are a place where one thing becomes another; a diamond reads that
+      // way whether the request was about a queue or about a choice.
       return "diamond";
     case "actor":
       return "ellipse";

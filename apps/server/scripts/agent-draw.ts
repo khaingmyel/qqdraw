@@ -43,9 +43,25 @@ console.log(`prompt   ${prompt}`);
 console.log("");
 
 const started = performance.now();
+
+// Timed separately, because "9 s" is not actionable: the model and the wave
+// have different fixes, and only one of them is worth waiting on.
+let planMs = 0;
+const inner = plannerFromEnv();
+const timed = {
+  async partition(input: { prompt: string; signal: AbortSignal }) {
+    const at = performance.now();
+    try {
+      return await inner.partition(input);
+    } finally {
+      planMs = Math.round(performance.now() - at);
+    }
+  },
+};
+
 const result: RunResult = await new LocalOrchestrator({ timings: { staggerMs: 0 } }).run({
   board,
-  planner: plannerFromEnv(),
+  planner: timed,
   prompt,
   by: "probe",
   requestId: `probe-${Date.now()}`,
@@ -55,7 +71,9 @@ const elapsed = Math.round(performance.now() - started);
 console.log(`stages   ${[...new Set(stages)].join(" → ")}`);
 console.log(`result   ${result.state} · ${result.regions} regions · ${result.elements} elements${result.reason ? ` · ${result.reason}` : ""}`);
 console.log(`agents   ${seats.join(", ") || "(none)"}`);
-console.log(`elapsed  ${elapsed} ms`);
+console.log(
+  `timing   plan ${planMs} ms · draw ${elapsed - planMs} ms · total ${elapsed} ms`,
+);
 console.log("");
 
 for (const batch of batches) {

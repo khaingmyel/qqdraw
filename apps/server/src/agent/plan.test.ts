@@ -46,6 +46,31 @@ describe("parsePlan", () => {
     if (result.ok) expect(result.plan.nodes[0]!.label).toBe("Checkout API");
   });
 
+  test("accepts the plain kinds a non-technical request needs", () => {
+    const result = parsePlan(
+      plan({
+        nodes: [
+          { id: "a", label: "Draft the outline", kind: "step" },
+          { id: "b", label: "Enough sources?", kind: "decision" },
+          { id: "c", label: "Hand in", kind: "step" },
+        ],
+        edges: [
+          { from: "a", to: "b" },
+          { from: "b", to: "c" },
+        ],
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.plan.nodes.map((node) => node.kind)).toEqual([
+        "step",
+        "decision",
+        "step",
+      ]);
+    }
+  });
+
   test("names the offending path, so a repair pass can be told what to fix", () => {
     const result = parsePlan(plan({ nodes: [{ id: "a", label: "A" }, { id: "b" }], edges: [] }));
 

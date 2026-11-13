@@ -48,17 +48,20 @@ const REQUEST_TIMEOUT_MS = 60_000;
 /** One repair is worth it; a third attempt is just paying twice for the same answer. */
 const MAX_ATTEMPTS = 2;
 
-const SYSTEM_PROMPT = `You split one drawing request into independent regions so several agents can draw at once.
+const SYSTEM_PROMPT = `You turn one request into a drawing: a few named regions, each with the nodes it needs and the edges between them.
 
 Rules:
-- Answer with 1 to ${MAX_PARTITION_REGIONS} regions. Each region becomes one frame on a shared board.
-- A role is one or two lowercase words naming the region: "checkout", "data-pipeline".
-- Each plan holds 2 to 6 nodes and the edges between them.
+- Answer with as many regions as the request actually needs, up to ${MAX_PARTITION_REGIONS}. One is a legitimate answer for a small request; more is not better.
+- A role is one or two lowercase words naming the region: "introduction", "checkout", "week-one".
+- Give a region as many nodes as it genuinely needs and no more. Two is a fine answer. Do not pad a small region to match a large one.
 - A node id is local to its plan and only connects edges; it is never shown.
-- A node kind is one of: ${PLAN_NODE_KINDS.join(", ")}. Use "service" when unsure.
-- A label is what a reader sees in a box: at most ${MAX_PLAN_LABEL_LENGTH} characters.
+- A node kind is one of: ${PLAN_NODE_KINDS.join(", ")}. Use "step" for an action in a process, "decision" for a choice, "actor" for a person or role, "store" for something kept, "note" for an aside.
+- A label is what a reader sees in a box: at most ${MAX_PLAN_LABEL_LENGTH} characters, in the words they would use themselves. Plain language beats jargon.
+- Label an edge when a reader would otherwise have to ask what it carries.
 - Regions must be independent. Never draw an edge from one region into another.
 - Never give positions, sizes, colours, coordinates or counts. Geometry is computed from what you say.
+
+This is used for any kind of request: a software architecture, a study plan, an essay outline, a project timeline, a decision the person is weighing up, a recipe. Read the request and choose the shape that fits it. Do not assume it is about software.
 
 If the request is vague, choose a sensible, conventional structure and name it. Do not ask questions.`;
 

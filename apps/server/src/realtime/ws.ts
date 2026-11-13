@@ -8,6 +8,7 @@ import {
 } from "@qqdraw/shared";
 import { sessionUser } from "../auth/session.ts";
 import { boardForViewer } from "../boards/service.ts";
+import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { roomRegistry } from "./rooms.ts";
@@ -252,6 +253,19 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             t: "error",
             code: "agent-busy",
             message: "The agent is still drawing the last request",
+          });
+          break;
+        }
+
+        // Checked after the busy test so a refusal that cost nothing does not
+        // spend a turn of the budget.
+        const verdict = askBudget.take(session.accountId);
+        if (!verdict.allowed) {
+          const minutes = Math.max(1, Math.ceil(verdict.retryAfterMs / 60_000));
+          send(session, {
+            t: "error",
+            code: "agent-rate-limited",
+            message: `That is ${verdict.limit} requests this hour — try again in ${minutes} minute${minutes === 1 ? "" : "s"}`,
           });
           break;
         }
