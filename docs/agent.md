@@ -29,6 +29,27 @@ between them. It comes back as regions of nodes and edges, and code lays it out.
 That is why the boxes do not overlap and the arrows leave a border instead of
 disappearing under a shape.
 
+A diagram is drawn one of four ways, and the difference is what the picture is
+about. A **flowchart** is parts that exist together and connect: an architecture,
+an outline, a plan. A **sequence diagram** is messages between parties in an
+order: a handshake, a request flow, a conversation. An **entity-relationship
+diagram** is things that hold data and are linked: customers and orders, tables
+and keys. A **state diagram** is one thing moving between its conditions: an
+order's life, a ticket's stages, a connection's states. Two services are a
+flowchart; the same two services exchanging three calls are a sequence, because
+the calls are the thing being explained; the tables behind both are an ERD; one
+order travelling through them is a state diagram, because the condition is what
+changes. The flowchart and the sequence have separate IRs and separate layouts,
+because a graph has no way to say "after"; the other two need only a reader,
+because an ERD and a state machine are graphs already.
+
+The answer is written in Mermaid, because that is the diagram language a model is
+fluent in: `A -->|label| B` is a shape it has seen a million times, and the plan
+JSON is not. The text is never _rendered_ by Mermaid — its parser needs a DOM and
+its layout is dagre's — so `apps/server/src/agent/mermaid.ts` reads it back into
+the same `DiagramPlan` the JSON path produces. One source of geometry for the
+whole board, and a reader that is testable in Bun with no browser.
+
 A **sketch** is a picture: a shape, an object, a scene, a table, a few words. It
 comes back as primitives — rectangle, ellipse and diamond, a grid, plus text and
 arrows — and code places them. "Draw a big circle in the centre" is one ellipse,
@@ -46,6 +67,231 @@ A sketch turn is one worker, drawing one action at a time: the cursor travels to
 where the next primitive goes, that primitive lands, then it moves on. A drawing
 that appears in one frame is a paste; the same drawing, made part by part, is
 someone working.
+
+### What a diagram may say
+
+A region carries a `role`, a `title` and a `mermaid` flowchart:
+
+```json
+{
+  "role": "checkout",
+  "title": "Checkout, end to end",
+  "mermaid": "flowchart TD\n  web[Storefront] --> api[Checkout API]\n  api -->|writes| db[(Orders)]"
+}
+```
+
+The subset is small on purpose — this is a reader, not a renderer:
+
+- `flowchart TD` or `graph LR`. The direction is accepted and ignored: the layout
+  ranks top to bottom, and a transposed layout is work nobody has needed yet.
+- Arrows `-->`, `---`, `-.->`, `==>`, `===`, `<-->`, `--o`, `--x`, labelled as
+  `A -->|carries| B` or `A -- carries --> B`.
+- Shapes `A[box]`, `A(step)`, `A([step])`, `A((person))`, `A{choice}`,
+  `A{{choice}}`, `A[(kept)]`, `A[[box]]`, `A[/step/]`, `A>aside]`.
+- Chains (`A --> B --> C`), `;` separators, `%%` comments, a `--- title: … ---`
+  header, `accTitle:`, and the styling a model likes to add (`classDef`, `style`,
+  `class`, `linkStyle`, `click`, `direction`) — read, then ignored.
+
+Shape is a hint, as `kind` was: `A[box]` and `A[[box]]` both draw as a card, and
+the label is what a reader reads. What cannot be honoured is refused by name,
+with a line number — `subgraph` (a group is a region: answer with one region per
+group), `&`, an arrow that points at nothing, a shape that is never closed, and
+any dialect other than a flowchart. Refusing beats flattening: a dropped
+`subgraph` would silently lose the split that made it a separate worker's frame.
+
+Two losses are known and deliberate. A dotted or thick arrow draws solid, and
+`<-->` draws in one direction, because `PlanEdge` has no field for either yet.
+Adding them is a later, smaller change than teaching the compiler to pretend.
+
+### What a sequence diagram may say
+
+A region may hold a sequence instead of a flowchart, in the same
+`role`/`title`/`mermaid` fields. The reader picks by the first statement, so
+`sequenceDiagram` is unambiguous:
+
+```json
+{
+  "role": "sign-in",
+  "title": "Signing in, end to end",
+  "mermaid": "sequenceDiagram\n  autonumber\n  actor User\n  participant Edge as Edge Proxy\n  User->>+Edge: POST /login\n  Edge-->>-User: 200 OK"
+}
+```
+
+It gets its own IR and its own layout because its vertical axis is time. Ranking
+`User → Edge` and `Edge → User` by connection puts the reply above or beside the
+call, when what makes it a reply is that it came after.
+
+| Written                                    | Drawn                                           |
+| ------------------------------------------ | ----------------------------------------------- |
+| `participant X` / `participant X as Words` | a box, labelled                                 |
+| `actor X as Words`                         | a person, as an ellipse                         |
+| `A->>B: text` / `A->B: text`               | a solid arrow                                   |
+| `A-->>B: text` / `A-->B: text`             | a dashed reply                                  |
+| `A->>+B:` / `A-->>-B:`                     | a bar opens on the receiver / the sender's ends |
+| `Note over A[,B]: text`, `Note left of A:` | a note in a row of its own                      |
+| `alt G` … `else H` … `end`                 | a box around those involved, with a divider     |
+| `loop G` … `end`, `opt G` … `end`          | the same box, labelled                          |
+| `autonumber` / `autonumber off`            | `1.`, `2.` in front of each label               |
+| `accTitle:`, a `--- title: … ---` header   | the frame's heading                             |
+
+A participant exists from its first use, so `participant Edge as Edge Proxy` may
+come before or after the first message to `Edge`. A declaration upgrades whatever
+it finds, which is how an id first seen as `Edge` becomes "Edge Proxy".
+
+Refused by name, with a line number: `par`, `critical`, `break`, `rect`, `box`,
+`activate`, `deactivate`, `create`, `destroy`, `links`, `properties`, the `-x` and
+`-)` arrows, an `else` outside an `alt`, a fragment never closed with `end`, a
+note over more than a pair, and a note with no words. Activation is written with
+`+`/`-` on a message, so the statements that do it by hand are refused rather
+than ignored: a dropped `activate` changes who is working, and the picture would
+then be wrong rather than merely smaller.
+
+Limits: 4 000 characters of text, 12 participants, 60 items, 96 characters per
+label. Past those the answer is a refusal naming the line, not a truncated
+drawing.
+
+Two behaviours are worth knowing, both taken from Mermaid. The sign on a message
+is read against the **sender**: `John-->>-Alice` ends the work John was activated
+to do, and a reply has no way to end the work of the box it answers. And a bar
+that is never closed runs to the bottom of the diagram, because a period of work
+that never says it stopped has not stopped.
+
+### What an entity-relationship diagram may say
+
+A third reader, because an ERD is a graph: entities and the relations between
+them. It compiles to the same `DiagramPlan` a flowchart does — nodes of kind
+`entity`, and edges that may carry a cardinality at each end — so it is laid out
+and drawn by the same code, and a region holding one is presented like any other
+region.
+
+```json
+{
+  "role": "schema",
+  "title": "Shop, in tables",
+  "mermaid": "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string id PK\n    string email\n  }"
+}
+```
+
+| Written                       | Drawn                                             |
+| ----------------------------- | ------------------------------------------------- |
+| `CUSTOMER`                    | an entity box, named                              |
+| `CUSTOMER { string id PK … }` | the name, then one row per attribute              |
+| `p[Person]`                   | an entity whose box says Person                   |
+| `"ORDER ITEM"`                | a name with spaces, which needs the quotes        |
+| `A \|\|--o{ B : places`       | a solid relation, 1 at A and 0..* at B            |
+| `A }o..\|\| B : may`          | the same, dashed, because `..` is non-identifying |
+| `string id PK, FK`            | a row that keeps the keys it was given            |
+
+Cardinality is written against the entity it counts and mirrored on the right,
+as Mermaid writes it: `|o` on the left is `o|` on the right, `}|` is `|{`. The
+four it reads are exactly one (`||`), zero or one (`|o`), one or more (`}|`) and
+zero or more (`}o`). It is drawn as a short phrase — `1`, `0..1`, `1..*`, `0..*`
+— beside the end it belongs to, because the number of rows is the meaning and its
+position is not.
+
+An attribute row keeps its type, its name and any `PK`/`FK`/`UK`; a quoted
+comment after it is **dropped**. That is the one loss, and it is deliberate: the
+picture is not where a schema keeps its documentation, and a comment long enough
+to be useful is taller than the diagram it sits in.
+
+Refused by name, with a line number: a block written on one line, an attribute
+that is not `type name`, a relationship with no words after the colon, an
+attribute block never closed with `}`, a brace that closes nothing, more than 12
+attributes on one entity (list the keys, not the schema), and more than 40
+entities.
+
+An entity exists from its first mention, so a relationship may name one that is
+declared further down, and a declaration then adds its fields. A bare id upgraded
+later by `p[Person]` takes the readable words, exactly as a sequence participant
+does.
+
+### What a state diagram may say
+
+A fourth reader, and the same bargain as the ERD: a state machine is a graph of
+conditions and the events between them, so it compiles to the same `DiagramPlan`
+— nodes of kind `state`, plus `start` and `end` marks — and is laid out and
+drawn by the same code.
+
+```json
+{
+  "role": "lifecycle",
+  "title": "An order, from cart to door",
+  "mermaid": "stateDiagram-v2\n  [*] --> Cart\n  Cart --> Paid: pays\n  Paid --> Shipped: packed\n  Shipped --> Delivered: arrives\n  Cart --> Abandoned: gives up\n  Abandoned --> [*]\n  Delivered --> [*]"
+}
+```
+
+| Written                           | Drawn                                          |
+| --------------------------------- | ---------------------------------------------- |
+| `[*] --> Idle`                    | a filled dot, then an arrow into Idle          |
+| `Idle --> [*]`                    | a ring: the machine may stop here              |
+| `Idle --> Running: start`         | a rounded card, and the event on the arrow     |
+| `Idle --> Running: press` (again) | one arrow, labelled `press / hold`             |
+| `state "Waiting" as Waiting`      | a card whose name is the words after `state`   |
+| `Waiting : until it clears`       | the condition name, then that line beneath it  |
+| `state Check <<choice>>`          | a diamond, because that is what a choice draws |
+
+Every `[*]` is its own mark, not one shared node: a machine begins in one place
+but may finish in several, and three endings are three rings rather than one dot
+reused. The same glyph is a start when it sends an arrow and an end when it
+receives one, so the side of the line is what decides.
+
+Two events written on one transition are still one arrow, labelled with both —
+`press / hold` — because the pair would otherwise collide on one arrow id, and
+"either of these moves you" is what the text says.
+
+Refused by name, with a line number: a nested `state X { … }` (a nested machine
+is a region of its own), `note`, the `<<fork>>` and `<<join>>` stereotypes, a
+`[*]` standing on its own, and any line that is neither a state nor a transition.
+`<<choice>>` is the one stereotype kept, and it maps to a diamond, because that
+is exactly what it draws.
+
+`direction`, `classDef` and the other styling statements are read and ignored, as
+they are in a flowchart: they change how Mermaid would draw a thing, not what it
+says.
+
+### Which kind a request gets
+
+Four diagrams, one decision, made before the planner is asked.
+
+`apps/server/src/agent/dialect.ts` asks Jev one Choice — which of the dialects
+the request describes — plus a companion Noul, "does this describe a system, a
+process or a set of steps rather than a picture of a single thing?". Code turns
+the pair into a hint or into silence:
+
+| `is_diagram` | choice probability | what the planner is told                           |
+| ------------ | ------------------ | -------------------------------------------------- |
+| below 0.7    | anything           | nothing: probably a picture, so a dialect is noise |
+| 0.7 or above | below 0.65         | nothing: the choice was not settled                |
+| 0.7 or above | 0.65 or above      | "this reads as a sequence diagram", as a hint      |
+
+The hint is a sentence in the request, not a field in the answer: the planner
+still writes the Mermaid, and is told to ignore the hint if the request plainly
+says otherwise or if the request is a sketch or an edit. A request that names its
+own dialect — "a sequence diagram of signing in" — is settled in code with no
+call at all, and a request that names both is left to the planner rather than
+resolved by guessing.
+
+The vocabulary is only what the builders can draw, so it grows with them: a
+dialect nobody can draw is a flowchart wearing the wrong name. Entity-relationship
+diagrams were the first added this way, and they cost a reader: an ERD is a
+graph, so it reuses the flowchart's layout and builder with its own node style
+and multi-line labels. State diagrams followed on exactly those terms — states
+and transitions are a graph too — and needed a reader but no new layout. What is
+still absent from Mermaid's state vocabulary is deliberate: nested machines,
+notes, and the fork and join bars, each of which is refused by name rather than
+approximated by a shape it is not.
+
+A failed judgement is not a failure to draw: the planner is asked anyway, and
+`AGENT_DEBUG` prints why the hint was lost, because a bad key would otherwise be
+indistinguishable from a request with no hint. Without `TYPESAFE_API_KEY` there
+is no router at all and the planner chooses exactly as it did before.
+
+Every turn costs one judgement when the key is set, whichever mode the answer
+turns out to be. That is deliberate: the hint is asked before the planner, and
+asking afterwards would cost a second round trip plus a chance for the answer to
+disagree with itself. The call is the cheap half of the pipeline — one question
+set, no document — and the mistake it prevents is a picture of the wrong kind,
+which nothing downstream can repair.
 
 ### What a sketch may say
 
@@ -273,6 +519,134 @@ charcoal label bound inside has to stay legible on top of them. In sketch mode
 the model may name a fill, but from a fixed palette, so a drawing still reads as
 one board rather than a bag of colours.
 
+## How a drawing appears
+
+A turn is two animations that have to agree: a cursor that moves, and elements that
+land under it. They are paced from one number, `AGENT_REVEAL_MS`, because two
+independent settings is what produced a cursor that finished a row while the row
+was still painting.
+
+### Who moves
+
+- **The supervisor** is seated as `lead` at the centre of the packed area. It drops
+  every region's frame in one batch and never travels: the frames are the
+  reservation, not the drawing.
+- **Workers** sit one per region and are seated at the supervisor's own
+  coordinates — they literally emerge from it — then travel to their region's
+  centre. They start `staggerMs` apart (450 ms), which is what makes a wave read as
+  a wave rather than four cursors appearing at once.
+- **A sketch** is one worker labelled `drawing`, travelling to each action in turn.
+  **An edit** is one labelled `editing` with no supervisor, because it reserves no
+  space and has no frame to hold.
+
+A seat carries a tool hint on the wire — a frame for the supervisor, a rectangle for
+a worker — but an agent's cursor is always drawn as the plain arrow. A glyph at
+cursor size reads as a smudge, and the label, not the glyph, is what says what the
+agent is doing.
+
+A seat is also a first waypoint. The room is told the peer arrived and where it is,
+in that order, so a cursor appears the moment an agent sits down — which matters
+most for the supervisor, whose only other signal is the frames it drops.
+
+### A cursor's journey
+
+`travel()` walks a straight line and emits a waypoint every `cursorStepMs` (40 ms,
+so 25 a second) at `cursorSpeed` (650 units/s): about 26 units a hop, and never
+more than 120 hops — under five seconds even across a board nobody has panned to.
+
+Cadence and speed are separate settings on purpose. `AGENT_DELAY_SCALE` divides the
+speed, so a slower turn takes smaller hops at the same rate — never the same hops
+further apart. [Configuration](#configuration) has the long version of why that
+distinction is load-bearing.
+
+### The clock
+
+`DEFAULT_TIMINGS` in `run.ts` is the whole of it, and only the last column's
+multiplier is exposed to an operator:
+
+| Knob           | Default | What it does                                      |
+| -------------- | ------- | ------------------------------------------------- |
+| `staggerMs`    | 450     | gap between workers starting, so a wave is a wave |
+| `cursorStepMs` | 40      | how often a waypoint goes out                     |
+| `cursorSpeed`  | 650     | scene units per second                            |
+| `settleMs`     | 850     | how long a finished stop is held                  |
+| `packWidth`    | 1 600   | where packed regions wrap onto another shelf      |
+
+The reveal's two numbers live on the other side of the wire, in
+`packages/shared/src/agent.ts`: `AGENT_REVEAL_MS` (200, the window both sides
+honour) and `AGENT_REVEAL_STEP_MS` (45, how often the browser hands over a slice).
+They are in the shared package precisely because the orchestrator has to rest for
+the same window the browser paints over.
+
+### How 25 waypoints a second become motion
+
+A packet is a _target_, not a position: the browser commits presence on one
+animation frame (with a timer fallback, so a hidden tab is never stale) and the
+fork's `InteractiveCanvas` walks the drawn cursor toward that target —
+`1 - exp(-dt / 70 ms)`, snapping past 220 px because a jump that size is a
+teleport rather than a move, settling below 0.4 px, in scene coordinates so a
+local pan cannot drag the animation off it.
+
+The [README](../README.md#how-collaboration-works) covers that layer for every kind
+of motion — cursors, element geometry, a followed viewport. The agent-specific part
+is only that it sends positions and never animation, so its cursor is as smooth at
+25 packets a second as at 250.
+
+### How long a cursor stays
+
+A region is authorised as one batch and spread by the browser in 45 ms slices,
+sized `ceil(backlog / 4)` so any region finishes appearing inside one 200 ms window
+(see [What happens in one turn](#what-happens-in-one-turn)). The rest is therefore
+what has to outlast the spreading:
+
+| Mode    | Rest between stops                                          | Batch                 |
+| ------- | ----------------------------------------------------------- | --------------------- |
+| diagram | `settleMs` (850 ms)                                         | the whole region      |
+| sketch  | `max(revealDurationMs(n), min(settleMs / 2, 2000 / total))` | one action's elements |
+| edit    | `max(90, settleMs / 2)`                                     | one target's change   |
+
+A sketch rests longer on a heavy action — a grid row is many elements — and is
+never spread so thin that the cursor looks stuck. An edit is quicker throughout: it
+changes something that already exists, and a hand reaching for a box does not linger
+over it.
+
+### What a flowchart contributes
+
+In diagram mode a cursor does not choose where to go from the drawing: it goes to
+its region's centre and the region fills under it. So the order of the reveal is
+the builder's, taken from `layoutPlan`'s rank order — top rank first, then left to
+right, so a reveal reads downwards.
+
+A Mermaid flowchart contributes its own node order to that, and one more thing that
+is easy to miss: its back-edges are ignored when ranking. A cycle such as
+`retry --> api` is still drawn, but it weighs nothing, so a flow with a loop does
+not stretch its artifact and send the cursor on a longer tour to say the same thing.
+
+Nothing else about the text survives. The compile happens before the first cursor is
+seated, so the animation cannot tell a flowchart from a plan — which is also what
+makes the two paths look the same to a viewer.
+
+### What a sequence diagram contributes
+
+Nothing, to the cursor: a sequence artifact is presented exactly like a flowchart
+region. The compiler runs before the first seat, the worker travels to the
+region's centre, and the artifact fills under it in emission order — heading,
+participants, fragments, lifelines, bars, then messages. That order is the only
+thing the sequence adds to a reveal, and it is there so a conversation reads as
+being laid out rather than as arrows landing in an empty frame.
+
+### Present, or trace
+
+A diagram presents a region; a sketch draws. That is deliberate — walking a
+forty-node region node by node would spend a minute of cursor travel saying what is
+already visible — and it is why a diagram reads as a colleague laying out work while
+a sketch reads as someone drawing.
+
+Turning a diagram into a node-by-node trace is a change to `drawRegion` alone:
+build per node and edge (`build.ts` already separates a frame from its contents) and
+`travel` between them, with `drawSketch` as the template. Nothing upstream would
+change, because the plan is complete before anything moves.
+
 ## Where a turn lands
 
 A turn is drawn where its asker is looking. The browser sends the rectangle it
@@ -294,20 +668,21 @@ scroll the new plan aside afterwards.
 ## What the model is and is not asked
 
 The planner is asked for meaning only. In diagram mode that means what the boxes
-are, what kind each one is, and how they connect; in sketch mode it means what
-to draw and roughly where, in words; in edit mode it means which handle to
-change and in what way. It never sees or produces a coordinate, a
-size in pixels, a colour value or a z-order. Geometry is computed in code, which
+are and how they connect, written as a Mermaid flowchart; in sketch mode it means
+what to draw and roughly where, in words; in edit mode it means which handle to
+change and in what way. It never sees or produces a coordinate, a size in pixels,
+a colour value or a z-order. Geometry is computed in code, which
 is why boxes do not overlap and arrows leave a border instead of disappearing
 under a shape — and why a sketch cannot be scattered off-screen.
 
 The vocabulary is deliberately plain, because the same planner serves a software
-architecture, a study plan, an essay outline and a recipe. A node is a `step`, a
-`decision`, a `service`, a `store`, a `queue`, an `actor` or a `note`; several of
-those draw as the same shape, so the label is what a reader actually reads. The
-prompt is told not to assume the request is about software, and a test holds it
-to that: a prompt that assumed it would bend every answer towards services and
-queues.
+architecture, a study plan, an essay outline and a recipe. Mermaid's brackets say
+what a box is — `A[Text]` a box, `A(Text)` a step, `A{Text}` a choice,
+`A[(Text)]` something kept, `A((Text))` a person or role, `A>Text]` an aside — and
+those compile to the node kinds the builder draws, several of which share a
+shape. The label is what a reader actually reads. The prompt is told not to
+assume the request is about software, and a test holds it to that: a prompt that
+assumed it would bend every answer towards services and queues.
 
 A region gets as many nodes as it needs and no more. The prompt does not reward a
 fuller diagram, because a model asked for "two to six nodes" answers six every
@@ -316,7 +691,8 @@ sketch is capped: asked for a circle, a model that is allowed to be "helpful"
 will draw a circle, an arrow, a label and a legend.
 
 Answers are validated before anything is drawn. When an answer is unusable, the
-model is told the exact failing path — `nodes[3].label` — and gets one chance to
+model is told exactly what failed — `line 4: the arrow after "cart" points at
+nothing` for a flowchart, `nodes[3].label` for a plan — and gets one chance to
 correct it.
 
 ## Where agents differ from people
@@ -331,7 +707,8 @@ a late joiner should see them where they are. They are still not people:
   chose. It does not wear a toolbar glyph: at cursor size a glyph is a smudge,
   and it made an agent look like a tool rather than a colleague.
 - Agents never appear in the members list. Their turn has its own place.
-- A worker stays inside one frame; the supervisor roams and holds the whole turn.
+- A worker stays inside one frame; the supervisor holds the turn from the centre of
+  the work.
 
 ## Configuration
 
@@ -339,7 +716,7 @@ Two different models do two different jobs, and their settings are separate:
 
 | Variable                  | Job                                                    | Default                                                  |
 | ------------------------- | ------------------------------------------------------ | -------------------------------------------------------- |
-| `TYPESAFE_API_KEY`        | What a person's label means                            | none; labels are then resolved in code only              |
+| `TYPESAFE_API_KEY`        | What a label means, and which diagram a request is     | none; labels resolve in code, type by the planner        |
 | `TYPESAFE_MODEL`          | The judgement model, pinned                            | `jev-latest`                                             |
 | `TYPESAFE_SYSTEM_ONE_URL` | The judgement endpoint (a full path)                   | `https://api.typesafe.ai/v1/systemone`                   |
 | `AGENT_LLM_API_KEY`       | The planner (an OpenAI-compatible chat model)          | none                                                     |
