@@ -2,6 +2,7 @@
 
 import type {
   AiCapability,
+  BoardComment,
   BoardMeta,
   BoardVisibility,
   Peer,
@@ -11,7 +12,7 @@ import type {
   ViewportBounds,
 } from "@qqdraw/shared";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { clientApi } from "@/lib/api";
 import type { WelcomeMessage } from "@/lib/collab/connection";
 import { useCollab, type CollabSceneHandlers } from "@/lib/collab/use-collab";
@@ -19,6 +20,8 @@ import { ElementReveal } from "@/lib/collab/reveal";
 import { useIdentity } from "@/lib/identity";
 import { useStoredFlag } from "@/lib/preferences";
 import { BoardCanvas } from "./board-canvas";
+import { BoardChatPanel, CHAT_PANEL_WIDTH } from "./board-chat-panel";
+import { BoardCommentsLayer } from "./board-comments-layer";
 import { BoardHeader } from "./board-header";
 import { AgentDock } from "./agent-dock";
 import { BoardMinimap } from "./board-minimap";
@@ -52,6 +55,53 @@ function deliver(stage: StageHandle, message: SceneMessage): void {
   }
 }
 
+/** Chrome button on the bottom-right control grid, shared by the two panels. */
+function ClusterButton({
+  active,
+  label,
+  badge,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  label: string;
+  /**
+   * A count worth drawing on the button: things that happened while this
+   * control's panel was closed. `undefined` or zero draws nothing.
+   */
+  badge?: number;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      className={`relative grid size-7 place-items-center rounded-control border border-line shadow-floating backdrop-blur-md transition-colors ${
+        active
+          ? "bg-surface-active text-ink"
+          : "bg-glass text-secondary hover:bg-surface-active hover:text-ink"
+      }`}
+    >
+      {children}
+      {badge !== undefined && badge > 0 ? (
+        // Sat on the button's top-left corner, clear of the canvas underneath it
+        // and hidden from the accessible tree: the count is already in the
+        // button's own label, so announcing it twice would be noise.
+        <span
+          aria-hidden="true"
+          className="absolute -top-1.5 -left-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 font-mono text-[9px] leading-none tabular-nums text-surface ring-2 ring-canvas"
+        >
+          {badge > 9 ? "9+" : badge}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function BoardScreen({
   board,
   canManage,
@@ -73,6 +123,28 @@ export function BoardScreen({
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
+  /** Whether the next canvas click drops a comment pin. */
+  const [commentMode, setCommentMode] = useState(false);
+  /** The unsent pin's scene position while its composer is open. */
+  const [commentDraft, setCommentDraft] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  /** The thread whose card is open, if any. */
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  /**
+   * What this tab has read, for the unread badge on the chat button.
+   *
+   * Holds the newest line that was on screen when the drawer was last open.
+   * `null` means "nothing has been read yet", so the back-log a `welcome`
+   * brings is not reported as news; `{ id: null }` means the board was silent
+   * when it was read, so everything above it arrived afterwards. Written only
+   * when the reader acts — opening, closing, or a new snapshot — because an
+   * effect that sets state per arriving line is a render per message for a
+   * number that can be counted from the list instead.
+   */
+  const [readChat, setReadChat] = useState<{ id: string | null } | null>(null);
   /** Person whose viewport we are mirroring, for the chip highlight. */
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
 
@@ -92,6 +164,16 @@ export function BoardScreen({
     const views: CollaboratorView[] = [];
     for (const [socketId, presence] of presenceRef.current) {
       if (socketId === selfSocketRef.current) continue;
+
+      // A member who has not moved a pointer has no cursor to draw and nothing
+      // to follow, so they do not belong in the canvas's collaborator list —
+      // which is what its avatars are: the people you can jump to. Someone
+      // merely present (the welcome lists every member, admitted or not moving)
+      // is in the roster the header shows, not here. A selection counts, since
+      // that is drawn on the canvas even before the pointer moves.
+      if (!presence.pointer && (presence.selectedElementIds?.length ?? 0) === 0) {
+        continue;
+      }
 
       const peer = peersRef.current.find(
         (entry) => entry.userId === presence.userId,
@@ -168,6 +250,10 @@ export function BoardScreen({
           ]),
         );
         setHasScene(true);
+        // A welcome hands over a whole window: whatever is in it is back-log,
+        // not a batch of arrivals, so the unread count starts again from its
+        // newest line.
+        setReadChat({ id: message.chat?.at(-1)?.id ?? null });
         enqueue({ kind: "welcome", message });
         pushCollaborators();
       },
@@ -229,6 +315,104 @@ export function BoardScreen({
   );
 
   const collab = useCollab({ boardId: board.id, identity, handlers });
+
+  /**
+   * Pins a new comment where the canvas was clicked. The id is this tab's, so the
+   * server's echo replaces the same row rather than adding a second one.
+   */
+  const createComment = useCallback(
+    (x: number, y: number, body: string) => {
+      collab.sendComment({
+        id: crypto.randomUUID(),
+        parentId: null,
+        x,
+        y,
+        body,
+      });
+    },
+    [collab],
+  );
+
+  const replyToComment = useCallback(
+    (root: BoardComment, body: string) => {
+      // A reply carries its root's position: the room already knows the thread,
+      // but a client that has not drawn the root yet still places it correctly.
+      collab.sendComment({
+        id: crypto.randomUUID(),
+        parentId: root.id,
+        x: root.x,
+        y: root.y,
+        body,
+      });
+    },
+    [collab],
+  );
+
+  const sendChat = useCallback(
+    (body: string) => collab.sendChat(crypto.randomUUID(), body),
+    [collab],
+  );
+
+  /**
+   * Walks the conversation backwards one page at a time.
+   *
+   * The cursor is the oldest line this tab holds, not the oldest line that
+   * exists: a page is "everything before what I can see", which is what keeps
+   * two readers on different pages from pulling the same one twice.
+   */
+  const loadOlderChat = useCallback(() => {
+    const oldest = collab.chat[0];
+    collab.requestOlderChat(
+      oldest ? { createdAt: oldest.createdAt, id: oldest.id } : null,
+    );
+  }, [collab]);
+
+  const unresolvedComments = useMemo(
+    () =>
+      collab.comments.filter(
+        (comment: BoardComment) => comment.parentId === null && !comment.resolved,
+      ).length,
+    [collab.comments],
+  );
+
+  /**
+   * Chat that arrived while the drawer was closed.
+   *
+   * Counted from the list rather than accumulated: a burst of lines, a page of
+   * older history and a reconnect all reshape the same array, and the gap after
+   * the id that was last on screen is the only number that cannot drift from
+   * what the drawer will actually show. A page landing above the reader leaves
+   * the count untouched, and an id that is no longer in the window (a reconnect
+   * replaced it) reads as zero rather than as the whole back-log.
+   */
+  const unreadChat = useMemo(() => {
+    if (chatOpen || readChat === null) return 0;
+    if (readChat.id === null) return collab.chat.length;
+
+    const index = collab.chat.findIndex((entry) => entry.id === readChat.id);
+    return index < 0 ? 0 : collab.chat.length - index - 1;
+  }, [chatOpen, readChat, collab.chat]);
+
+  const chatLabel = chatOpen
+    ? "Close chat"
+    : unreadChat > 0
+      ? `Open chat (${unreadChat} new ${unreadChat === 1 ? "message" : "messages"})`
+      : "Open chat";
+
+  /**
+   * Opening shows the conversation, so the badge goes away on its own; closing
+   * is the moment that has to be written down, or everything read while the
+   * drawer was open would come back as unread.
+   */
+  const closeChat = (): void => {
+    setReadChat({ id: collab.chat.at(-1)?.id ?? null });
+    setChatOpen(false);
+  };
+
+  const toggleChat = (): void => {
+    if (chatOpen) closeChat();
+    else setChatOpen(true);
+  };
 
   /**
    * A guest at the door: the socket is open but the board has not let them in.
@@ -398,13 +582,99 @@ export function BoardScreen({
           />
         ) : (
           <>
+            {/* Pins and their cards sit over the canvas but under the app's
+                chrome, so a pin near a corner cannot cover a control. */}
+            <BoardCommentsLayer
+              stage={stage}
+              comments={collab.comments}
+              placing={commentMode}
+              draft={commentDraft}
+              activeId={activeThreadId}
+              onActiveChange={setActiveThreadId}
+              onDraftChange={setCommentDraft}
+              onCancelPlace={() => setCommentMode(false)}
+              onCreate={createComment}
+              onReply={replyToComment}
+              onResolve={(id, resolved) =>
+                collab.sendResolveComment(id, resolved)
+              }
+              onDelete={(id) => collab.deleteComment(id)}
+            />
+
             {/*
               One cluster in the bottom-right corner: the minimap (map, then its
               toggle) and the shortcut sheet's button, all on the 28px control
               grid. Excalidraw's own help island is hidden, so this corner is
               the app's.
+
+              The chat drawer owns the right edge while it is open, so the
+              cluster steps left of it rather than being painted over: the chat
+              toggle stays the way to close it, and the comment and minimap
+              buttons stay reachable. On a screen too narrow to hold both, the
+              drawer is the whole board and the cluster goes with it.
             */}
-            <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2">
+            <div
+              className={`absolute bottom-3 z-30 flex flex-col items-end gap-2 transition-[right] duration-200 ease-out motion-reduce:transition-none ${
+                chatOpen ? "max-[25rem]:hidden" : ""
+              }`}
+              style={{
+                right: chatOpen
+                  ? `calc(${CHAT_PANEL_WIDTH} + 0.75rem)`
+                  : "0.75rem",
+              }}
+            >
+              <ClusterButton
+                active={chatOpen}
+                label={chatLabel}
+                badge={unreadChat}
+                onClick={toggleChat}
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z" />
+                </svg>
+              </ClusterButton>
+
+              <ClusterButton
+                active={commentMode}
+                label={
+                  commentMode
+                    ? "Cancel comment"
+                    : `Leave a comment${
+                        unresolvedComments > 0 ? ` (${unresolvedComments} open)` : ""
+                      }`
+                }
+                onClick={() => {
+                  if (commentMode) setCommentDraft(null);
+                  setCommentMode((on) => !on);
+                  setActiveThreadId(null);
+                }}
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z" />
+                  <circle cx="12" cy="11" r="2" />
+                </svg>
+              </ClusterButton>
+
               <BoardMinimap
                 stage={stage}
                 open={minimapOpen}
@@ -412,6 +682,16 @@ export function BoardScreen({
               />
               <BoardHelpButton />
             </div>
+
+            <BoardChatPanel
+              open={chatOpen}
+              messages={collab.chat}
+              hasOlder={collab.chatHasOlder}
+              loadingOlder={collab.loadingChatHistory}
+              onClose={closeChat}
+              onSend={sendChat}
+              onLoadOlder={loadOlderChat}
+            />
 
             {/*
               Docked opposite the minimap and above Excalidraw's own footer, so
@@ -423,7 +703,7 @@ export function BoardScreen({
             */}
             {ai.reason !== "not-whitelisted" &&
             (ai.enabled || collab.agentTurn) ? (
-              <div className="absolute bottom-16 left-3 z-10 flex justify-start">
+              <div className="absolute bottom-16 left-3 z-30 flex justify-start">
                 <AgentDock
                   turn={collab.agentTurn}
                   notice={collab.notice}

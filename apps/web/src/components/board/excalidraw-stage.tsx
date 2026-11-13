@@ -75,6 +75,24 @@ export type CollaboratorView = {
   selectedElementIds: string[];
 };
 
+/**
+ * What the canvas is showing, in the units an overlay needs to draw over it.
+ *
+ * Deliberately the raw appState numbers rather than scene coordinates: a pin
+ * overlay does its own screen projection, and keeping the conversion in one
+ * place (see `BoardCommentsLayer`) is what makes a pin stay on its point while
+ * the board is panned and zoomed.
+ */
+export type StageViewport = {
+  scrollX: number;
+  scrollY: number;
+  zoom: number;
+  offsetLeft: number;
+  offsetTop: number;
+  width: number;
+  height: number;
+};
+
 export type StageHandle = {
   /** Full server snapshot: reconcile, then push anything the server is missing. */
   applyWelcome(scene: {
@@ -90,6 +108,11 @@ export type StageHandle = {
    * unsubscribe function.
    */
   subscribeOverview(listener: (overview: BoardOverview) => void): () => void;
+  /**
+   * Feeds an overlay that tracks the canvas: called immediately with the current
+   * scroll and zoom, then whenever either changes. Returns an unsubscribe.
+   */
+  subscribeViewport(listener: (viewport: StageViewport) => void): () => void;
   /** Centres the viewport on a scene point (how the minimap navigates). */
   centerOn(sceneX: number, sceneY: number): void;
   /**
@@ -180,6 +203,10 @@ export function ExcalidrawStage({
   /** Minimap subscribers. Empty unless a minimap is mounted. */
   const overviewListenersRef = useRef(
     new Set<(overview: BoardOverview) => void>(),
+  );
+  /** Pin-overlay subscribers. Empty unless a comment layer is mounted. */
+  const viewportListenersRef = useRef(
+    new Set<(viewport: StageViewport) => void>(),
   );
   const overviewFrameRef = useRef<number | null>(null);
   const overviewTimerRef = useRef<number | null>(null);
@@ -438,6 +465,26 @@ export function ExcalidrawStage({
     return { elements, content: content ?? visible, visible };
   }, []);
 
+  /** The raw scroll/zoom an overlay projects pins through. */
+  const readViewport = useCallback((): StageViewport | null => {
+    const api = apiRef.current;
+    if (!api) return null;
+
+    const state = api.getAppState();
+    const zoom = state.zoom.value;
+    if (zoom <= 0 || state.width <= 0 || state.height <= 0) return null;
+
+    return {
+      scrollX: state.scrollX,
+      scrollY: state.scrollY,
+      zoom,
+      offsetLeft: state.offsetLeft,
+      offsetTop: state.offsetTop,
+      width: state.width,
+      height: state.height,
+    };
+  }, []);
+
   const flushOverview = useCallback(() => {
     if (overviewFrameRef.current !== null) {
       cancelAnimationFrame(overviewFrameRef.current);
@@ -448,13 +495,20 @@ export function ExcalidrawStage({
       overviewTimerRef.current = null;
     }
 
-    const listeners = overviewListenersRef.current;
-    if (listeners.size === 0) return;
-    const overview = readOverview();
-    if (!overview) return;
+    const overviewListeners = overviewListenersRef.current;
+    const viewportListeners = viewportListenersRef.current;
+    if (overviewListeners.size === 0 && viewportListeners.size === 0) return;
 
-    for (const listener of listeners) listener(overview);
-  }, [readOverview]);
+    if (overviewListeners.size > 0) {
+      const overview = readOverview();
+      if (overview) for (const listener of overviewListeners) listener(overview);
+    }
+
+    if (viewportListeners.size > 0) {
+      const viewport = readViewport();
+      if (viewport) for (const listener of viewportListeners) listener(viewport);
+    }
+  }, [readOverview, readViewport]);
 
   /**
    * Coalesces overview updates onto a frame, with the same timer fallback as
@@ -462,7 +516,12 @@ export function ExcalidrawStage({
    * minimap.
    */
   const scheduleOverview = useCallback(() => {
-    if (overviewListenersRef.current.size === 0) return;
+    if (
+      overviewListenersRef.current.size === 0 &&
+      viewportListenersRef.current.size === 0
+    ) {
+      return;
+    }
     if (
       overviewFrameRef.current !== null ||
       overviewTimerRef.current !== null
@@ -520,6 +579,30 @@ export function ExcalidrawStage({
     },
     [readOverview],
   );
+
+  const subscribeViewport = useCallback(
+    (listener: (viewport: StageViewport) => void) => {
+      viewportListenersRef.current.add(listener);
+      const current = readViewport();
+      if (current) listener(current);
+
+      return () => {
+        viewportListenersRef.current.delete(listener);
+      };
+    },
+    [readViewport],
+  );
+
+  /**
+   * A resize changes the canvas's own size, which panning and zooming do not
+   * report. The minimap and the pin overlay both need it, and neither is mounted
+   * for most of a board's life, so the listener is always cheap.
+   */
+  useEffect(() => {
+    const onResize = () => scheduleOverview();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [scheduleOverview]);
 
   /** Centres the viewport on a scene point: how the minimap navigates. */
   const centerOn = useCallback((sceneX: number, sceneY: number) => {
@@ -1031,6 +1114,7 @@ export function ExcalidrawStage({
       applyRemoteFiles,
       setCollaborators,
       subscribeOverview,
+      subscribeViewport,
       centerOn,
       /** Where this tab is looking, in scene coordinates. */
       visibleBounds: () => readOverview()?.visible ?? null,
@@ -1071,6 +1155,7 @@ export function ExcalidrawStage({
       scanLocalChanges,
       setCollaborators,
       subscribeOverview,
+      subscribeViewport,
       centerOn,
     ],
   );
@@ -1115,6 +1200,7 @@ export function ExcalidrawStage({
 
   useEffect(() => {
     const overviewListeners = overviewListenersRef.current;
+    const viewportListeners = viewportListenersRef.current;
 
     return () => {
       if (sendTimerRef.current !== null) {
@@ -1122,6 +1208,7 @@ export function ExcalidrawStage({
       }
       motionRef.current?.clear();
       overviewListeners.clear();
+      viewportListeners.clear();
       if (overviewFrameRef.current !== null) {
         cancelAnimationFrame(overviewFrameRef.current);
         overviewFrameRef.current = null;

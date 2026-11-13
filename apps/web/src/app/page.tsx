@@ -1,4 +1,5 @@
 import Link from "next/link";
+import "./landing.css";
 import { BoardMock, BoardMockCompact } from "@/components/landing/board-mock";
 import { CursorScene } from "@/components/landing/cursor-scene";
 import { LedgerScene } from "@/components/landing/ledger-scene";

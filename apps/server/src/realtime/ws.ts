@@ -2,13 +2,23 @@ import { Elysia } from "elysia";
 import {
   parseClientMessage,
   type AccountUser,
+  type BoardComment,
+  type ChatMessage,
   type ClientMessage,
   type JoinRequest,
   type PresenceState,
   type ServerMessage,
 } from "@qqdraw/shared";
 import { sessionUser } from "../auth/session.ts";
-import { boardForViewer, boardHostName } from "../boards/service.ts";
+import {
+  boardForViewer,
+  boardHostName,
+  deleteComments,
+  loadChatPage,
+  saveChatMessage,
+  saveComment,
+  saveCommentResolved,
+} from "../boards/service.ts";
 import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { revertTurn } from "../agent/revert.ts";
@@ -56,6 +66,14 @@ type Session = {
   state: "hello" | "pending" | "joined";
   boardId: string | null;
   userId: string | null;
+  /**
+   * The name this connection joined under.
+   *
+   * Kept on the session because a comment or a chat line is stamped with it at
+   * the moment it is written; resolving it from the roster afterwards would
+   * attribute a message to whoever happens to hold the name now.
+   */
+  name: string | null;
   /**
    * The signed-in account behind this connection, if there is one.
    *
@@ -225,6 +243,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       state: "hello",
       boardId: null,
       userId: null,
+      name: null,
       accountId: null,
       isOwner: false,
       // The browser sends the session cookie with the upgrade, so the server
@@ -556,6 +575,143 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         break;
       }
 
+      case "comment": {
+        // A reply may only answer a root that this board still holds. Anything
+        // else is a stale tab or a forged parent, and either way there is no
+        // thread for it to join.
+        if (message.parentId !== null) {
+          const parent = room.getComment(message.parentId);
+          if (!parent || parent.parentId !== null) {
+            send(session, {
+              t: "error",
+              code: "comment-not-found",
+              message: "That comment thread is no longer on the board",
+            });
+            break;
+          }
+        }
+
+        const comment: BoardComment = {
+          id: message.id,
+          parentId: message.parentId,
+          x: message.x,
+          y: message.y,
+          body: message.body,
+          resolved: false,
+          // The author is the connection, never what the frame claimed.
+          authorId: session.userId,
+          authorName: session.name ?? "Guest",
+          authorKind: "human",
+          createdAt: new Date().toISOString(),
+        };
+
+        const appended = room.addComment(comment);
+        if (appended === "duplicate") break;
+        if (appended === "full") {
+          send(session, {
+            t: "error",
+            code: "board-full",
+            message: "This board has too many comments. Resolve or delete some.",
+          });
+          break;
+        }
+
+        room.broadcast({ t: "comment", comment });
+        void saveComment(room.boardId, comment).catch((error) => {
+          console.error(`[room ${room.boardId}] failed to persist comment`, error);
+        });
+        break;
+      }
+
+      case "comment-resolve": {
+        const comment = room.getComment(message.id);
+        if (!comment) break;
+
+        // Resolving is a property of the thread, so a reply resolves its root and
+        // the client is told about the root it can actually render.
+        const rootId = comment.parentId ?? comment.id;
+        const root = room.resolveComment(rootId, message.resolved);
+        if (!root) break;
+
+        room.broadcast({ t: "comment", comment: root });
+        void saveCommentResolved(room.boardId, rootId, message.resolved).catch(
+          (error) => {
+            console.error(
+              `[room ${room.boardId}] failed to persist comment resolution`,
+              error,
+            );
+          },
+        );
+        break;
+      }
+
+      case "comment-delete": {
+        const comment = room.getComment(message.id);
+        if (!comment) break;
+
+        // Deleting is the author's call, or the owner's when the author has gone.
+        if (!session.isOwner && comment.authorId !== session.userId) {
+          send(session, {
+            t: "error",
+            code: "not-author",
+            message: "Only the author or the board's owner can delete a comment",
+          });
+          break;
+        }
+
+        const removed = room.deleteComment(comment.id);
+        if (removed.length === 0) break;
+
+        room.broadcast({ t: "comments-deleted", ids: removed });
+        void deleteComments(room.boardId, removed).catch((error) => {
+          console.error(`[room ${room.boardId}] failed to delete comments`, error);
+        });
+        break;
+      }
+
+      case "chat": {
+        const line: ChatMessage = {
+          id: message.id,
+          body: message.body,
+          authorId: session.userId,
+          authorName: session.name ?? "Guest",
+          authorKind: "human",
+          createdAt: new Date().toISOString(),
+        };
+
+        // A repeat is a retry, not a second line: the room drops it and nobody is
+        // told twice.
+        if (!room.addChat(line)) break;
+
+        room.broadcast({ t: "chat", message: line });
+        void saveChatMessage(room.boardId, line).catch((error) => {
+          console.error(`[room ${room.boardId}] failed to persist chat`, error);
+        });
+        break;
+      }
+
+      case "chat-history": {
+        // Read from Postgres rather than from the room: the room keeps a bounded
+        // window, and the whole point of asking is to get behind it. The query is
+        // keyset, so a line written while this page is in flight cannot shift it.
+        try {
+          const page = await loadChatPage(room.boardId, message.before);
+          send(session, {
+            t: "chat-history",
+            messages: page.messages,
+            hasMore: page.hasMore,
+          });
+        } catch (error) {
+          console.error(`[room ${room.boardId}] failed to read chat history`, error);
+          send(session, {
+            t: "error",
+            code: "chat-history",
+            message: "Could not load older messages",
+          });
+        }
+        break;
+      }
+
       case "approve":
       case "deny": {
         // Admitting is the owner's call, exactly like inviting or kicking. The
@@ -741,11 +897,20 @@ async function handleHello(
       },
     });
 
+    // Looking up the host is a database read, and the owner may admit this guest
+    // the instant the knock lands. Building the payload across that await would
+    // let the admitted guest's `welcome` go out first and this frame follow it —
+    // telling a socket that is already in the room that it is still at the door,
+    // which paints the waiting screen over a live board. If they are already in,
+    // the knock has been answered and there is nothing left to say.
+    const host = await boardHostName(board.ownerId);
+    if (session.state !== "pending") return;
+
     send(session, {
       t: "join-pending",
       board: { id: board.id, title: board.title },
       self: { socketId: session.socketId, userId, name },
-      host: await boardHostName(board.ownerId),
+      host,
     });
     return;
   }
@@ -780,6 +945,9 @@ async function seat(
   }
 
   const { userId, name, joinedAt } = who;
+
+  // Remember who this connection writes as, for comments and chat.
+  session.name = name;
 
   room.addMember({
     socketId: session.socketId,
@@ -828,6 +996,9 @@ async function seat(
     peers: room.peers(),
     presence: room.presenceSnapshot(),
     agent: room.agentTurn,
+    comments: room.commentList,
+    chat: room.chatList,
+    chatHasOlder: room.hasOlderChat,
     // The queue is the host's to act on; handing it to everyone else would share
     // names of people they cannot admit.
     ...(session.isOwner ? { requests: pendingFor(boardId) } : {}),

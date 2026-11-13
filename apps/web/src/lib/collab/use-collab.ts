@@ -2,6 +2,9 @@
 
 import type {
   AgentTurn,
+  BoardComment,
+  ChatCursor,
+  ChatMessage,
   FollowAction,
   JoinRequest,
   Peer,
@@ -89,6 +92,25 @@ export function useCollab(options: {
   >(null);
   /** Guests knocking on this board. Only the owner is ever sent these. */
   const [requests, setRequests] = useState<JoinRequest[]>([]);
+  /**
+   * Comment threads and chat.
+   *
+   * Kept here rather than in the scene handlers because they are board state,
+   * not canvas state: the screen renders them, it does not decide them. A
+   * `welcome` replaces both with the authoritative snapshot, so a reconnect
+   * cannot leave a ghost pin behind.
+   */
+  const [comments, setComments] = useState<BoardComment[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  /**
+   * Whether Postgres holds chat older than `chat`.
+   *
+   * The welcome window is bounded, so a board talked on for days needs a way to
+   * say "there is more behind this". A page that comes back short clears it.
+   */
+  const [chatHasOlder, setChatHasOlder] = useState(false);
+  /** True while a history request is out, so the button cannot be spammed. */
+  const [loadingChatHistory, setLoadingChatHistory] = useState(false);
 
   const connectionRef = useRef<CollabConnection | null>(null);
   const handlersRef = useRef(handlers);
@@ -125,6 +147,10 @@ export function useCollab(options: {
           setSelfUserId(message.self.userId);
           setSelfGuest(message.self.guest === true);
           setAgentTurn(message.agent ?? null);
+          setComments(message.comments ?? []);
+          setChat(message.chat ?? []);
+          setChatHasOlder(message.chatHasOlder === true);
+          setLoadingChatHistory(false);
           setClosedCode(null);
           setPending(null);
           setRequests(message.requests ?? []);
@@ -163,9 +189,47 @@ export function useCollab(options: {
         onFollow: (message) => handlersRef.current.onFollow(message),
         onViewport: (message) => handlersRef.current.onViewport(message),
         onAgent: (turn) => setAgentTurn(turn),
+        onComment: (comment) =>
+          setComments((current) => {
+            // Upsert: a resolve re-sends the root, and a reconnect may replay one
+            // the tab already has. Sorting keeps a thread in writing order.
+            const without = current.filter((entry) => entry.id !== comment.id);
+            return [...without, comment].sort((a, b) =>
+              a.createdAt.localeCompare(b.createdAt),
+            );
+          }),
+        onCommentsDeleted: (ids) =>
+          setComments((current) =>
+            current.filter((entry) => !ids.includes(entry.id)),
+          ),
+        onChat: (message) =>
+          setChat((current) => {
+            if (current.some((entry) => entry.id === message.id)) return current;
+            // No cap here any more: history the reader asked for is theirs to
+            // keep, and trimming to the welcome window would silently drop the
+            // page they just loaded the moment somebody said something.
+            return [...current, message];
+          }),
+        onChatHistory: (messages, hasMore) => {
+          setChatHasOlder(hasMore);
+          setLoadingChatHistory(false);
+          setChat((current) => {
+            const seen = new Set(current.map((entry) => entry.id));
+            // Sorted on `(createdAt, id)`, the same key the query pages on, so a
+            // late page cannot interleave with what is already on screen.
+            return [...messages.filter((entry) => !seen.has(entry.id)), ...current].sort(
+              (a, b) =>
+                a.createdAt.localeCompare(b.createdAt) ||
+                a.id.localeCompare(b.id),
+            );
+          });
+        },
         onError: (message) => setNotice(message),
         onClosed: (code) => {
           setClosedCode(code);
+          // A request that was in flight will never be answered; leaving the
+          // control spinning would make a reconnect look like a hang.
+          setLoadingChatHistory(false);
           // A stopped socket is no longer at the door: the waiting panel would
           // otherwise outlive the connection that made the request.
           setPending(null);
@@ -214,6 +278,10 @@ export function useCollab(options: {
     notice,
     pending,
     requests,
+    comments,
+    chat,
+    chatHasOlder,
+    loadingChatHistory,
     dismissNotice: () => setNotice(null),
     /**
      * The connection id behind a person, for actions that are per connection
@@ -243,5 +311,30 @@ export function useCollab(options: {
       connectionRef.current?.approveGuest(socketId),
     denyGuest: (socketId: string) =>
       connectionRef.current?.denyGuest(socketId),
+    sendComment: (input: {
+      id: string;
+      parentId: string | null;
+      x: number;
+      y: number;
+      body: string;
+    }) => connectionRef.current?.sendComment(input),
+    sendResolveComment: (id: string, resolved: boolean) =>
+      connectionRef.current?.sendResolveComment(id, resolved),
+    deleteComment: (id: string) => connectionRef.current?.deleteComment(id),
+    sendChat: (id: string, body: string) =>
+      connectionRef.current?.sendChat(id, body),
+    /**
+     * Asks for the page before `before`; `null` asks for the newest page.
+     *
+     * The cursor is supplied by the caller rather than closed over here, so the
+     * hook never holds a second copy of the list that could lag behind a page in
+     * flight. A closed socket does not start a request that will never be
+     * answered, which would leave the loading state stuck on.
+     */
+    requestOlderChat: (before: ChatCursor | null) => {
+      if (connectionRef.current?.status !== "open") return;
+      setLoadingChatHistory(true);
+      connectionRef.current.requestChatHistory(before);
+    },
   };
 }

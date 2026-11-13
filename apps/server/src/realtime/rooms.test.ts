@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentTurn, SceneElement } from "@qqdraw/shared";
+import type { AgentTurn, BoardComment, ChatMessage, SceneElement } from "@qqdraw/shared";
+import { MAX_CHAT_HISTORY } from "@qqdraw/shared";
 import { Room, type Member } from "./rooms";
 
 function member(socketId: string, overrides: Partial<Member> = {}): Member {
@@ -327,5 +328,137 @@ describe("Room scene ceilings", () => {
 
     const both = subject.applyElements([after, other]);
     expect(both.accepted.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("Room comments and chat", () => {
+  function comment(id: string, overrides: Partial<BoardComment> = {}): BoardComment {
+    return {
+      id,
+      parentId: null,
+      x: 0,
+      y: 0,
+      body: id,
+      authorId: "user-1",
+      authorName: "Ada",
+      authorKind: "human",
+      resolved: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  test("keeps seeded comments, oldest first", () => {
+    const subject = new Room("board-1", "Board", {
+      elements: [],
+      files: [],
+      comments: [
+        comment("b", { createdAt: "2026-01-02T00:00:00.000Z" }),
+        comment("a", { createdAt: "2026-01-01T00:00:00.000Z" }),
+      ],
+    });
+
+    expect(subject.commentList.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  test("refuses a duplicate id instead of overwriting it", () => {
+    const subject = room();
+    expect(subject.addComment(comment("c1", { body: "first" }))).toBe("ok");
+
+    // A client reusing an id must not be able to replace someone else's note.
+    expect(subject.addComment(comment("c1", { body: "hijack" }))).toBe(
+      "duplicate",
+    );
+    expect(subject.getComment("c1")?.body).toBe("first");
+  });
+
+  test("resolves a thread", () => {
+    const subject = room();
+    subject.addComment(comment("c1"));
+
+    expect(subject.resolveComment("c1", true)?.resolved).toBe(true);
+    expect(subject.resolveComment("missing", true)).toBeNull();
+  });
+
+  test("deleting a root takes its replies with it", () => {
+    const subject = room();
+    subject.addComment(comment("root"));
+    subject.addComment(comment("reply", { parentId: "root" }));
+    subject.addComment(comment("kept"));
+
+    expect(subject.deleteComment("root").sort()).toEqual(["reply", "root"]);
+    expect(subject.commentList.map((entry) => entry.id)).toEqual(["kept"]);
+  });
+
+  test("deleting a reply leaves the thread", () => {
+    const subject = room();
+    subject.addComment(comment("root"));
+    subject.addComment(comment("reply", { parentId: "root" }));
+
+    expect(subject.deleteComment("reply")).toEqual(["reply"]);
+    expect(subject.commentList.map((entry) => entry.id)).toEqual(["root"]);
+  });
+
+  test("appends chat once, in order, and drops a repeat", () => {
+    const subject = room();
+    const line: ChatMessage = {
+      id: "m1",
+      body: "hi",
+      authorId: "user-1",
+      authorName: "Ada",
+      authorKind: "human",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    expect(subject.addChat(line)).toBe(true);
+    expect(subject.addChat(line)).toBe(false);
+    expect(subject.chatList).toHaveLength(1);
+  });
+
+  test("caps chat at the history bound", () => {
+    const subject = room();
+    for (let index = 0; index <= MAX_CHAT_HISTORY; index += 1) {
+      subject.addChat({
+        id: `m${index}`,
+        body: String(index),
+        authorId: "user-1",
+        authorName: "Ada",
+        authorKind: "human",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+    }
+
+    expect(subject.chatList).toHaveLength(MAX_CHAT_HISTORY);
+    expect(subject.chatList[0]?.id).toBe("m1");
+  });
+
+  test("says whether older chat exists than the room holds", () => {
+    const fresh = room();
+    expect(fresh.hasOlderChat).toBe(false);
+
+    // A window that was cut by the load query: the room cannot see the rest, but
+    // it knows it is there, which is what lets the panel offer to fetch it.
+    const seeded = new Room("board-1", "Board", {
+      elements: [],
+      files: [],
+      chat: [],
+      chatHasOlder: true,
+    });
+    expect(seeded.hasOlderChat).toBe(true);
+
+    // ...and so does a room whose own window has just overflowed, since the line
+    // it trimmed is already written down.
+    const full = room();
+    for (let index = 0; index <= MAX_CHAT_HISTORY; index += 1) {
+      full.addChat({
+        id: `m${index}`,
+        body: String(index),
+        authorId: "user-1",
+        authorName: "Ada",
+        authorKind: "human",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+    }
+    expect(full.hasOlderChat).toBe(true);
   });
 });
