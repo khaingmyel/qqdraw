@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clientApi } from "@/lib/api";
 import type { WelcomeMessage } from "@/lib/collab/connection";
 import { useCollab, type CollabSceneHandlers } from "@/lib/collab/use-collab";
+import { ElementReveal } from "@/lib/collab/reveal";
 import { useIdentity } from "@/lib/identity";
 import { useStoredFlag } from "@/lib/preferences";
 import { BoardCanvas } from "./board-canvas";
@@ -116,9 +117,34 @@ export function BoardScreen({
     [],
   );
 
+  /**
+   * Where agent elements are handed over one at a time.
+   *
+   * Built in an effect rather than during render: it outlives renders, and the
+   * callback it holds reaches for the stage, which is not something render is
+   * allowed to touch.
+   */
+  const revealRef = useRef<ElementReveal | null>(null);
+  useEffect(() => {
+    const reveal = new ElementReveal((elements) =>
+      enqueue({ kind: "elements", elements }),
+    );
+    revealRef.current = reveal;
+
+    return () => {
+      reveal.discard();
+      revealRef.current = null;
+    };
+  }, [enqueue]);
+
   const handlers = useMemo<CollabSceneHandlers>(
     () => ({
       onWelcome: (message) => {
+        // The snapshot is authoritative, so anything still waiting to be
+        // revealed is already in it — and revealing it now would re-apply an
+        // older copy over the newer one.
+        revealRef.current?.discard();
+
         selfSocketRef.current = message.self.socketId;
         presenceRef.current = new Map(
           Object.entries(message.presence).map(([socketId, entry]) => [
@@ -135,7 +161,13 @@ export function BoardScreen({
         enqueue({ kind: "welcome", message });
         pushCollaborators();
       },
-      onElements: (elements) => enqueue({ kind: "elements", elements }),
+      onElements: (elements, _from, agent) => {
+        // A worker's batch is a whole region, built in draw order; a person's is
+        // the diff they just made. Only the first is worth drawing in.
+        const reveal = revealRef.current;
+        if (agent && reveal) reveal.push(elements);
+        else enqueue({ kind: "elements", elements });
+      },
       onFiles: (files) => enqueue({ kind: "files", files }),
       onPresence: (message) => {
         presenceRef.current.set(message.socketId, {
