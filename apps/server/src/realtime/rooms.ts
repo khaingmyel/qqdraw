@@ -12,6 +12,7 @@ import {
   type ServerMessage,
 } from "@qqdraw/shared";
 import { getBoard, loadScene, saveFiles, saveScene } from "../boards/service.ts";
+import { renderableElements } from "../boards/renderable.ts";
 import { env } from "../env.ts";
 
 export type Member = {
@@ -63,7 +64,9 @@ export class Room {
   ) {
     this.boardId = boardId;
     this.title = title;
-    for (const element of scene.elements) {
+    // A stored element the canvas cannot render would take the whole board down
+    // when it is next painted, so it stops here rather than at the renderer.
+    for (const element of renderableElements(scene.elements)) {
       this.elements.set(element.id, element);
     }
     for (const file of scene.files) {
@@ -199,7 +202,16 @@ export class Room {
   applyElements(
     incoming: readonly SceneElement[],
   ): { accepted: SceneElement[]; rejected: SceneElement[] } {
-    const result = mergeElements(this.elements, incoming);
+    const acceptable = renderableElements(incoming).filter(
+      // A tombstone says "delete this". For an element we have never had there is
+      // nothing to delete, so the tombstone carries no information — and
+      // accepting it would let any client put back a cleaned-up tombstone, or
+      // accumulate new ones forever. A tombstone for an element we do hold is
+      // accepted, because other clients still have to hear about it.
+      (element) => element.isDeleted !== true || this.elements.has(element.id),
+    );
+
+    const result = mergeElements(this.elements, acceptable);
     if (result.accepted.length > 0) this.scheduleFlush();
     return result;
   }

@@ -1,6 +1,7 @@
 import { generateNKeysBetween } from "fractional-indexing";
 import type { SceneElement } from "@qqdraw/shared";
 import type { LaidOutNode, LaidOutPlan } from "./layout.ts";
+import type { PlanNodeKind } from "./plan.ts";
 
 /**
  * Turns a laid-out plan into scene elements.
@@ -26,14 +27,66 @@ import type { LaidOutNode, LaidOutPlan } from "./layout.ts";
 /** Muted, so a frame reads as a container and not as content. */
 export const FRAME_STROKE = "#adb5bd";
 export const NODE_STROKE = "#1e1e1e";
+/** Softer than a node outline: an edge is a connection, not a thing. */
+const EDGE_STROKE = "#495057";
+const HEADER_TEXT_COLOR = "#343a40";
 
 const TRANSPARENT = "transparent";
 /** Helvetica: present in every Excalidraw build, unlike the novelty faces. */
 const FONT_FAMILY = 2;
 const NODE_FONT_SIZE = 16;
 const EDGE_FONT_SIZE = 12;
+const HEADER_FONT_SIZE = 15;
 const LINE_HEIGHT = 1.25;
 const BINDING_GAP = 4;
+
+/**
+ * How one kind of node is drawn.
+ *
+ * The planner answers with meaning only, so style is decided here — and decided
+ * per kind rather than per node, because a diagram whose boxes each pick their
+ * own colour reads as noise. `fill` is a pale tint of the kind's accent: dark
+ * enough to separate a box from the canvas, light enough that the charcoal label
+ * bound inside it stays legible.
+ */
+type NodeStyle = {
+  shape: "rectangle" | "diamond" | "ellipse";
+  fill: string;
+  /** Rounded corners: a card rather than a tax form. */
+  rounded: boolean;
+  strokeWidth: number;
+  dashed: boolean;
+};
+
+const NODE_STYLES: Record<PlanNodeKind, NodeStyle> = {
+  service: { shape: "rectangle", fill: "#e7f5ff", rounded: true, strokeWidth: 2, dashed: false },
+  step: { shape: "rectangle", fill: "#f1f3f5", rounded: true, strokeWidth: 2, dashed: false },
+  store: { shape: "rectangle", fill: "#fff3bf", rounded: true, strokeWidth: 2, dashed: false },
+  // A place where one thing becomes another: a diamond reads that way whether
+  // the request was about a queue or about a choice.
+  queue: { shape: "diamond", fill: "#f3d9fa", rounded: false, strokeWidth: 2, dashed: false },
+  decision: { shape: "diamond", fill: "#d3f9d8", rounded: false, strokeWidth: 2, dashed: false },
+  actor: { shape: "ellipse", fill: "#ffdeeb", rounded: false, strokeWidth: 2, dashed: false },
+  note: { shape: "rectangle", fill: "#fff9db", rounded: false, strokeWidth: 1.5, dashed: true },
+};
+
+/**
+ * Accent for a region's header rule, keyed off its role.
+ *
+ * Derived rather than assigned so a rebuild of the same request is identical.
+ * Six values against the five regions a turn reserves means two regions can
+ * share one; the heading text, not the colour, is what names a block.
+ */
+const REGION_ACCENTS = ["#4c6ef5", "#0ca678", "#f08c00", "#ae3ec9", "#e8590c", "#1098ad"];
+
+function accentFor(regionId: string): string {
+  return REGION_ACCENTS[hash(regionId) % REGION_ACCENTS.length]!;
+}
+
+/** Inset of the heading from the frame's left and top edges. */
+const HEADER_INSET = 20;
+const HEADER_RULE_WIDTH = 4;
+const HEADER_RULE_HEIGHT = 18;
 
 export type BuildOptions = {
   requestId: string;
@@ -139,6 +192,9 @@ type ElementBase = {
   height: number;
   strokeColor: string;
   strokeStyle?: "solid" | "dashed";
+  strokeWidth?: number;
+  backgroundColor?: string;
+  roundness?: null | { type: number; value?: number };
   frameId: string | null;
   customData: Record<string, unknown>;
   now: number;
@@ -154,15 +210,15 @@ function element(base: ElementBase): SceneElement {
     height: base.height,
     angle: 0,
     strokeColor: base.strokeColor,
-    backgroundColor: TRANSPARENT,
+    backgroundColor: base.backgroundColor ?? TRANSPARENT,
     fillStyle: "solid",
-    strokeWidth: 2,
+    strokeWidth: base.strokeWidth ?? 2,
     strokeStyle: base.strokeStyle ?? "solid",
     // Clean lines rather than the default sketchiness: this is a document, not
     // a whiteboard doodle.
     roughness: 0,
     opacity: 100,
-    roundness: null,
+    roundness: base.roundness ?? null,
     seed: hash(base.id),
     version: 1,
     versionNonce: hash(`${base.id}:nonce`),
@@ -178,18 +234,9 @@ function element(base: ElementBase): SceneElement {
   };
 }
 
-function shapeFor(kind: LaidOutNode["kind"]): string {
-  switch (kind) {
-    case "queue":
-    case "decision":
-      // Both are a place where one thing becomes another; a diamond reads that
-      // way whether the request was about a queue or about a choice.
-      return "diamond";
-    case "actor":
-      return "ellipse";
-    default:
-      return "rectangle";
-  }
+function roundedOrNull(style: NodeStyle): { type: number } | null {
+  // 3 is Excalidraw's adaptive radius, the one its own rounded rectangles use.
+  return style.rounded ? { type: 3 } : null;
 }
 
 function centreOf(node: LaidOutNode): { x: number; y: number } {
@@ -285,19 +332,67 @@ export function buildDiagram(
     bound.set(targetId, list);
   };
 
+  // The heading comes first, so a worker's reveal reads as a titled card being
+  // filled rather than as boxes landing in an empty frame.
+  const accent = accentFor(options.regionId ?? workerId);
+  elements.push(
+    element({
+      id: `${prefix}-h-rule`,
+      type: "rectangle",
+      x: originX + HEADER_INSET,
+      y: originY + 16,
+      width: HEADER_RULE_WIDTH,
+      height: HEADER_RULE_HEIGHT,
+      strokeColor: accent,
+      strokeWidth: 1,
+      backgroundColor: accent,
+      roundness: { type: 3 },
+      frameId,
+      customData,
+      now,
+    }),
+    {
+      ...element({
+        id: `${prefix}-h-title`,
+        type: "text",
+        x: originX + HEADER_INSET + HEADER_RULE_WIDTH + 12,
+        y: originY + 16,
+        width: Math.max(60, layout.width - HEADER_INSET * 2 - HEADER_RULE_WIDTH - 12),
+        height: HEADER_FONT_SIZE * LINE_HEIGHT,
+        strokeColor: HEADER_TEXT_COLOR,
+        frameId,
+        customData,
+        now,
+      }),
+      fontSize: HEADER_FONT_SIZE,
+      fontFamily: FONT_FAMILY,
+      text: layout.title,
+      originalText: layout.title,
+      textAlign: "left",
+      verticalAlign: "top",
+      containerId: null,
+      autoResize: true,
+      lineHeight: LINE_HEIGHT,
+    },
+  );
+
   for (const node of layout.nodes) {
     const shapeId = `${prefix}-n-${node.id}`;
     const textId = `${prefix}-t-${node.id}`;
+    const style = NODE_STYLES[node.kind];
 
     const shape = element({
       id: shapeId,
-      type: shapeFor(node.kind),
+      type: style.shape,
       x: originX + node.x,
       y: originY + node.y,
       width: node.width,
       height: node.height,
       strokeColor: NODE_STROKE,
-      strokeStyle: node.kind === "note" ? "dashed" : "solid",
+      strokeWidth: style.strokeWidth,
+      strokeStyle: style.dashed ? "dashed" : "solid",
+      backgroundColor: style.fill,
+      roundness: roundedOrNull(style),
       frameId,
       customData,
       now,
@@ -358,7 +453,7 @@ export function buildDiagram(
         y: originY + start.y,
         width: Math.abs(dx),
         height: Math.abs(dy),
-        strokeColor: NODE_STROKE,
+        strokeColor: EDGE_STROKE,
         frameId,
         customData,
         now,
@@ -392,7 +487,7 @@ export function buildDiagram(
           y: originY + start.y + dy / 2 - EDGE_FONT_SIZE,
           width: Math.max(40, edge.label.length * EDGE_FONT_SIZE * 0.55),
           height: EDGE_FONT_SIZE * LINE_HEIGHT,
-          strokeColor: NODE_STROKE,
+          strokeColor: EDGE_STROKE,
           frameId,
           customData,
           now,

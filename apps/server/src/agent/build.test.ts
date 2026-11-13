@@ -120,6 +120,28 @@ describe("buildDiagram", () => {
     expect(find(built, "req-1-checkout-n-b").type).toBe("rectangle");
   });
 
+  test("gives each kind its own fill and corner, so a block is not a wall of identical boxes", () => {
+    const elements = build();
+    const service = find(elements, "req-1-checkout-n-web");
+    const store = find(elements, "req-1-checkout-n-orders");
+
+    expect(service.backgroundColor).toBe("#e7f5ff");
+    expect(store.backgroundColor).toBe("#fff3bf");
+    // Rounded to Excalidraw's adaptive radius, so it reads as a card.
+    expect(service.roundness).toEqual({ type: 3 });
+    expect(service.fillStyle).toBe("solid");
+  });
+
+  test("titles the region before anything is drawn into it", () => {
+    const elements = build();
+    const title = find(elements, "req-1-checkout-h-title");
+    const first = find(elements, "req-1-checkout-n-web");
+
+    expect(title.text).toBe("Checkout");
+    expect(title.containerId).toBeNull();
+    expect((title.index as string) < (first.index as string)).toBe(true);
+  });
+
   test("binds an arrow to both ends, so dragging a box keeps the edge attached", () => {
     const elements = build();
     const from = find(elements, "req-1-checkout-n-web");

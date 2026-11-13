@@ -10,6 +10,7 @@ import { sessionUser } from "../auth/session.ts";
 import { boardForViewer } from "../boards/service.ts";
 import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
+import { revertTurn } from "../agent/revert.ts";
 import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { env } from "../env.ts";
 import { roomRegistry } from "./rooms.ts";
@@ -293,6 +294,12 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
               pointer: presence?.pointer ?? null,
               elements: room.elementList,
             }),
+            // A sketch is placed against the view itself: "centre" and "large"
+            // only mean something relative to what the asker can see.
+            viewport: message.viewport ?? null,
+            // "Make it bigger" means the thing they are holding. Presence already
+            // carries their selection, so this needs no wire change.
+            selection: presence?.selectedElementIds ?? [],
             signal: controller.signal,
           })
           .catch((error) => {
@@ -309,6 +316,53 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
             // seats are released, ask again or the room never idle out.
             if (room.isEmpty) roomRegistry.markEmpty(room.boardId);
           });
+        break;
+      }
+
+      case "revert": {
+        // Same rule as asking: a turn costs money and leaves work behind, so
+        // taking one back belongs to an account rather than to whoever happens
+        // to have the board open.
+        if (!session.accountId) {
+          send(session, {
+            t: "error",
+            code: "sign-in-required",
+            message: "Sign in to undo the agent's work",
+          });
+          break;
+        }
+
+        // Undoing a turn that is still running would tombstone half of it and
+        // then let the other half land. Stop it first, or wait.
+        if (room.turnInFlight) {
+          send(session, {
+            t: "error",
+            code: "agent-busy",
+            message: "The agent is still drawing; undo when it has finished",
+          });
+          break;
+        }
+
+        const tombstones = revertTurn(room.elementList, message.requestId);
+
+        // Nothing matched: a second tab undoing the same turn, or an old link.
+        // Silence is right — there is nothing to report and nothing to repair.
+        if (tombstones.length === 0) break;
+
+        const { accepted } = room.applyElements(tombstones);
+        if (accepted.length === 0) break;
+
+        // Deliberately not an agent batch: an undo is a withdrawal, not a
+        // drawing, so it lands at once instead of being revealed a few elements
+        // at a time behind a cursor that has already gone.
+        room.broadcast({ t: "elements", elements: accepted, from: session.userId });
+
+        // The rail follows the turn, so it says what happened to it. Without
+        // this the last thing on screen is a finished turn that no longer exists.
+        const turn = room.agentTurn;
+        if (turn && turn.requestId === message.requestId) {
+          room.setAgentTurn({ ...turn, state: "reverted" });
+        }
         break;
       }
 

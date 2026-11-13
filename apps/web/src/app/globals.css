@@ -118,6 +118,33 @@
 }
 
 /*
+ * The agent rail is mounted when a turn starts, so its entrance is the only
+ * moment it can announce itself. A short lift is enough; the running clock and
+ * the pulsing dot carry the "still working" part. Reduced motion keeps the
+ * panel and drops the movement.
+ */
+@keyframes agent-rail-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.agent-rail-in {
+  animation: agent-rail-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-rail-in {
+    animation: none;
+  }
+}
+
+/*
  * Keep the canvas chrome on the app's stack. The fork defines its own
  * `--ui-font`; pointing it here means Inter wins without patching the fork and
  * the editor's text tool matches the rest of the product.

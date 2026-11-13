@@ -42,6 +42,16 @@ export const RANK_GAP = 88;
 export const NODE_GAP = 48;
 export const ARTIFACT_PADDING = 24;
 
+/**
+ * Room above the first rank for the region's heading.
+ *
+ * A designer reads a block before reading its boxes, so every region carries a
+ * title and an accent rule. The space is reserved here rather than in the
+ * builder because it is part of the artifact's size: the supervisor packs by it
+ * and the worker's cursor travels to it.
+ */
+export const HEADER_HEIGHT = 52;
+
 /** Distance between two regions' frames. Wide enough to read as separate work. */
 export const FRAME_GAP = 96;
 
@@ -211,7 +221,7 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   const ranks = [...columns.keys()].sort((a, b) => a - b);
 
   const nodes: LaidOutNode[] = [];
-  let y = ARTIFACT_PADDING;
+  let y = ARTIFACT_PADDING + HEADER_HEIGHT;
 
   for (const at of ranks) {
     const list = columns.get(at)!;

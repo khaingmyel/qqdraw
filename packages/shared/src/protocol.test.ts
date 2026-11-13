@@ -274,4 +274,21 @@ describe("parseClientMessage", () => {
       );
     }
   });
+
+  test("accepts an undo naming the turn to take back", () => {
+    const result = parseClientMessage({ t: "revert", requestId: "req-1" });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "revert") {
+      expect(result.value.requestId).toBe("req-1");
+    }
+  });
+
+  test("refuses an undo with no turn to name", () => {
+    // No id, an empty id, or an id long enough to be a payload rather than a
+    // key: all of them would tombstone nothing, or be worth refusing outright.
+    for (const requestId of [undefined, "", 42, "x".repeat(65)]) {
+      expect(parseClientMessage({ t: "revert", requestId }).ok).toBe(false);
+    }
+  });
 });

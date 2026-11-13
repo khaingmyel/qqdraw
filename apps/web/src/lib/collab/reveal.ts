@@ -1,6 +1,10 @@
 "use client";
 
-import type { SceneElement } from "@qqdraw/shared";
+import {
+  AGENT_REVEAL_STEP_MS,
+  revealChunk,
+  type SceneElement,
+} from "@qqdraw/shared";
 
 /**
  * Hands a batch of elements to the canvas a little at a time.
@@ -18,13 +22,13 @@ import type { SceneElement } from "@qqdraw/shared";
  * they just made, and delaying that would be a lie about their own canvas.
  */
 
-/** Elements per tick once the queue is long, so a huge region does not crawl. */
-function chunkFor(backlog: number): number {
-  if (backlog > 60) return 6;
-  if (backlog > 24) return 3;
-  return 1;
-}
-
+/**
+ * How many elements to hand over per tick.
+ *
+ * The rule lives in the shared package because the orchestrator has to rest its
+ * cursor for exactly this long: a batch that takes 540 ms to appear under a
+ * cursor that leaves after 100 ms is a cursor drawing nothing at all.
+ */
 export class ElementReveal {
   private queue: SceneElement[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -32,13 +36,41 @@ export class ElementReveal {
   constructor(
     private readonly deliver: (elements: SceneElement[]) => void,
     /** Roughly a frame and a half: fast enough to read as drawing. */
-    private readonly stepMs = 45,
+    private readonly stepMs = AGENT_REVEAL_STEP_MS,
   ) {}
+
+  /** Elements per tick for the current backlog. */
+  private chunkFor(backlog: number): number {
+    return revealChunk(backlog, this.stepMs);
+  }
 
   push(elements: readonly SceneElement[]): void {
     if (elements.length === 0) return;
     this.queue.push(...elements);
     this.schedule();
+  }
+
+  /**
+   * Removes elements that have since been deleted from the queue.
+   *
+   * An undo can land while a batch is still being revealed: the turn is
+   * finished as far as the server is concerned, but this tab is still painting
+   * it. The tombstones would arrive first, then the rest of the batch would
+   * follow and put the drawing back — on one canvas, until the next snapshot.
+   *
+   * A label bound to a dropped shape goes with it, because a text whose
+   * container is gone is a stray word on the board.
+   */
+  drop(ids: ReadonlySet<string>): void {
+    if (ids.size === 0 || this.queue.length === 0) return;
+
+    this.queue = this.queue.filter((element) => {
+      if (ids.has(String(element.id))) return false;
+      const container = (element as { containerId?: unknown }).containerId;
+      return !(typeof container === "string" && ids.has(container));
+    });
+
+    if (this.queue.length === 0) this.stop();
   }
 
   /**
@@ -58,7 +90,7 @@ export class ElementReveal {
 
     this.timer = setTimeout(() => {
       this.timer = null;
-      const next = this.queue.splice(0, chunkFor(this.queue.length));
+      const next = this.queue.splice(0, this.chunkFor(this.queue.length));
       if (next.length > 0) this.deliver(next);
       this.schedule();
     }, this.stepMs);

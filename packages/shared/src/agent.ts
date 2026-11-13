@@ -60,3 +60,43 @@ export function elementBelongsToTurn(
   if (!provenance || provenance.requestId !== requestId) return false;
   return workerId === undefined || provenance.workerId === workerId;
 }
+
+/**
+ * How long an agent's batch takes to finish appearing, in ms.
+ *
+ * Shared because two sides have to agree on it, and they did not. The browser
+ * hands a batch to the canvas a few elements at a time, while the orchestrator
+ * rests at a stop before moving its cursor on. Those were two independent
+ * numbers: the drawing took 540 ms to appear, the cursor rested 100 ms and left,
+ * so you could watch the cursor finish a row that was still painting.
+ *
+ * One window, honoured by both, is what keeps a cursor with its own work.
+ */
+export const AGENT_REVEAL_MS = 200;
+
+/** How often the browser's reveal hands over the next slice. Roughly 1.5 frames. */
+export const AGENT_REVEAL_STEP_MS = 45;
+
+/**
+ * How many elements to hand the canvas per tick, so a batch lands in the window.
+ *
+ * Spread over the window rather than fixed per tick, because batch size is not
+ * the point: a single diagram node should still appear in order, while a table
+ * row of eighteen cells must not take four times as long as the cursor waits.
+ */
+export function revealChunk(
+  backlog: number,
+  stepMs: number = AGENT_REVEAL_STEP_MS,
+): number {
+  const ticks = Math.max(1, Math.round(AGENT_REVEAL_MS / Math.max(1, stepMs)));
+  return Math.max(1, Math.ceil(backlog / ticks));
+}
+
+/** How long a batch of `count` elements will take to appear, in ms. */
+export function revealDurationMs(
+  count: number,
+  stepMs: number = AGENT_REVEAL_STEP_MS,
+): number {
+  if (count <= 0) return 0;
+  return Math.ceil(count / revealChunk(count, stepMs)) * stepMs;
+}

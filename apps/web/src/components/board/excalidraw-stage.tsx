@@ -164,6 +164,14 @@ export function ExcalidrawStage({
   const sendTimerRef = useRef<number | null>(null);
   const pendingRemoteElementsRef = useRef<SceneElement[]>([]);
   const pendingRemoteFilesRef = useRef<SceneFile[]>([]);
+  /**
+   * Whether the first scene has been framed.
+   *
+   * The canvas starts at the scene origin. An agent draws where its asker was
+   * looking, which can be thousands of units away, so a reload would otherwise
+   * open on an empty patch of canvas and look like the work had vanished.
+   */
+  const landedRef = useRef(false);
 
   const collaboratorsRef = useRef<CollaboratorView[]>([]);
   const collaboratorsFrameRef = useRef<number | null>(null);
@@ -610,10 +618,24 @@ export function ExcalidrawStage({
         } as typeof element;
       });
 
+      const wasEmpty = !local.some((element) => !element.isDeleted);
+
       api.updateScene({
         elements: applied,
         captureUpdate: CaptureUpdateAction.NEVER,
       });
+
+      // Frame the board once, when it first arrives in an empty canvas. A board
+      // that opens on nothing because its work sits at (-4500, -2800) reads as
+      // lost work, and the alternative — remembering a viewport — is a guess at
+      // what the person meant to see.
+      if (!landedRef.current && wasEmpty) {
+        landedRef.current = true;
+        const content = applied.filter((element) => !element.isDeleted);
+        if (content.length > 0) {
+          api.scrollToContent(content, { fitToContent: true, animate: false });
+        }
+      }
 
       motion.start();
       scheduleOverview();
@@ -758,8 +780,13 @@ export function ExcalidrawStage({
               x: view.pointer.x,
               y: view.pointer.y,
               // The fork draws the peer's tool as its cursor; a peer that does
-              // not say gets upstream's arrow.
-              tool: view.pointer.tool ?? "pointer",
+              // not say gets upstream's pointer. An agent always gets the
+              // pointer: it is a colleague at the board, so it should look like
+              // one, and the label it wears is its task. A 13px toolbar glyph
+              // also turns to a smudge, which reads as a bug rather than as a
+              // cursor.
+              tool:
+                view.kind === "agent" ? "pointer" : view.pointer.tool ?? "pointer",
             }
           : undefined,
         button: view.button,
