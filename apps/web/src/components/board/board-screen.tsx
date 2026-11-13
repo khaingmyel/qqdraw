@@ -91,6 +91,7 @@ export function BoardScreen({
         socketId,
         userId: presence.userId,
         name: peer?.name ?? "Guest",
+        kind: peer?.kind,
         pointer: presence.pointer,
         button: presence.button,
         selectedElementIds: presence.selectedElementIds,

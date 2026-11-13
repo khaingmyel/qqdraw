@@ -12,7 +12,7 @@
     "build": "bun run --filter '@qqdraw/web' build",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "bun run --filter '@qqdraw/web' lint",
-    "test": "bun run --filter '@qqdraw/shared' test",
+    "test": "bun run --filter '@qqdraw/shared' test && bun run --filter '@qqdraw/server' test",
     "smoke": "bun run --filter '@qqdraw/server' smoke",
     "presence:check": "bun scripts/presence-check.ts",
     "landing:check": "bun scripts/landing-check.ts",

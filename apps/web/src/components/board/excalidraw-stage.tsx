@@ -18,9 +18,10 @@ import type {
   SocketId,
 } from "@excalidraw/excalidraw/types";
 import {
+  colorForPeer,
   elementSignature,
   POINTER_TOOLS,
-  presenceColorForId,
+  type PeerKind,
   type PointerTool,
   type PresenceState,
   type SceneElement,
@@ -66,6 +67,8 @@ export type CollaboratorView = {
   /** Person id: chooses the colour, so tabs of one user share it. */
   userId: string;
   name: string;
+  /** Agents wear the reserved achromatic pair and are told apart by name. */
+  kind?: PeerKind;
   pointer: PresenceState["pointer"];
   button: PresenceState["button"];
   selectedElementIds: string[];
@@ -744,9 +747,10 @@ export function ExcalidrawStage({
         socketId: view.socketId as SocketId,
         username: view.name,
         // Same palette as the presence chips, so an avatar and a cursor are
-        // recognisably the same person. Honoured by the fork's
-        // `getClientColor` (qqdraw divergence).
-        color: presenceColorForId(view.userId),
+        // recognisably the same person. Agents are the exception: they take the
+        // one achromatic pair, because a collaborator's hue means "a person".
+        // Honoured by the fork's `getClientColor` (qqdraw divergence).
+        color: colorForPeer({ userId: view.userId, kind: view.kind }),
         pointer: view.pointer
           ? {
               x: view.pointer.x,

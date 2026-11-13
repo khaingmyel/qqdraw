@@ -259,6 +259,42 @@ Rules:
   a newer one may send a tool this build cannot draw. Both degrade to the arrow
   rather than to nothing.
 
+### Agents are not people
+
+Agents draw on the canvas too — a supervisor that partitions the work and one
+cursor per worker — so the cursor vocabulary has to say what they are without
+breaking the rule above that a hue means a person.
+
+The rule is one line: **agents never take a collaborator hue.** Every agent wears
+the same achromatic pair (`AGENT_CURSOR_COLOR` in `@qqdraw/shared`), a light grey
+fill with a near-black stroke, so it keeps the two properties the person palette
+was chosen for — a light fill under the charcoal name label, and a dark enough
+partner for text — while reading as obviously not pastel.
+
+That leaves the obvious problem: identical cursors cannot be told apart. So
+agents are separated on axes that are not colour:
+
+| Axis             | How it works                                                                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Role label       | The cursor's name label already renders; an agent's reads `checkout`, `api`, `lead` rather than a person's name.                                         |
+| Tool glyph       | A supervisor holds `frame` while it carves regions; workers hold `rectangle`, `arrow`, `text`. This is what says _what_ each one is doing.               |
+| Behaviour        | The supervisor roams the whole board and hands off; a worker stays inside its own region. Movement is the clearest signal of the three.                  |
+| Rail, not roster | Agents appear in their own compact rail with state and progress, never as rows in **Members**. A person's chip and an agent's badge must not look alike. |
+
+Two consequences worth writing down:
+
+- **Never give an agent a person's hue, and never give a person the agent grey.**
+  The two palettes must not overlap, which is asserted in
+  `presence.test.ts`.
+- **A peer that says nothing is a person.** `kind` is optional on the wire so a
+  peer from an older build still arrives, and it reads as a human — the same
+  lenient default the tool takes.
+
+`colorForPeer` is the only place that decides this, so a call site cannot forget
+the rule. In Carbon Dark the existing `invert(93%) hue-rotate(180deg)` applies to
+agent cursors and badges exactly as it does to a person's, because they are the
+same element kinds with a different pair.
+
 ---
 
 ## 7. Implementation map
