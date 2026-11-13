@@ -296,6 +296,46 @@ survives a reload.
 
 ---
 
+## Canvas background
+
+The hamburger menu's **Canvas grid** control, directly under **Canvas
+background**, picks what sits behind the scene: **Plain** (bare paper), **Dots**
+(a neutral dot lattice) or **Grid** (upstream's dashed rules). All three are
+achromatic and deliberately quiet — the background is never louder than the
+work on it.
+
+Like the minimap, this is a per-browser preference: `localStorage` key
+`qqdraw-canvas-grid-v1`, never sent to the server and never stored on the board.
+One person's taste in texture should not change what everybody else sees. The
+stored value is `{ enabled, style }`, so choosing Plain and later pressing
+<kbd>Ctrl</kbd>+<kbd>'</kbd> returns to the lattice you had rather than reverting
+to rules.
+
+This one **is** a fork change, because the pattern is drawn into the static
+canvas:
+
+- `vendor/excalidraw/packages/excalidraw/qqdraw/canvas-grid.ts` holds the
+  tokens (`gridLine` `#EAEAE6`, `gridDot` `#D6D6D1`), the on-screen dot radius and
+  the mapping between the three-way choice and app state.
+- `renderer/staticScene.ts` keeps upstream's dashed rules (recoloured) and adds
+  a dot branch: one path for the regular dots, one for the every-fifth emphasis
+  dots, each filled once, with radii divided by zoom so the texture is constant on
+  screen. Below a 12px cell only the emphasis dots are drawn — the same call
+  upstream makes for rules when zoomed out.
+- App state gains `gridStyle: "lines" | "dots"` beside `gridModeEnabled`, so the
+  `gridMode` shortcut keeps working on its own. It is `{ browser: true, export:
+false, server: false }`: a viewer preference, not scene content.
+
+Only light-mode values exist; Carbon Dark inverts the canvas with a CSS filter,
+so the lattice inverts with the paper.
+
+`bun run presence:check` drives the real menu in an empty board and counts
+non-paper pixels on the static canvas: Plain paints 0, Dots paints tens of
+thousands, rules paint clearly more than dots — and after a reload both the
+pixels and the checked option come back the way they were left.
+
+---
+
 ## Libraries
 
 A library is a set of reusable stamps — arrows, icons, whole diagrams — exported

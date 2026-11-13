@@ -123,10 +123,12 @@ bun run dev            # terminal 2: app (Turbopack HMR)
 | Change                                                   | Goes in                                              |
 | -------------------------------------------------------- | ---------------------------------------------------- |
 | Canvas internals (rendering, elements, tools, editor UI) | `vendor/excalidraw`                                  |
+| Canvas grid pattern (dots vs rules)                      | `vendor/excalidraw` — renderer + `qqdraw/`           |
 | How the app applies/sends scene data, presence, files    | `apps/web/src/components/board/excalidraw-stage.tsx` |
 | Remote element motion (easing between packets)           | `apps/web/src/lib/collab/element-motion.ts`          |
 | Follow mode (relay + follower-side scroll easing)        | `apps/web/src/lib/collab/viewport-motion.ts`         |
 | Library palette persistence (per browser)                | `apps/web/src/lib/library-storage.ts`                |
+| Canvas grid preference (per browser)                     | `apps/web/src/lib/canvas-grid.ts`                    |
 | Wire format, validation, merge rules                     | `packages/shared`                                    |
 | Board shell, gallery, presence UI                        | `apps/web/src/*`                                     |
 
@@ -170,12 +172,14 @@ All canvas visual divergence — icons, palette, chrome — lives in one folder,
 `vendor/excalidraw/packages/excalidraw/qqdraw/`. Upstream files are left alone so
 merges stay mechanical.
 
-| File         | Role                                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `icons.tsx`  | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`.         |
-| `cursors.ts` | Remote cursor glyphs: one per tool, same 24px grid, drawn into a 13px box. Called from `renderRemoteCursors` in `clients.ts`; falls back to upstream's arrow.      |
-| `theme.scss` | Achromatic design tokens mapped onto Excalidraw's CSS variables, glass 8px toolbar, 4px controls, dark (Carbon Dark) variants. Imported **last** from `index.tsx`. |
-| `logo.tsx`   | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                                       |
+| File                   | Role                                                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `icons.tsx`            | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`.                                  |
+| `cursors.ts`           | Remote cursor glyphs: one per tool, same 24px grid, drawn into a 13px box. Called from `renderRemoteCursors` in `clients.ts`; falls back to upstream's arrow.                               |
+| `canvas-grid.ts`       | Grid tokens (`gridLine`, `gridDot`), dot radii, and the `plain`/`dots`/`grid` ↔ app-state mapping. Read by `renderer/staticScene.ts` and `CanvasGridSwatch.tsx`.                            |
+| `CanvasGridSwatch.tsx` | The **Canvas grid** segmented control in the hamburger menu, under **Canvas background**. Writes `gridModeEnabled` + `gridStyle`.                                                           |
+| `theme.scss`           | Achromatic design tokens mapped onto Excalidraw's CSS variables, glass 8px toolbar, 4px controls, segmented-control track, dark (Carbon Dark) variants. Imported **last** from `index.tsx`. |
+| `logo.tsx`             | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                                                                |
 
 The tokens themselves are specified in
 [`design-system.md`](./design-system.md) §7 — this file only maps them onto
@@ -208,6 +212,25 @@ presence and re-sends when the tool changes without the pointer moving.
 To change the palette, edit the tokens at the top of `theme.scss` and the
 matching `--ds-*` values in `apps/web/src/app/globals.css`. To add a tool icon,
 add it to `icons.tsx` with the shared `qqIconProps` and wire it in `shapes.tsx`.
+
+The canvas background is the one brand-layer feature that needs a renderer
+change, so it is worth knowing why. `renderer/staticScene.ts` already drew a
+grid — dashed rules, `#e5e5e5`, bold every fifth — gated only on
+`gridModeEnabled`. Dots cannot be a CSS treatment of that, so `strokeGrid` grew
+a `gridStyle` branch and the colours moved into `qqdraw/canvas-grid.ts`.
+
+The state split follows upstream's own toggle rather than replacing it:
+`gridModeEnabled` still means on/off (the `gridMode` action and
+<kbd>Ctrl</kbd>+<kbd>'</kbd> keep working), and the new `gridStyle: "lines" |
+"dots"` only picks the texture. Its storage conf is `{ browser: true, export:
+false, server: false }`: the choice is the viewer's, exports never include the
+grid anyway (`renderGrid: false` in `scene/export.ts`), and leaving it out of
+`server` keeps the room's app state byte-identical to before.
+
+One upstream caveat: `APP_STATE_STORAGE_CONF` is exhaustive over `AppState`
+keys, so adding a field without a conf entry is a type error rather than a
+silent default — and upstream's `contextmenu` snapshots enumerate app state, so
+they carry one stale line (`gridStyle`) until someone regenerates them.
 
 ---
 

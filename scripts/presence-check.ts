@@ -88,6 +88,13 @@ type Painted = {
   maxY: number;
 };
 
+type GridInk = {
+  ink: number;
+  darkest: number;
+  width: number;
+  height: number;
+};
+
 type WireReport = {
   sent: {
     presence: number;
@@ -845,6 +852,42 @@ type MinimapReport = {
   stored: string | null;
 };
 
+/**
+ * Grid ink on the *static* canvas: neutral pixels darker than the paper.
+ *
+ * The canvas is opaque, so there is no transparency to count; on an empty board
+ * every pixel that is not the background *is* the grid. Neutral keeps the
+ * count honest if a cursor or a collaborator hue ever lands here (they are
+ * drawn on the interactive layer anyway), and the paper itself sits at #f5f5f3
+ * in light mode and #ffffff in dark, both above the cutoff.
+ */
+const GRID_INK = `(() => {
+  const canvas = document.querySelector("canvas.excalidraw__canvas.static");
+  if (!canvas) return null;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+
+  const { width, height } = canvas;
+  const { data } = context.getImageData(0, 0, width, height);
+
+  let ink = 0;
+  let darkest = 255;
+  for (let index = 0; index < data.length; index += 4) {
+    if (data[index + 3] === 0) continue;
+    const r = data[index];
+    const g = data[index + 1];
+    const b = data[index + 2];
+    // Neutral only: the grid tokens are achromatic, by design.
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 10) continue;
+    // Lighter than any grid token: paper.
+    if (r >= 242) continue;
+    ink += 1;
+    if (r < darkest) darkest = r;
+  }
+
+  return { ink, darkest, width, height };
+})()`;
+
 function overlaps(
   a: { x: number; y: number; width: number; height: number },
   b: { x: number; y: number; width: number; height: number },
@@ -1061,6 +1104,7 @@ async function main(): Promise<void> {
   const started: Bun.Subprocess[] = [];
   let chrome: Bun.Subprocess | null = null;
   let boardId: string | null = null;
+  const extraBoards: string[] = [];
   const tabs: Tab[] = [];
 
   try {
@@ -1831,6 +1875,169 @@ async function main(): Promise<void> {
       console.log("  the other tab still has no library, by design");
 
       tabLib.close();
+
+      // 9. the canvas background is selectable, and remembered
+      //
+      // A fresh, empty board, because the count below reads every non-paper
+      // pixel on the static canvas: with no elements, that is only the grid.
+      console.log("• canvas background:");
+
+      const gridCreated = await fetch(`${API}/api/boards`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Canvas background" }),
+      });
+      assert(
+        gridCreated.status === 201,
+        `POST /api/boards returned ${gridCreated.status}`,
+      );
+      const gridBoardId = ((await gridCreated.json()) as { id: string }).id;
+      extraBoards.push(gridBoardId);
+
+      const gridTab = await Tab.open(debugPort, `${WEB}/b/${gridBoardId}`);
+      tabs.push(gridTab);
+      await waitForCanvas(gridTab);
+      await waitForLive(gridTab, "grid tab");
+      await gridTab.bringToFront();
+      await sleep(400);
+
+      const openMenu = `(() => {
+        const trigger = document.querySelector('[data-testid="main-menu-trigger"]');
+        if (!trigger) return "no trigger";
+        trigger.click();
+        return "open";
+      })()`;
+      assert(
+        (await gridTab.evaluate<string>(openMenu)) === "open",
+        "the main menu trigger was not found in the canvas UI",
+      );
+      await sleep(300);
+
+      // The user asked for this *after* "Canvas background": check the order in
+      // the DOM, not just that both exist.
+      const controlOrder = await gridTab.evaluate<string>(`(() => {
+        const background = document.querySelector(
+          '[data-testid="canvas-background-label"]',
+        );
+        const grid = document.querySelector('[data-testid="canvas-grid-label"]');
+        if (!background || !grid) return "missing";
+        return background.compareDocumentPosition(grid) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+          ? "after"
+          : "before";
+      })()`);
+      assert(
+        controlOrder === "after",
+        `the grid control should follow "Canvas background" in the menu; it is ${controlOrder}`,
+      );
+
+      const choose = (choice: "plain" | "dots" | "grid") => `(() => {
+        const input = document.querySelector(
+          '[data-testid="grid-style-${choice}"]',
+        );
+        if (!input) return "missing";
+        input.click();
+        return "clicked";
+      })()`;
+
+      const measure = async (): Promise<GridInk> => {
+        await sleep(400);
+        const report = await gridTab.evaluate<GridInk | null>(GRID_INK);
+        assert(report, "the static canvas is not readable");
+        return report;
+      };
+
+      assert(
+        (await gridTab.evaluate<string>(choose("plain"))) === "clicked",
+        "the Plain option is not in the menu",
+      );
+      const plain = await measure();
+      console.log(`  plain: ${plain.ink} grid px`);
+      assert(
+        plain.ink < 100,
+        `a plain canvas should be bare paper, but it painted ${plain.ink} grid px`,
+      );
+
+      assert(
+        (await gridTab.evaluate<string>(choose("dots"))) === "clicked",
+        "the Dots option is not in the menu",
+      );
+      const dots = await measure();
+      console.log(`  dots: ${dots.ink} grid px`);
+      assert(
+        dots.ink > 2000,
+        `a dotted canvas painted too little to be a lattice: ${dots.ink} px`,
+      );
+
+      assert(
+        (await gridTab.evaluate<string>(choose("grid"))) === "clicked",
+        "the Grid option is not in the menu",
+      );
+      const grid = await measure();
+      console.log(`  grid: ${grid.ink} grid px`);
+      // Dashed rules on a 20px lattice cover roughly 1.8× the pixels of 3px
+      // dots at this zoom. A 1.4× floor says "clearly more" without pinning the
+      // assertion to a device pixel ratio.
+      assert(
+        grid.ink > dots.ink * 1.4,
+        `rules should cover clearly more than dots (${grid.ink} vs ${dots.ink} px)`,
+      );
+
+      const storedGrid = await gridTab.evaluate<string | null>(
+        `window.localStorage.getItem("qqdraw-canvas-grid-v1")`,
+      );
+      assert(
+        storedGrid !== null,
+        "choosing a canvas background wrote nothing to storage",
+      );
+      const storedChoice = JSON.parse(storedGrid) as {
+        enabled?: boolean;
+        style?: string;
+      };
+      assert(
+        storedChoice.enabled === true && storedChoice.style === "lines",
+        `the choice was not remembered as a grid: ${storedGrid}`,
+      );
+
+      // Remembering a lattice is the interesting case: it is the field the
+      // canvas fork adds, and the one a reload could silently drop.
+      assert(
+        (await gridTab.evaluate<string>(choose("dots"))) === "clicked",
+        "the Dots option is not in the menu",
+      );
+      await sleep(400);
+
+      await gridTab.goto(`${WEB}/b/${gridBoardId}`);
+      await waitForCanvas(gridTab);
+      await waitForLive(gridTab, "grid tab (reloaded)");
+      await gridTab.bringToFront();
+
+      const afterReload = await measure();
+      console.log(`  after a reload: ${afterReload.ink} grid px`);
+      assert(
+        Math.abs(afterReload.ink - dots.ink) < dots.ink * 0.3,
+        `the dots did not survive a reload (${afterReload.ink} vs ${dots.ink} px)`,
+      );
+
+      // ...and the control reflects it, not just the pixels.
+      assert(
+        (await gridTab.evaluate<string>(openMenu)) === "open",
+        "the main menu trigger was not found after a reload",
+      );
+      await sleep(300);
+      const activeChoice = await gridTab.evaluate<string>(`(() => {
+        const checked = document.querySelector(
+          '.dropdown-menu input[type="radio"]:checked',
+        );
+        return checked ? checked.getAttribute("data-testid") : "none";
+      })()`);
+      assert(
+        activeChoice === "grid-style-dots",
+        `the control re-opened on "${activeChoice}" instead of the remembered dots`,
+      );
+      console.log("  plain, dots, and rules; remembered across a reload");
+
+      gridTab.close();
     } finally {
       probe.close();
     }
@@ -1842,6 +2049,11 @@ async function main(): Promise<void> {
     for (const process of started) process.kill();
     if (boardId) {
       await fetch(`${API}/api/boards/${boardId}`, { method: "DELETE" }).catch(
+        () => {},
+      );
+    }
+    for (const extra of extraBoards) {
+      await fetch(`${API}/api/boards/${extra}`, { method: "DELETE" }).catch(
         () => {},
       );
     }
