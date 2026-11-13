@@ -10,6 +10,7 @@ import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import {
+  boardBans,
   boardFiles,
   boardMembers,
   boards,
@@ -146,6 +147,12 @@ export async function boardForViewer(
 
   const [row] = await db.select().from(boards).where(eq(boards.id, id));
   if (!row) return null;
+
+  // A ban outranks visibility: it is the only way to keep someone out of a
+  // public board, and it answers the same "not found" so it does not announce
+  // itself to the person it applies to.
+  if (userId !== null && (await isBoardBanned(id, userId))) return null;
+
   if (row.visibility === "public") return toMeta(row);
 
   if (userId === null) return null;
@@ -153,6 +160,22 @@ export async function boardForViewer(
   if (await isBoardMember(id, userId)) return toMeta(row);
 
   return null;
+}
+
+export async function isBoardBanned(
+  boardId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!isUuid(boardId) || !isUuid(userId)) return false;
+
+  const [row] = await db
+    .select({ userId: boardBans.userId })
+    .from(boardBans)
+    .where(
+      and(eq(boardBans.boardId, boardId), eq(boardBans.userId, userId)),
+    );
+
+  return row !== undefined;
 }
 
 /**
@@ -191,6 +214,41 @@ export async function listBoardMembers(
 ): Promise<BoardMember[]> {
   if (!isUuid(boardId)) return [];
 
+  const [board] = await db
+    .select({ ownerId: boards.ownerId, createdAt: boards.createdAt })
+    .from(boards)
+    .where(eq(boards.id, boardId));
+
+  if (!board) return [];
+
+  const result: BoardMember[] = [];
+
+  // The owner is rendered in the same list so the panel is the whole answer to
+  // "who is on this board" — but with `role: "owner"`, so no control offers to
+  // remove them.
+  if (board.ownerId) {
+    const [owner] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(users)
+      .where(eq(users.id, board.ownerId));
+
+    if (owner) {
+      result.push({
+        userId: owner.id,
+        name: owner.name,
+        email: owner.email,
+        avatarUrl: owner.avatarUrl,
+        role: "owner",
+        addedAt: board.createdAt.toISOString(),
+      });
+    }
+  }
+
   const rows = await db
     .select({
       userId: users.id,
@@ -204,13 +262,18 @@ export async function listBoardMembers(
     .where(eq(boardMembers.boardId, boardId))
     .orderBy(asc(boardMembers.createdAt));
 
-  return rows.map((row) => ({
-    userId: row.userId,
-    name: row.name,
-    email: row.email,
-    avatarUrl: row.avatarUrl,
-    addedAt: row.addedAt.toISOString(),
-  }));
+  for (const row of rows) {
+    result.push({
+      userId: row.userId,
+      name: row.name,
+      email: row.email,
+      avatarUrl: row.avatarUrl,
+      role: "member",
+      addedAt: row.addedAt.toISOString(),
+    });
+  }
+
+  return result;
 }
 
 /** One account, found by the email people know each other by. */
@@ -229,6 +292,20 @@ export async function userByEmail(
     })
     .from(users)
     .where(eq(users.email, normalized));
+
+  return row ?? null;
+}
+
+/** One account, found by id. Used to validate a ban target. */
+export async function userById(
+  userId: string,
+): Promise<{ id: string } | null> {
+  if (!isUuid(userId)) return null;
+
+  const [row] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId));
 
   return row ?? null;
 }
@@ -261,6 +338,24 @@ export async function removeBoardMember(
     .returning({ userId: boardMembers.userId });
 
   return rows.length > 0;
+}
+
+/**
+ * Blocks an account from a board and drops any membership it still holds.
+ *
+ * Ban and membership are kept separate so re-inviting after a ban is a
+ * deliberate second act: the ban has to be lifted first.
+ */
+export async function banBoardMember(
+  boardId: string,
+  userId: string,
+): Promise<void> {
+  await db
+    .insert(boardBans)
+    .values({ boardId, userId })
+    .onConflictDoNothing();
+
+  await removeBoardMember(boardId, userId);
 }
 
 type BoardPatch = {

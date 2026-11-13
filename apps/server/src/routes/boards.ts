@@ -5,6 +5,7 @@ import {
 } from "@qqdraw/shared";
 import {
   addBoardMember,
+  banBoardMember,
   boardAudience,
   boardForViewer,
   boardOwner,
@@ -16,6 +17,7 @@ import {
   removeBoardMember,
   updateBoard,
   userByEmail,
+  userById,
 } from "../boards/service.ts";
 import { sessionUser } from "../auth/session.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
@@ -207,6 +209,7 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
         name: account.name,
         email: account.email,
         avatarUrl: account.avatarUrl,
+        role: "member" as const,
         addedAt: new Date().toISOString(),
       });
     },
@@ -250,6 +253,81 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
     {
       params: t.Object({ id: t.String(), userId: t.String() }),
       detail: { summary: "Remove an invited member (owner only)" },
+    },
+  )
+
+  .post(
+    "/boards/:id/kick",
+    async ({ request, params, body, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to remove someone" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can remove people" });
+      }
+      if (body.userId === user.id) {
+        return status(400, { error: "You cannot remove yourself" });
+      }
+
+      // A kick is a disconnect, not a revocation: the membership row stays, so
+      // the person can rejoin by reloading. Client-side, 4409 stops the
+      // reconnect loop so this is visible rather than instant.
+      roomRegistry.evictUser(params.id, body.userId);
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({ userId: t.String() }),
+      detail: { summary: "Disconnect someone from the room (owner only)" },
+    },
+  )
+
+  .post(
+    "/boards/:id/bans",
+    async ({ request, params, body, status }) => {
+      const user = await sessionUser(request);
+      if (!user) {
+        return status(401, { error: "Sign in to block someone" });
+      }
+
+      const owner = await boardOwner(params.id);
+      if (!owner) {
+        return status(404, { error: "Board not found" });
+      }
+      if (owner.ownerId !== user.id) {
+        return status(403, { error: "Only the owner can block people" });
+      }
+
+      const account = await userById(body.userId);
+      if (!account) {
+        return status(404, { error: "No such account" });
+      }
+      if (account.id === owner.ownerId) {
+        return status(400, { error: "The owner cannot be blocked" });
+      }
+
+      // A ban outranks the link: it removes the membership row and answers
+      // "not found" from then on, even on a public board.
+      await banBoardMember(params.id, account.id);
+      roomRegistry.evictUser(
+        params.id,
+        account.id,
+        4403,
+        "You no longer have access to this board",
+      );
+
+      return { ok: true };
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({ userId: t.String() }),
+      detail: { summary: "Block an account from a board (owner only)" },
     },
   )
 

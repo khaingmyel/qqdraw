@@ -26,6 +26,8 @@ export type CollabHandlers = {
   onPeerLeft(userId: string, socketId: string): void;
   onFollow(message: Extract<ServerMessage, { t: "follow" }>): void;
   onViewport(message: Extract<ServerMessage, { t: "viewport" }>): void;
+  /** The socket closed; `code` says why, which the chrome renders. */
+  onClosed?(code: number): void;
 };
 
 export type CollabOptions = {
@@ -100,9 +102,15 @@ export class CollabConnection {
       this.socket = null;
 
       // These mean "this socket may not be here", not "the network blinked":
-      // 4401 no session, 4403 evicted after the board turned private, 4404 no
-      // such board. Reconnecting would just be refused again, forever.
-      if (event.code === 4401 || event.code === 4403 || event.code === 4404) {
+      // 4401 no session, 4403 access revoked (private, removed, banned),
+      // 4404 no such board, 4409 kicked by the owner. Reconnecting would just be
+      // refused again, or would undo the kick.
+      if (
+        event.code === 4401 ||
+        event.code === 4403 ||
+        event.code === 4404 ||
+        event.code === 4409
+      ) {
         this.fatal = true;
       }
 
@@ -111,6 +119,8 @@ export class CollabConnection {
       } else {
         this.setStatus("closed");
       }
+
+      this.handlers.onClosed?.(event.code);
     };
 
     socket.onerror = () => {

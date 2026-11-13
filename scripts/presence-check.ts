@@ -8,7 +8,7 @@
  * chain broke:
  *
  *   1. both tabs are distinct people   (sessionStorage identity)
- *   2. presence reaches the chrome     (header says "1 other")
+ *   2. presence reaches the chrome     (members panel lists the peer)
  *   3. the cursor is painted           (interactive canvas gains pixels)
  *
  * Servers are reused if they are already listening, so this is safe to run next
@@ -1281,13 +1281,41 @@ async function main(): Promise<void> {
     );
 
     // 2. presence reaches the chrome
+    //
+    // The people list moved from header chips into the members panel, so this
+    // opens it and looks for the other tab by name — the roster is the same data
+    // the cursors use, which is what makes this a presence check and not a
+    // markup check.
     await tabA.bringToFront();
+    const openedPanel = await tabA.evaluate<string>(
+      `(() => {
+        const trigger = document.querySelector('[aria-haspopup="dialog"]');
+        if (!trigger) return "no trigger";
+        trigger.click();
+        return "opened";
+      })()`,
+    );
+    assert(
+      openedPanel === "opened",
+      `opening the members panel: ${openedPanel}`,
+    );
+    await sleep(250);
+
     const rosterText = await tabA.evaluate<string>("document.body.innerText");
     assert(
-      /1 other/.test(rosterText),
-      `tab A should see one other person in the header; it said:\n${rosterText}`,
+      rosterText.includes(idB.name),
+      `tab A should list ${idB.name} in the members panel; it said:\n${rosterText}`,
     );
-    console.log("• tab A roster says 1 other");
+    assert(
+      /2 online/.test(rosterText),
+      `tab A should count both tabs as online; it said:\n${rosterText}`,
+    );
+
+    await tabA.evaluate(
+      `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`,
+    );
+    await sleep(150);
+    console.log(`• tab A members panel lists ${idB.name}`);
 
     // An empty board must still show the minimap: with no elements there is no
     // scene change to trigger an update, so the first push has to be on mount.
@@ -1673,14 +1701,28 @@ async function main(): Promise<void> {
         "tab A has no collaborator avatar in the canvas, so the canvas's own follow affordance is missing",
       );
 
-      // Follow by name, through the header chip. The canvas's avatar row is the
-      // other entry point, but it has no per-person label to aim at, so the
-      // chip is what keeps this deterministic.
+      // Follow by name, from the members panel. The panel replaced the header
+      // chips, and the canvas's avatar row has no per-person label to aim at, so
+      // this is the deterministic entry point.
       const identityFollow = await tabFollow.evaluate<{
         userId: string;
         name: string;
       } | null>(IDENTITY);
       assert(identityFollow, "the followed tab has an identity");
+
+      const openedFollowPanel = await tabA.evaluate<string>(
+        `(() => {
+          const trigger = document.querySelector('[aria-haspopup="dialog"]');
+          if (!trigger) return "no trigger";
+          trigger.click();
+          return "opened";
+        })()`,
+      );
+      assert(
+        openedFollowPanel === "opened",
+        `opening the members panel: ${openedFollowPanel}`,
+      );
+      await sleep(250);
 
       const clicked = await tabA.evaluate<string>(
         `(() => {
@@ -1693,7 +1735,7 @@ async function main(): Promise<void> {
           return "clicked";
         })()`,
       );
-      assert(clicked === "clicked", `clicking the follow chip: ${clicked}`);
+      assert(clicked === "clicked", `clicking the follow control: ${clicked}`);
       await sleep(900);
 
       const badge = await tabA.evaluate<string | null>(FOLLOW_BADGE);
@@ -1741,7 +1783,7 @@ async function main(): Promise<void> {
         `the follower stopped tracking the panned viewport (${tracking}px apart)`,
       );
 
-      // Clicking the same chip again stops it, badge and all.
+      // Clicking the same control again stops it, badge and all.
       await tabA.evaluate(
         `document.querySelector('[aria-pressed="true"][aria-label^="Stop following"]')?.click()`,
       );
@@ -1750,6 +1792,11 @@ async function main(): Promise<void> {
       assert(
         stoppedBadge === null,
         `the "Following" badge survived stopping: ${stoppedBadge}`,
+      );
+
+      // Close the panel so later steps click a bare canvas.
+      await tabA.evaluate(
+        `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`,
       );
 
       await tabFollow.bringToFront();

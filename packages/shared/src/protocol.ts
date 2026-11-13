@@ -114,6 +114,8 @@ export type BoardMember = {
   name: string;
   email: string;
   avatarUrl: string | null;
+  /** The owner is on the board by right, not by row, and cannot be removed. */
+  role: "owner" | "member";
   addedAt: string;
 };
 

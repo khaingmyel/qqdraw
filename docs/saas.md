@@ -207,11 +207,22 @@ implemented once, in `boardForViewer` in the server's board service:
   someone also evicts them from the live room. The **emailed token** that removes
   the "must have signed in" precondition is the next fit on this seam — a route
   and a mail provider, not a new model.
+- **Kick and ban are different acts.** `POST /api/boards/:id/kick` closes the
+  person's live sockets and leaves their access alone (`4409`, which the client
+  treats as final so the kick is visible rather than instantly undone by a
+  reconnect). `POST /api/boards/:id/bans` writes `board_bans`, drops the
+  membership row and evicts with `4403`. `boardForViewer` checks a ban **before**
+  visibility, so a ban also holds on a public board — that is the whole point.
+  Guests can be kicked but not banned, because a ban is keyed on an account id.
+- **One people surface.** The header's presence chips were folded into the Members
+  panel: it merges the access list (owner only) with the live roster, marks who is
+  online, and carries follow and the guest rename. The header keeps its space, and
+  presence no longer has a second place to disagree with the member list.
 
-On the board screen the owner gets a Public/Private toggle and the `Members`
-panel in the header, the gallery shows a `private` chip, and members see the
-state as a static label rather than a control. `Share` still copies the link on a
-private board, because that is how the owner sends it to the people they invited.
+On the board screen the owner gets a Public/Private toggle in the header, the
+gallery shows a `private` chip, and members see the state as a static label rather
+than a control. `Share` still copies the link on a private board, because that is
+how the owner sends it to the people they invited.
 
 ### Phase 3 — The plan seam (no billing)
 
@@ -270,6 +281,16 @@ create table board_members (
 );
 
 create index board_members_user_idx on board_members (user_id);
+
+-- A ban outranks the link, so it is checked before visibility.
+create table board_bans (
+  board_id    uuid not null references boards(id) on delete cascade,
+  user_id     uuid not null references users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (board_id, user_id)
+);
+
+create index board_bans_user_idx on board_bans (user_id);
 ```
 
 Two details that are easy to get wrong and expensive to fix later:
