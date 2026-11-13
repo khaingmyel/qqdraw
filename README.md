@@ -652,12 +652,17 @@ production put both behind one origin with nginx/Caddy (`/ → :3000`,
 **Accounts.** Boards belong to an account; the gallery lists yours. Two ways
 in:
 
-- **Google** — Authorization Code + PKCE, exchanged server-side. Set
-  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the root `.env` and register
+- **Google** — Authorization Code + PKCE, exchanged server-side, plus One Tap
+  (Google Identity Services) on the sign-in wall. Set `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` in the root `.env`, register
   `http://localhost:3001/api/auth/google/callback` as an authorised redirect URI
-  (the web origin + `/api/auth/google/callback` in production). With either value
-  missing the API reports `methods.google: false`, renders no Google button, and
-  the two routes return 404 — so there is never a button that cannot work.
+  and `http://localhost:3000` as an authorised JavaScript origin (in production:
+  the web origin plus `/api/auth/google/callback`). One Tap hands the wall a
+  signed ID token; the API verifies its signature against Google's published
+  certificates and checks issuer, audience and expiry before creating a session.
+  With either value missing the API reports `methods.google: false`, renders no
+  Google button, and both routes return 404 — so there is never a button that
+  cannot work.
 - **Development** — `AUTH_DEV_BYPASS=1` enables `POST /api/auth/dev` with just
   an email. That route returns **404** when `NODE_ENV=production`, whatever the
   variable says, so it cannot become a password-free door on a real deployment.

@@ -214,13 +214,17 @@ async function main() {
     const me = await fetch(`${BASE}/api/auth/me`);
     const meBody = (await me.json()) as {
       user: unknown;
-      methods: { dev: boolean; google: boolean };
+      methods: { dev: boolean; google: boolean; googleClientId: string | null };
     };
     assert(meBody.user === null, "nobody is signed in yet");
     assert(meBody.methods.dev === true, "dev sign-in should be offered here");
     assert(
       meBody.methods.google === true,
       "google sign-in should be offered when the client is configured",
+    );
+    assert(
+      meBody.methods.googleClientId === "smoke-client-id",
+      "the public client id is reported for One Tap",
     );
 
     const authorize = await fetch(`${BASE}/api/auth/google`, {
@@ -229,6 +233,18 @@ async function main() {
     assert(
       authorize.status === 302,
       `GET /api/auth/google returned ${authorize.status}`,
+    );
+
+    // One Tap is the same door with a signed token instead of a code. A forged
+    // credential must be refused before any session is minted.
+    const oneTap = await fetch(`${BASE}/api/auth/google/one-tap`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ credential: `${"a".repeat(30)}.b.c` }),
+    });
+    assert(
+      oneTap.status === 401,
+      `a forged One Tap credential returned ${oneTap.status}`,
     );
 
     const pending = authorize.headers

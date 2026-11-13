@@ -26,6 +26,11 @@ export type AccountUser = {
 export type AuthMethods = {
   dev: boolean;
   google: boolean;
+  /**
+   * The public OAuth client id, for Google Identity Services (One Tap). The
+   * client id is not a secret; `null` means Google sign-in is off entirely.
+   */
+  googleClientId: string | null;
 };
 
 export type MeResponse = {

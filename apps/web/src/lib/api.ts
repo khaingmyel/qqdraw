@@ -139,6 +139,13 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
       });
     },
 
+    async googleOneTap(credential: string): Promise<{ user: AccountUser }> {
+      return call<{ user: AccountUser }>("/api/auth/google/one-tap", {
+        method: "POST",
+        body: JSON.stringify({ credential }),
+      });
+    },
+
     async signOut(): Promise<void> {
       await call<{ ok: true }>("/api/auth/sign-out", { method: "POST" });
     },
