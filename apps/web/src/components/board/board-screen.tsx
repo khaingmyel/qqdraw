@@ -243,10 +243,9 @@ export function BoardScreen({
    */
   const closed = collab.status === "closed" ? collab.closedCode : null;
 
-  // The server replaces a guest's per-tab id with the account id once signed in,
-  // so an unchanged id means this connection is anonymous.
-  const isGuest =
-    collab.selfUserId !== null && collab.selfUserId === identity?.userId;
+  // The server knows which connections are anonymous and says so; a guest's id
+  // is the server's own, so this can no longer be inferred by comparison.
+  const isGuest = collab.selfGuest === true;
 
   useEffect(() => {
     peersRef.current = collab.peers;

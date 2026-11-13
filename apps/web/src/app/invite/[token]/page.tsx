@@ -119,8 +119,10 @@ export default async function InvitePage({
     );
   }
 
-  // Signed in as somebody else: say who, and offer the way out.
-  if (user.email.toLowerCase() !== invite.email.toLowerCase()) {
+  // Signed in as somebody else: say who, and offer the way out. The comparison
+  // happens on the API against the real address; the page only ever sees a
+  // masked one, so the token is not also a way to read the invitee's mailbox.
+  if (!invite.forYou) {
     return (
       <Shell>
         <p className="font-mono text-[11px] tracking-[0.08em] text-muted uppercase">

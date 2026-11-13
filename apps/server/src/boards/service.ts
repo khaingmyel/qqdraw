@@ -454,7 +454,7 @@ export async function deleteBoard(id: string): Promise<boolean> {
 }
 
 /** Deletes a blob only once no row names it: dedupe means it may have siblings. */
-async function removeBlobIfUnreferenced(sha256: string): Promise<void> {
+export async function removeBlobIfUnreferenced(sha256: string): Promise<void> {
   const [stillNamed] = await db
     .select({ id: boardFiles.id })
     .from(boardFiles)

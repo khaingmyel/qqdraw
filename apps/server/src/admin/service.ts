@@ -7,7 +7,7 @@ import type {
   PlatformAdmin,
 } from "@qqdraw/shared";
 import { and, asc, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
-import { isUuid } from "../boards/service.ts";
+import { isUuid, removeBlobIfUnreferenced } from "../boards/service.ts";
 import { db } from "../db/index.ts";
 import {
   boardFiles,
@@ -246,20 +246,40 @@ export async function boardIdsOwnedBy(ownerId: string): Promise<string[]> {
 }
 
 /**
- * Deletes an account and everything that hangs off it. The schema does the
- * cascade: boards, memberships, bans, invitations, sessions and uploaded files
- * all reference the row with `on delete cascade` (or `set null` for the invite's
- * actor), so this is one statement rather than a cleanup script.
+ * Deletes an account and everything that hangs off it.
+ *
+ * The schema does the cascade for the rows: boards, memberships, bans,
+ * invitations, sessions and the `board_files` metadata all reference the row
+ * with `on delete cascade` (or `set null` for the invite's actor). The bytes are
+ * not a row, though, so they need the same treatment `deleteBoard` gives them —
+ * "delete an account and everything it owns" has to mean the images too, or a
+ * removed person's pictures stay on the volume for ever with nothing pointing at
+ * them.
  */
 export async function deleteAccount(id: string): Promise<boolean> {
   if (!isUuid(id)) return false;
+
+  // Read the blobs this account's boards named before the cascade takes the rows
+  // that name them: afterwards there is no way to tell which were theirs, and a
+  // blob is shared by content, so only the unreferenced ones may go.
+  const shas = await db
+    .selectDistinct({ sha256: boardFiles.sha256 })
+    .from(boardFiles)
+    .innerJoin(boards, eq(boards.id, boardFiles.boardId))
+    .where(eq(boards.ownerId, id));
 
   const rows = await db
     .delete(users)
     .where(eq(users.id, id))
     .returning({ id: users.id });
 
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+
+  for (const row of shas) {
+    if (row.sha256) await removeBlobIfUnreferenced(row.sha256);
+  }
+
+  return true;
 }
 
 export async function listPlatformAdmins(): Promise<PlatformAdmin[]> {
@@ -299,14 +319,38 @@ export async function createPlatformAdmin(
   return row ? toPlatformAdmin(row) : null;
 }
 
-export async function deletePlatformAdmin(id: string): Promise<boolean> {
-  if (!isUuid(id)) return false;
+export type RemoveAdminResult = "deleted" | "missing" | "last-admin";
 
-  // Sessions cascade with the row, so removal also signs them out everywhere.
-  const rows = await db
-    .delete(platformAdmins)
-    .where(eq(platformAdmins.id, id))
-    .returning({ id: platformAdmins.id });
+/**
+ * Removes an administrator, refusing to remove the last one.
+ *
+ * One statement, because the check and the delete used to be two: two concurrent
+ * removals could each see two admins, each delete one, and leave the platform
+ * with nobody who can open the dashboard. `and (select count(*)) > 1` in the
+ * same statement as the delete makes that impossible — the second one simply
+ * matches no row.
+ */
+export async function deletePlatformAdmin(
+  id: string,
+): Promise<RemoveAdminResult> {
+  if (!isUuid(id)) return "missing";
 
-  return rows.length > 0;
+  const deleted = (await db.execute(sql`
+    delete from platform_admins
+     where id = ${id}
+       and (select count(*) from platform_admins) > 1
+    returning id
+  `)) as unknown as { id: string }[];
+
+  if (deleted.length > 0) return "deleted";
+
+  // Nothing was deleted: either it is the last administrator or there is no
+  // such row. Saying which is worth a round trip on a path an operator is
+  // already watching closely.
+  const [row] = await db
+    .select({ id: platformAdmins.id })
+    .from(platformAdmins)
+    .where(eq(platformAdmins.id, id));
+
+  return row ? "last-admin" : "missing";
 }

@@ -16,6 +16,7 @@ import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
 import { aiCapabilityFor } from "../platform/settings.ts";
 import { env } from "../env.ts";
 import { roomRegistry } from "./rooms.ts";
+import { SocketBudget } from "./limits.ts";
 
 const HELLO_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
@@ -71,6 +72,8 @@ type Session = {
    */
   account: Promise<AccountUser | null>;
   helloTimeout: ReturnType<typeof setTimeout> | null;
+  /** What this socket may still spend on the wire, so one cannot flood a room. */
+  budget: SocketBudget;
 };
 
 type PendingJoin = JoinRequest & { boardId: string };
@@ -129,8 +132,40 @@ const sessions = new Map<string, Session>();
  */
 const turns = new Map<string, AbortController>();
 
+/**
+ * How many characters a frame costs its author's budget.
+ *
+ * Text is the normal case and binary is the other; an already-parsed object is
+ * the fallback Elysia may hand over for a JSON payload, and measuring it by
+ * re-serialising is what keeps that path from being a hole in the accounting —
+ * a client should not be able to spend a 30 MB frame for free by making the
+ * runtime parse it first.
+ */
+function frameSize(raw: unknown): number {
+  if (typeof raw === "string") return raw.length;
+  if (raw instanceof Uint8Array) return raw.byteLength;
+  try {
+    return JSON.stringify(raw).length;
+  } catch {
+    return 0;
+  }
+}
+
 function toTransport(raw: unknown): SocketTransport {
   return raw as SocketTransport;
+}
+
+/**
+ * The id an anonymous connection is given.
+ *
+ * Namespaced so it cannot collide with an account id (a UUID) and derived from
+ * the connection so it is unique per tab — which is what makes two tabs two
+ * cursors. Never the id the client asked for: that value is what the roster and
+ * eviction are keyed on, so trusting it would let a guest claim to be the owner
+ * and survive the board being closed.
+ */
+function guestIdentityFor(socketId: string): string {
+  return `guest:${socketId}`;
 }
 
 function send(session: Pick<Session, "raw">, message: ServerMessage): void {
@@ -167,6 +202,23 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
   open(ws) {
     const socketId = ws.id;
 
+    // A websocket is not a `fetch`: CORS never runs, so the upgrade is the one
+    // request a browser will make to this origin without asking it first. The
+    // cookie is `SameSite=Lax` and so is not attached cross-site today, which is
+    // what keeps this from being exploitable — but that is a property of a
+    // cookie attribute, not of this endpoint, and one `SameSite=None` for some
+    // future embed would quietly remove it. So the origin is checked here, where
+    // it is free to check.
+    //
+    // Absent is allowed: a browser always sends `Origin` on a websocket, so no
+    // header means something that is not a browser (a script, a test, a native
+    // client) and there is no cookie for a hostile page to borrow.
+    const origin = ws.data.request.headers.get("origin");
+    if (origin !== null && !env.allowedOrigins.includes(origin)) {
+      closeQuietly({ raw: toTransport(ws.raw) }, 4403, "Origin not allowed");
+      return;
+    }
+
     sessions.set(socketId, {
       socketId,
       raw: toTransport(ws.raw),
@@ -179,6 +231,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       // can decide who this is without asking the client. A failed lookup is a
       // guest, not a broken socket.
       account: sessionUser(ws.data.request).catch(() => null),
+      budget: new SocketBudget(),
       helloTimeout: setTimeout(() => {
         const session = sessions.get(socketId);
         if (session && session.state === "hello") {
@@ -192,6 +245,17 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
     const session = sessions.get(ws.id);
     if (!session) {
       closeQuietly({ raw: toTransport(ws.raw) }, 4002, "Unknown session");
+      return;
+    }
+
+    // Before parsing: the cost of a frame is the frame, and a client that is
+    // over budget should not be able to make the server read it.
+    if (!session.budget.take(frameSize(raw))) {
+      send(session, {
+        t: "error",
+        code: "rate-limited",
+        message: "That is more traffic than a board needs. Slow down a moment.",
+      });
       return;
     }
 
@@ -247,7 +311,7 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
 
     switch (message.t) {
       case "elements": {
-        const { accepted, rejected } = room.applyElements(message.elements);
+        const { accepted, rejected, dropped } = room.applyElements(message.elements);
 
         if (accepted.length > 0) {
           room.broadcast(
@@ -260,6 +324,17 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         // state converges with the room instead of drifting.
         if (rejected.length > 0) {
           send(session, { t: "elements", elements: rejected, from: "server" });
+        }
+
+        // The board is full. Said to the author because they are the one who can
+        // delete something, and said once per batch rather than once per element.
+        if (dropped.length > 0) {
+          send(session, {
+            t: "error",
+            code: "board-full",
+            message:
+              "This board has reached its size limit. Delete something to make room.",
+          });
         }
         break;
       }
@@ -620,9 +695,11 @@ async function handleHello(
   }
 
   // Signed in: the account decides, and `hello.user` is ignored. Guests keep the
-  // per-connection identity the client made, which is what makes two tabs two
-  // cursors and two presence entries.
-  const userId = account?.id ?? message.user.userId;
+  // name the client picked — that is what makes the door read like a person — but
+  // not the id: an id is what the room roster and `evictExcept` are keyed on, and
+  // a browser that names itself the owner's account id would survive the moment
+  // the board is closed. So the id is the server's, derived from the connection.
+  const userId = account?.id ?? guestIdentityFor(session.socketId);
   const name = account?.name ?? message.user.name;
 
   session.boardId = message.boardId;
@@ -736,6 +813,10 @@ async function seat(
     joinedAt,
     socketId: session.socketId,
     kind: "human" as const,
+    // Said here rather than inferred by the client: a guest's id is the server's
+    // now, so comparing it with the id the browser asked for would answer
+    // "not a guest" for every guest.
+    guest: session.accountId === null,
   };
 
   send(session, {

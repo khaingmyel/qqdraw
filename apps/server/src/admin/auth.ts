@@ -86,9 +86,19 @@ export async function authenticateAdmin(
 // In-memory and per-process, which is enough for a single-replica deployment:
 // the failure this prevents is online guessing, not a distributed attack. A
 // multi-replica deployment should move this to Redis with the room bus.
+//
+// The control is a delay, not a lock. A lock keyed on the username is itself an
+// attack: eight wrong guesses from anywhere lock the real administrator out of
+// their own dashboard for a quarter of an hour, on demand, for as long as the
+// attacker cares to repeat it. A growing pause still bounds how fast a password
+// can be guessed, while a correct password always opens the door — so the honest
+// person and the attacker get different outcomes from the same counter.
 
 const ATTEMPT_WINDOW_MS = 15 * 60_000;
-const MAX_ATTEMPTS = 8;
+/** Failures that cost nothing. A person mistyping twice is not an attack. */
+const FREE_ATTEMPTS = 3;
+/** The longest pause, so a busy admin is never locked out for long. */
+const MAX_DELAY_MS = 4_000;
 
 type Attempt = { count: number; resetAt: number };
 const attempts = new Map<string, Attempt>();
@@ -103,10 +113,25 @@ function attemptFor(username: string): Attempt | undefined {
   return attempt;
 }
 
-/** Milliseconds until sign-in is allowed again, or `0` when it is allowed. */
-export function signInBlockedFor(username: string): number {
+/**
+ * How long this attempt should be made to wait, in milliseconds.
+ *
+ * Zero for the first few mistakes, then doubling: 0.25s, 0.5s, 1s, 2s, capped at
+ * four seconds. At the cap that is fifteen attempts a minute per username, which
+ * against an argon2id hash and a password of any length is not a guessing rate.
+ */
+export function signInDelayFor(username: string): number {
   const attempt = attemptFor(normalizeUsername(username));
-  if (!attempt || attempt.count < MAX_ATTEMPTS) return 0;
+  if (!attempt || attempt.count <= FREE_ATTEMPTS) return 0;
+
+  const over = attempt.count - FREE_ATTEMPTS - 1;
+  return Math.min(MAX_DELAY_MS, 250 * 2 ** over);
+}
+
+/** Milliseconds until the window closes, so the caller can say how long. */
+export function signInCooldownFor(username: string): number {
+  const attempt = attemptFor(normalizeUsername(username));
+  if (!attempt || attempt.count <= FREE_ATTEMPTS) return 0;
   return Math.max(0, attempt.resetAt - Date.now());
 }
 
@@ -122,6 +147,13 @@ export function recordSignInFailure(username: string): void {
 
 export function clearSignInFailures(username: string): void {
   attempts.delete(normalizeUsername(username));
+}
+
+/** Resolves after a pause the caller asked for; a no-op for zero. */
+export function pause(ms: number): Promise<void> {
+  return ms > 0
+    ? new Promise((resolve) => setTimeout(resolve, ms))
+    : Promise.resolve();
 }
 
 // --- Sessions --------------------------------------------------------------

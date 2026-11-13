@@ -44,6 +44,23 @@ export type Member = {
  */
 const FILE_GRACE_MS = 60_000;
 
+/**
+ * How much room one element takes, in characters of JSON.
+ *
+ * The same measure the wire uses (`MAX_ELEMENT_BYTES`) and the same ones the
+ * flush writes, so a scene's budget means the same thing in memory, on the wire
+ * and in the row. `JSON.stringify` cannot throw for a parsed frame, but a test
+ * can hand this a stray value, so it answers zero rather than bringing a board
+ * down over its bookkeeping.
+ */
+function elementByteLength(element: SceneElement): number {
+  try {
+    return JSON.stringify(element).length;
+  } catch {
+    return 0;
+  }
+}
+
 export type FileIntake = { accepted: SceneFile[]; refused: SceneFile[] };
 
 /**
@@ -57,6 +74,11 @@ export class Room {
   private currentTitle: string;
 
   private readonly elements = new Map<string, SceneElement>();
+  /** Serialized size per element, so the board's total is arithmetic. */
+  private readonly elementBytes = new Map<string, number>();
+  private sceneBytes = 0;
+  private readonly maxElements: number;
+  private readonly maxSceneBytes: number;
   private readonly files = new Map<string, SceneFile>();
   /** Decoded size per file, so the board's total is arithmetic, not a scan. */
   private readonly fileSizes = new Map<string, number>();
@@ -89,16 +111,26 @@ export class Room {
       files: SceneFile[];
       fileSizes?: Record<string, number>;
     },
-    options: { maxFileBytes?: number; fileGraceMs?: number } = {},
+    options: {
+      maxFileBytes?: number;
+      fileGraceMs?: number;
+      maxElements?: number;
+      maxSceneBytes?: number;
+    } = {},
   ) {
     this.boardId = boardId;
     this.currentTitle = title;
     this.maxFileBytes = options.maxFileBytes ?? env.maxBoardFileBytes;
     this.fileGraceMs = options.fileGraceMs ?? FILE_GRACE_MS;
+    this.maxElements = options.maxElements ?? env.maxBoardElements;
+    this.maxSceneBytes = options.maxSceneBytes ?? env.maxBoardSceneBytes;
     // A stored element the canvas cannot render would take the whole board down
     // when it is next painted, so it stops here rather than at the renderer.
     for (const element of renderableElements(scene.elements)) {
       this.elements.set(element.id, element);
+      const bytes = elementByteLength(element);
+      this.elementBytes.set(element.id, bytes);
+      this.sceneBytes += bytes;
     }
     for (const file of scene.files) {
       this.files.set(file.id, file);
@@ -253,9 +285,20 @@ export class Room {
     return doomed.length;
   }
 
-  applyElements(
-    incoming: readonly SceneElement[],
-  ): { accepted: SceneElement[]; rejected: SceneElement[] } {
+  /**
+   * Applies a batch of elements, within the board's ceilings.
+   *
+   * `dropped` is the part that would have made the board bigger than it is
+   * allowed to be. Edits to work the board already holds are never dropped — a
+   * full board still accepts a move, a rename or a delete — so the ceilings bound
+   * growth rather than freezing the board at whatever filled it. The caller tells
+   * the author, who is the one person who can delete something to make room.
+   */
+  applyElements(incoming: readonly SceneElement[]): {
+    accepted: SceneElement[];
+    rejected: SceneElement[];
+    dropped: SceneElement[];
+  } {
     const acceptable = renderableElements(incoming).filter(
       // A tombstone says "delete this". For an element we have never had there is
       // nothing to delete, so the tombstone carries no information — and
@@ -265,9 +308,51 @@ export class Room {
       (element) => element.isDeleted !== true || this.elements.has(element.id),
     );
 
-    const result = mergeElements(this.elements, acceptable);
+    // Split before merging, because the accounting depends on what a merge would
+    // do: an update replaces bytes rather than adding them, and a losing version
+    // changes nothing at all.
+    const kept: SceneElement[] = [];
+    const dropped: SceneElement[] = [];
+    const claimed = new Set<string>();
+    let elements = this.elements.size;
+    let bytes = this.sceneBytes;
+
+    for (const element of acceptable) {
+      const existing = this.elements.get(element.id);
+      const previous = existing ? (this.elementBytes.get(element.id) ?? 0) : 0;
+      const next = elementByteLength(element);
+
+      // An existing id is a replacement; a new one (or a second sighting in the
+      // same batch) is growth.
+      const isNew = !existing && !claimed.has(element.id);
+      if (isNew && elements + 1 > this.maxElements) {
+        dropped.push(element);
+        continue;
+      }
+      if (bytes - previous + next > this.maxSceneBytes) {
+        dropped.push(element);
+        continue;
+      }
+
+      claimed.add(element.id);
+      if (isNew) elements += 1;
+      bytes = bytes - previous + next;
+      kept.push(element);
+    }
+
+    const result = mergeElements(this.elements, kept);
+
+    // Account for what actually won: a replacement replaces its bytes, and a
+    // version that lost changes nothing.
+    for (const element of result.accepted) {
+      const previous = this.elementBytes.get(element.id) ?? 0;
+      const size = elementByteLength(element);
+      this.elementBytes.set(element.id, size);
+      this.sceneBytes += size - previous;
+    }
+
     if (result.accepted.length > 0) this.scheduleFlush();
-    return result;
+    return { ...result, dropped };
   }
 
   /**

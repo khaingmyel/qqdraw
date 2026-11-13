@@ -2,6 +2,7 @@ import { Elysia, t } from "elysia";
 import type { MeResponse } from "@qqdraw/shared";
 import {
   SESSION_COOKIE,
+  DevSignInRefusedError,
   EmailInUseError,
   UnverifiedEmailError,
   clearCookieHeader,
@@ -249,14 +250,37 @@ export const authRoutes = new Elysia({ prefix: "/api", tags: ["auth"] })
         return status(400, { error: "Enter an email address" });
       }
 
-      const user = await findOrCreateDevUser(email, body?.name ?? "");
-      const session = await createSession(
-        user.id,
-        request.headers.get("user-agent"),
-      );
-      setSessionCookie(cookie, session.token, session.maxAge);
+      // An optional allowlist narrows the door to the addresses a developer
+      // named. Empty means the historical behaviour: any address.
+      if (
+        env.authDevEmails.length > 0 &&
+        !env.authDevEmails.includes(email.toLowerCase())
+      ) {
+        return status(403, {
+          error: "That address is not on this server's development allow-list",
+        });
+      }
 
-      return { user };
+      try {
+        const user = await findOrCreateDevUser(email, body?.name ?? "");
+        const session = await createSession(
+          user.id,
+          request.headers.get("user-agent"),
+        );
+        setSessionCookie(cookie, session.token, session.maxAge);
+
+        return { user };
+      } catch (error) {
+        // The address belongs to an account that signed in with Google. Dev
+        // sign-in proves nothing, so it may not open that row.
+        if (error instanceof DevSignInRefusedError) {
+          return status(403, {
+            error:
+              "That account signs in with Google. Use Google sign-in instead.",
+          });
+        }
+        throw error;
+      }
     },
     {
       body: t.Optional(
