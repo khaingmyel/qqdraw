@@ -675,38 +675,38 @@ explicitly — `apps/web/next.config.ts`, `apps/server/src/env.ts` and
 Variables already present in the real process environment are never overwritten,
 so deployment/platform env always wins over the file.
 
-| Variable                           | Used by | Default / purpose                                      |
-| ---------------------------------- | ------- | ------------------------------------------------------ |
-| `DATABASE_URL`                     | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`       |
-| `PORT`                             | server  | `3001`                                                 |
-| `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
-| `ROOM_IDLE_MS`                     | server  | `60000` — idle time before a room is evicted           |
-| `SCENE_FLUSH_MS`                   | server  | `1500` — snapshot debounce                             |
-| `MAX_BOARD_ELEMENTS`               | server  | `20000` — elements one board may hold                  |
-| `MAX_BOARD_SCENE_BYTES`            | server  | `16777216` — serialised scene one board may hold       |
-| `MAX_BOARD_FILE_BYTES`             | server  | `104857600` — image bytes one board may hold           |
-| `BOARDS_PER_HOUR`                  | server  | `60` — boards one account may create per hour          |
-| `INVITES_PER_HOUR`                 | server  | `30` — invitations one account may send per hour       |
-| `INVITES_PER_BOARD_PER_HOUR`       | server  | `20` — invitations one board may send per hour         |
-| `MAIL_SENDS_PER_HOUR`              | server  | `100` — mail the whole process may send per hour       |
-| `API_URL`                          | web     | API base for Server Components / Actions               |
-| `NEXT_PUBLIC_API_URL`              | web     | API base for the browser (inlined at build time)       |
-| `NEXT_PUBLIC_WS_URL`               | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
-| `AUTH_DEV_BYPASS`                  | server  | `0` — `1` enables the dev sign-in (never in prod)      |
-| `AUTH_DEV_EMAILS`                  | server  | unset — comma-separated addresses the dev door accepts |
-| `SESSION_TTL_DAYS`                 | server  | `30` — fixed session lifetime in days                  |
-| `INVITE_TTL_DAYS`                  | server  | `7` — how long an invitation link works                |
-| `GOOGLE_CLIENT_ID`                 | server  | unset — Google OAuth client; hides the button if empty |
-| `GOOGLE_CLIENT_SECRET`             | server  | unset — must be set with the id, or neither is used    |
-| `GOOGLE_REDIRECT_URI`              | server  | unset — derived from the request; only for proxies     |
-| `WEB_URL`                          | server  | first `WEB_ORIGINS` — where sign-in returns to         |
-| `PLATFORM_ADMIN_USERNAME`          | server  | unset — seeds the default admin; set with password     |
-| `PLATFORM_ADMIN_PASSWORD`          | server  | unset — must be set with the username (8+ characters)  |
-| `PLATFORM_ADMIN_RESET_PASSWORD`    | server  | `0` — `1` rewrites the seeded admin's password         |
-| `PLATFORM_ADMIN_SESSION_TTL_HOURS` | server  | `12` — administrator session lifetime                  |
-| `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge; diagram kind and domain     |
-| `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned |
-| `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint |
+| Variable                           | Used by | Default / purpose                                                    |
+| ---------------------------------- | ------- | -------------------------------------------------------------------- |
+| `DATABASE_URL`                     | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`                     |
+| `PORT`                             | server  | `3001`                                                               |
+| `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)                 |
+| `ROOM_IDLE_MS`                     | server  | `60000` — idle time before a room is evicted                         |
+| `SCENE_FLUSH_MS`                   | server  | `1500` — snapshot debounce                                           |
+| `MAX_BOARD_ELEMENTS`               | server  | `20000` — elements one board may hold                                |
+| `MAX_BOARD_SCENE_BYTES`            | server  | `16777216` — serialised scene one board may hold                     |
+| `MAX_BOARD_FILE_BYTES`             | server  | `104857600` — image bytes one board may hold                         |
+| `BOARDS_PER_HOUR`                  | server  | `60` — boards one account may create per hour                        |
+| `INVITES_PER_HOUR`                 | server  | `30` — invitations one account may send per hour                     |
+| `INVITES_PER_BOARD_PER_HOUR`       | server  | `20` — invitations one board may send per hour                       |
+| `MAIL_SENDS_PER_HOUR`              | server  | `100` — mail the whole process may send per hour                     |
+| `API_URL`                          | web     | API base for Server Components / Actions                             |
+| `NEXT_PUBLIC_API_URL`              | web     | API base for the browser (inlined at build time)                     |
+| `NEXT_PUBLIC_WS_URL`               | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`                      |
+| `AUTH_DEV_BYPASS`                  | server  | `0` — `1` enables the dev sign-in (never in prod)                    |
+| `AUTH_DEV_EMAILS`                  | server  | unset — comma-separated addresses the dev door accepts               |
+| `SESSION_TTL_DAYS`                 | server  | `30` — fixed session lifetime in days                                |
+| `INVITE_TTL_DAYS`                  | server  | `7` — how long an invitation link works                              |
+| `GOOGLE_CLIENT_ID`                 | server  | unset — Google OAuth client; hides the button if empty               |
+| `GOOGLE_CLIENT_SECRET`             | server  | unset — must be set with the id, or neither is used                  |
+| `GOOGLE_REDIRECT_URI`              | server  | unset — derived from the request; only for proxies                   |
+| `WEB_URL`                          | server  | first `WEB_ORIGINS` — where sign-in returns to                       |
+| `PLATFORM_ADMIN_USERNAME`          | server  | unset — seeds the default admin; set with password                   |
+| `PLATFORM_ADMIN_PASSWORD`          | server  | unset — must be set with the username (8+ characters)                |
+| `PLATFORM_ADMIN_RESET_PASSWORD`    | server  | `0` — `1` rewrites the seeded admin's password                       |
+| `PLATFORM_ADMIN_SESSION_TTL_HOURS` | server  | `12` — administrator session lifetime                                |
+| `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge: tool, strategy, template, dialect, domain |
+| `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned               |
+| `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint               |
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In
@@ -746,18 +746,31 @@ settles labels that name a vocabulary word; the rest go to Jev in one request
 a handful of representative, hard and negative labels and prints the individual
 answers — it is how the thresholds get tuned against real boards.
 
-The same key has two more small jobs. Before the planner writes a diagram, Jev
-is asked which kind of diagram the request describes — a flowchart of parts, a
-sequence of messages over time, a schema of entities and their keys, or one thing
-moving between its conditions (`apps/server/src/agent/dialect.ts`). It is also
-asked whether the request describes deployed infrastructure, because a cloud
-architecture needs boundaries and a plain flowchart has none
-(`apps/server/src/agent/domain.ts`). Each answer is a hint in the request or a
-section in the system prompt, never a field in the answer: the planner still
-writes the Mermaid, and draws without either when there is no key or the call
-fails. All three callers share one transport
-(`apps/server/src/agent/system-one.ts`), because the endpoint and the Bun
-workaround below belong to none of them.
+The same key has a second job, and it is the one that decides what kind of thing
+a turn is. Before the planner writes anything, Jev is asked one question set
+(`apps/server/src/agent/brief.ts`): which of the five drawable **tools** the
+request asks for — a planning scaffold, a diagram, a worked calculation, a
+picture, or a change to the board; what the answer is **for** — generating
+options, choosing between them, sorting what exists, ordering work over time,
+criticising, explaining; which **scaffold template** if it is one; which
+diagram **dialect** if it is one; and whether the request describes deployed
+infrastructure, because a cloud architecture needs boundaries a plain flowchart
+has none.
+
+The answers become hints in the request and sections in the system prompt, never
+fields in the answer: the planner still writes the Mermaid, still fills the
+columns, and draws without any of it when there is no key or the call fails. Only
+the answers the chosen tool can use are carried, and each is gated on its own
+confidence — a doubtful tool means no brief at all, since a wrong tool bends the
+whole answer, while a doubtful strategy only loses its paragraph. It is one
+request rather than the two this used to take, because it sits on the critical
+path of a drawing that promises to land inside five seconds. Every caller shares
+one transport (`apps/server/src/agent/system-one.ts`), because the endpoint and
+the Bun workaround below belong to none of them.
+
+The vocabulary is only what the builders can draw. `TOOLS`, `DIALECTS` and
+`SCAFFOLDS` are each a list of things with a builder behind them, and adding an
+entry without one is a hint towards an answer the server would refuse.
 
 The model and the endpoint are both configurable: `TYPESAFE_MODEL` selects the
 version (`jev-latest` follows releases, so pin a versioned id such as
