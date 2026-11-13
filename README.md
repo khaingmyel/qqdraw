@@ -42,7 +42,8 @@ change fork source. If `vendor/excalidraw` is missing, see
 [docs/fork.md](docs/fork.md) for the clone command.
 
 Open http://localhost:3000, create a board, then open the same link in a second
-browser (or send it to a friend) to see cursors and edits sync.
+tab — two tabs are two collaborators, each with their own cursor, colour and
+name. Send the link to a friend for the real thing.
 
 Optional: `bun run db:studio` for Drizzle Studio, http://localhost:3001/docs for
 the OpenAPI UI.
@@ -72,7 +73,7 @@ apps/
       gallery/          board grid, create form
     src/lib/
       api.ts            typed client for the Elysia API
-      identity.ts       anonymous per-browser identity (localStorage)
+      identity.ts       per-tab identity (sessionStorage) + remembered name
       collab/           WebSocket connection + React hook
   server/               Elysia API + realtime
     src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
@@ -145,6 +146,21 @@ every 40 ms and written into `appState.collaborators`, so Excalidraw draws the
 native cursor, selection box and name label. Each collaborator carries the
 `background`/`stroke` pair from `presenceColorForId`, so a person's cursor is the
 same colour as their chip in the header. No custom cursor maths.
+
+Presence is **keyed by connection, not by user**: the map the server keeps, the
+snapshot in `welcome` and the collaborator map handed to Excalidraw all use the
+WebSocket id (Excalidraw's `SocketId`), with the user id carried alongside.
+That distinction is load-bearing. Two tabs of one browser share a user id, so
+keying presence by user would collapse them into a single cursor and make each
+tab filter the other one out as "self" — the original "I don't see cursors" bug.
+The colour still comes from the user id, so a person's tabs share one identity
+colour, and `peer-left` names the socket that left, so a closed tab's cursor
+disappears without evicting a person who is still present elsewhere.
+
+**Identity.** One anonymous id per **tab** (`sessionStorage`), with the name you
+last chose remembered in `localStorage` and seeded into new tabs. So two tabs are
+two people, and a reload is not. Real auth can replace `identity.ts` without
+touching the wire protocol.
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files

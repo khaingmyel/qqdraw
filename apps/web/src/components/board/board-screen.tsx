@@ -22,6 +22,9 @@ type SceneMessage =
   | { kind: "elements"; elements: SceneElement[] }
   | { kind: "files"; files: SceneFile[] };
 
+/** Presence as this screen tracks it: one record per open connection. */
+type PresenceRecord = PresenceState & { userId: string };
+
 function deliver(stage: StageHandle, message: SceneMessage): void {
   switch (message.kind) {
     case "welcome":
@@ -48,21 +51,25 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
 
   const stageRef = useRef<StageHandle | null>(null);
   const queuedRef = useRef<SceneMessage[]>([]);
-  const presenceRef = useRef(new Map<string, PresenceState>());
+  /** socketId → presence. Keyed by connection so two tabs are two cursors. */
+  const presenceRef = useRef(new Map<string, PresenceRecord>());
   const peersRef = useRef<Peer[]>([]);
-  const selfIdRef = useRef<string | null>(null);
+  const selfSocketRef = useRef<string | null>(null);
 
   const pushCollaborators = useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
     const views: CollaboratorView[] = [];
-    for (const [userId, presence] of presenceRef.current) {
-      if (userId === selfIdRef.current) continue;
+    for (const [socketId, presence] of presenceRef.current) {
+      if (socketId === selfSocketRef.current) continue;
 
-      const peer = peersRef.current.find((entry) => entry.userId === userId);
+      const peer = peersRef.current.find(
+        (entry) => entry.userId === presence.userId,
+      );
       views.push({
-        userId,
+        socketId,
+        userId: presence.userId,
         name: peer?.name ?? "Guest",
         pointer: presence.pointer,
         button: presence.button,
@@ -90,7 +97,18 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   const handlers = useMemo<CollabSceneHandlers>(
     () => ({
       onWelcome: (message) => {
-        presenceRef.current = new Map(Object.entries(message.presence));
+        selfSocketRef.current = message.self.socketId;
+        presenceRef.current = new Map(
+          Object.entries(message.presence).map(([socketId, entry]) => [
+            socketId,
+            {
+              userId: entry.userId,
+              pointer: entry.pointer,
+              button: entry.button,
+              selectedElementIds: entry.selectedElementIds,
+            },
+          ]),
+        );
         setHasScene(true);
         enqueue({ kind: "welcome", message });
         pushCollaborators();
@@ -98,11 +116,16 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
       onElements: (elements) => enqueue({ kind: "elements", elements }),
       onFiles: (files) => enqueue({ kind: "files", files }),
       onPresence: (message) => {
-        presenceRef.current.set(message.userId, {
+        presenceRef.current.set(message.socketId, {
+          userId: message.userId,
           pointer: message.pointer,
           button: message.button,
           selectedElementIds: message.selectedElementIds,
         });
+        pushCollaborators();
+      },
+      onPeerLeft: (socketId) => {
+        if (!presenceRef.current.delete(socketId)) return;
         pushCollaborators();
       },
     }),
@@ -110,11 +133,6 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   );
 
   const collab = useCollab({ boardId: board.id, identity, handlers });
-
-  useEffect(() => {
-    selfIdRef.current = identity?.userId ?? null;
-    pushCollaborators();
-  }, [identity?.userId, pushCollaborators]);
 
   useEffect(() => {
     peersRef.current = collab.peers;

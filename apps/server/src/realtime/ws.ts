@@ -168,7 +168,12 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         const member = room.updatePresence(session.socketId, presence);
         if (member) {
           room.broadcast(
-            { t: "presence", userId: member.userId, ...presence },
+            {
+              t: "presence",
+              socketId: member.socketId,
+              userId: member.userId,
+              ...presence,
+            },
             session.socketId,
           );
         }
@@ -199,9 +204,13 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
       const left = room.removeMember(session.socketId);
       if (!left) return;
 
-      if (!left.stillPresent) {
-        room.broadcast({ t: "peer-left", userId: left.userId });
-      }
+      // Per connection, not per user: the peer keeps their slot in the roster
+      // if another tab of theirs is still here, but this cursor has to go.
+      room.broadcast({
+        t: "peer-left",
+        userId: left.userId,
+        socketId: left.socketId,
+      });
 
       if (room.isEmpty) {
         roomRegistry.markEmpty(boardId);
@@ -265,6 +274,7 @@ async function handleHello(
     userId: message.user.userId,
     name: message.user.name,
     joinedAt,
+    socketId: session.socketId,
   };
 
   send(session, {
@@ -277,7 +287,10 @@ async function handleHello(
     presence: room.presenceSnapshot(),
   });
 
-  room.broadcast({ t: "peer-joined", peer: self }, session.socketId);
+  room.broadcast(
+    { t: "peer-joined", peer: self, socketId: session.socketId },
+    session.socketId,
+  );
 }
 
 /**

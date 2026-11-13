@@ -7,48 +7,101 @@ export type Identity = {
   name: string;
 };
 
-const STORAGE_KEY = "qqdraw:identity:v1";
+/**
+ * Identity is **per browsing session**, not per browser.
+ *
+ * `sessionStorage` is scoped to one tab: two tabs are two people, which is what
+ * presence needs in order to draw two cursors. `localStorage` only remembers the
+ * name you last chose, so a new tab (or a new day) starts as you instead of
+ * `Guest a1b2`.
+ */
+const TAB_KEY = "qqdraw:identity:v2";
+const PROFILE_KEY = "qqdraw:profile:v1";
+/** v1 kept the id in localStorage, so every tab shared one person. */
+const LEGACY_KEY = "qqdraw:identity:v1";
 
-function createIdentity(): Identity {
-  const suffix = Math.random().toString(16).slice(2, 6);
+const GUEST_NAME = /^Guest [0-9a-f]{4}$/;
+
+function guestName(): string {
+  return `Guest ${Math.random().toString(16).slice(2, 6)}`;
+}
+
+function createIdentity(name?: string | null): Identity {
   return {
     userId: crypto.randomUUID(),
-    name: `Guest ${suffix}`,
+    name: name ?? guestName(),
   };
+}
+
+function normalizeName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+
+  const trimmed = value.trim().slice(0, 48);
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 function readStoredIdentity(): Identity | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(TAB_KEY);
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as Partial<Identity>;
-    if (typeof parsed.userId !== "string" || typeof parsed.name !== "string") {
+    const name = normalizeName(parsed.name);
+    if (typeof parsed.userId !== "string" || !parsed.userId || !name) {
       return null;
     }
-    return { userId: parsed.userId, name: parsed.name };
+    return { userId: parsed.userId, name };
+  } catch {
+    return null;
+  }
+}
+
+/** The name this browser chose last, if it was chosen rather than generated. */
+function readProfileName(): string | null {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: unknown };
+      const name = normalizeName(parsed.name);
+      if (name) return name;
+    }
+
+    // Migrate v1: keep the name the user may have picked, drop the shared id.
+    const legacyRaw = window.localStorage.getItem(LEGACY_KEY);
+    window.localStorage.removeItem(LEGACY_KEY);
+    if (!legacyRaw) return null;
+
+    const legacy = JSON.parse(legacyRaw) as { name?: unknown };
+    const legacyName = normalizeName(legacy.name);
+    if (!legacyName || GUEST_NAME.test(legacyName)) return null;
+
+    window.localStorage.setItem(
+      PROFILE_KEY,
+      JSON.stringify({ name: legacyName }),
+    );
+    return legacyName;
   } catch {
     return null;
   }
 }
 
 /**
- * Anonymous identity: a stable id per browser plus a display name. Enough for
- * presence. Swap in real auth later without touching the collab protocol.
+ * Anonymous identity: one id per tab, and a name that survives reloads. Enough
+ * for presence. Swap in real auth later without touching the collab protocol.
  */
 export function useIdentity() {
   const [identity, setIdentity] = useState<Identity | null>(null);
 
   useEffect(() => {
     const stored = readStoredIdentity();
-    const next = stored ?? createIdentity();
+    const next = stored ?? createIdentity(readProfileName());
 
     if (!stored) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      window.sessionStorage.setItem(TAB_KEY, JSON.stringify(next));
     }
 
-    // localStorage is only readable after mount, so the identity necessarily
-    // arrives one render late. That is the point: no hydration mismatch.
+    // Storage is only readable after mount, so the identity necessarily arrives
+    // one render late. That is the point: no hydration mismatch.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIdentity(next);
   }, []);
@@ -62,7 +115,11 @@ export function useIdentity() {
         ...current,
         name: trimmed.length > 0 ? trimmed : current.name,
       };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      window.sessionStorage.setItem(TAB_KEY, JSON.stringify(next));
+      window.localStorage.setItem(
+        PROFILE_KEY,
+        JSON.stringify({ name: next.name }),
+      );
       return next;
     });
   }, []);
