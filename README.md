@@ -170,9 +170,38 @@ used to leave the coalescing guard set and freeze remote cursors until a reload
 therefore also arms a short timer fallback, and `visibilitychange` re-applies the
 current collaborators on return, so a tab that is looked at again is never stale.
 
+**Motion.** Packets arrive ~25 times a second, which is enough to know where a
+peer is but not enough to look continuous. A packet is therefore treated as a
+_target_, and the drawn state walks toward it on every animation frame.
+
+Two copies of the same idea, because the two payloads are applied differently:
+
+| What moves              | Where it is eased                                          | Time constant |
+| ----------------------- | ---------------------------------------------------------- | ------------- |
+| Remote cursors          | `InteractiveCanvas.tsx` in the fork (render-time)          | 70 ms         |
+| Remote element geometry | `apps/web/src/lib/collab/element-motion.ts` (scene writes) | 70 ms         |
+
+Cursors are pure render state, so the fork eases them without touching the
+scene. Element geometry is scene state, so the easing has to write through
+`updateScene`; that is why it lives in the app, next to the code that already
+owns remote writes. Only `x`/`y`/`width`/`height` animate — version and identity
+are applied the instant a packet arrives — so an eased position can never look
+like a local edit and be re-broadcast (the check asserts `sent.elements` stays
+0). Both snap on teleports and on first sight, and both work in scene
+coordinates, so local panning and zooming never pull anything off its target.
+
+Measured in a real browser at the real cadence (40 ms / 24 px per packet):
+
+|                          | frames that moved | distinct positions | median step | max step |
+| ------------------------ | ----------------- | ------------------ | ----------- | -------- |
+| drawing packets directly | 34 %              | 24                 | 0 px        | 24 px    |
+| eased                    | 100 %             | 69                 | 9 px        | 14 px    |
+
 `bun run presence:check` proves all of this in a real browser: it drives two
 Chromium tabs against a running board and asserts distinct identities, presence
-in the header, and pixels actually painted on the interactive canvas.
+in the header, pixels actually painted on the interactive canvas, that the
+cursor and a dragged element move in small per-frame steps rather than jumping
+between packets, and that the watcher re-broadcasts nothing.
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files
@@ -186,24 +215,24 @@ memory while someone is connected and are rebuilt from Postgres afterwards.
 
 ## Scripts
 
-| Command                  | What it does                                          |
-| ------------------------ | ----------------------------------------------------- |
-| `bun run dev`            | API (:3001) and web (:3000) together                  |
-| `bun run dev:web`        | just Next.js                                          |
-| `bun run dev:server`     | just Elysia (`bun --watch`, restarts on change)       |
-| `bun run build`          | production build of the web app                       |
-| `bun run typecheck`      | `tsc --noEmit` in every workspace                     |
-| `bun run lint`           | ESLint (Next config)                                  |
-| `bun test`               | unit tests for merge rules and protocol validation    |
-| `bun run smoke`          | boots a scratch API and drives 3 sockets end to end   |
-| `bun run presence:check` | two real browser tabs, asserts cursors actually paint |
-| `bun run db:generate`    | generate a migration after editing the schema         |
-| `bun run db:migrate`     | apply pending migrations                              |
-| `bun run db:studio`      | Drizzle Studio                                        |
-| `bun run db:up/down`     | start/stop the Postgres container                     |
-| `bun run canvas:install` | install the fork's deps (its own yarn lockfile)       |
-| `bun run canvas:build`   | build the fork and sync it into `packages/canvas`     |
-| `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)        |
+| Command                  | What it does                                        |
+| ------------------------ | --------------------------------------------------- |
+| `bun run dev`            | API (:3001) and web (:3000) together                |
+| `bun run dev:web`        | just Next.js                                        |
+| `bun run dev:server`     | just Elysia (`bun --watch`, restarts on change)     |
+| `bun run build`          | production build of the web app                     |
+| `bun run typecheck`      | `tsc --noEmit` in every workspace                   |
+| `bun run lint`           | ESLint (Next config)                                |
+| `bun test`               | unit tests for merge rules and protocol validation  |
+| `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
+| `bun run presence:check` | two real browser tabs: cursors, motion, no echo     |
+| `bun run db:generate`    | generate a migration after editing the schema       |
+| `bun run db:migrate`     | apply pending migrations                            |
+| `bun run db:studio`      | Drizzle Studio                                      |
+| `bun run db:up/down`     | start/stop the Postgres container                   |
+| `bun run canvas:install` | install the fork's deps (its own yarn lockfile)     |
+| `bun run canvas:build`   | build the fork and sync it into `packages/canvas`   |
+| `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)      |
 
 `bun run smoke` is the useful one: it verifies REST, the full WebSocket
 protocol, conflict handling, tombstones, presence, files, late joiners,

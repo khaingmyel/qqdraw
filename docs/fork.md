@@ -124,11 +124,19 @@ bun run dev            # terminal 2: app (Turbopack HMR)
 | -------------------------------------------------------- | ---------------------------------------------------- |
 | Canvas internals (rendering, elements, tools, editor UI) | `vendor/excalidraw`                                  |
 | How the app applies/sends scene data, presence, files    | `apps/web/src/components/board/excalidraw-stage.tsx` |
+| Remote element motion (easing between packets)           | `apps/web/src/lib/collab/element-motion.ts`          |
 | Wire format, validation, merge rules                     | `packages/shared`                                    |
 | Board shell, gallery, presence UI                        | `apps/web/src/*`                                     |
 
 Only one app file imports the canvas. If a fork change requires touching more
 than that file, the change probably belongs in the fork instead.
+
+The split above is why smoothing exists in two places. A remote cursor is draw
+state, so the fork eases it as it paints (`InteractiveCanvas.tsx`). A remote
+element is scene state, so its easing is a scene write and lives in the app
+(`apps/web/src/lib/collab/element-motion.ts`), where the remote-apply path
+already is. Neither changes the wire format, so `packages/shared` is untouched:
+both sides still see the same packets either way.
 
 ### The brand layer
 
@@ -171,13 +179,17 @@ add it to `icons.tsx` with the shared `qqIconProps` and wire it in `shapes.tsx`.
 
 ## 5. Invariants
 
-Two rules from the collaboration design must survive fork changes:
+Three rules from the collaboration design must survive fork changes:
 
 1. **Remote updates never enter the local undo stack** — apply with
    `CaptureUpdateAction.NEVER`.
 2. **Wire elements are reconciled, not replaced** — pass
    `getSceneElementsIncludingDeleted()` through `reconcileElements`, or deleted
    elements resurrect and concurrent edits silently diverge.
+3. **Smoothed geometry never touches identity** — easing writes only
+   `x`/`y`/`width`/`height`; version and version nonce stay exactly as the server
+   sent them. Bump either one and the eased position looks like a local edit and
+   gets re-broadcast, which the presence check would catch as `sent.elements > 0`.
 
 If an internal change alters what `onChange` reports or how `updateScene`
 behaves, update `excalidraw-stage.tsx` and `packages/shared` in the same commit,
