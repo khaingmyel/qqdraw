@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_FILES_PER_MESSAGE, parseClientMessage } from "./protocol";
+import { MAX_FILES_PER_MESSAGE, MAX_VIEWPORT_BOUNDS, parseClientMessage } from "./protocol";
 
 function json(value: unknown): string {
   return JSON.stringify(value);
@@ -131,5 +131,71 @@ describe("parseClientMessage", () => {
     });
 
     expect(result.ok).toBe(false);
+  });
+
+  test("accepts starting and stopping a follow", () => {
+    const start = parseClientMessage({
+      t: "follow",
+      target: "socket-1",
+      action: "follow",
+    });
+    expect(start.ok).toBe(true);
+    if (start.ok && start.value.t === "follow") {
+      expect(start.value).toEqual({
+        t: "follow",
+        target: "socket-1",
+        action: "follow",
+      });
+    }
+
+    // An unfollow names the connection, so the right peer stops pushing.
+    const stop = parseClientMessage({
+      t: "follow",
+      target: "socket-1",
+      action: "unfollow",
+    });
+    expect(stop.ok).toBe(true);
+  });
+
+  test("rejects a follow with no target or an unknown action", () => {
+    expect(parseClientMessage({ t: "follow", action: "follow" }).ok).toBe(false);
+    expect(
+      parseClientMessage({ t: "follow", target: null, action: "follow" }).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage({ t: "follow", target: "socket-1", action: "maybe" })
+        .ok,
+    ).toBe(false);
+  });
+
+  test("accepts a viewport and keeps only its four numbers", () => {
+    const result = parseClientMessage({
+      t: "viewport",
+      bounds: { x: -100, y: 20, width: 800, height: 600, extra: "drop me" },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "viewport") {
+      expect(result.value.bounds).toEqual({
+        x: -100,
+        y: 20,
+        width: 800,
+        height: 600,
+      });
+    }
+  });
+
+  test("rejects a viewport that is not a usable rectangle", () => {
+    const rejected = [
+      { x: 0, y: 0, width: 0, height: 600 },
+      { x: 0, y: 0, width: 800, height: -1 },
+      { x: Number.NaN, y: 0, width: 800, height: 600 },
+      { x: 0, y: 0, width: 800 },
+      { x: MAX_VIEWPORT_BOUNDS + 1, y: 0, width: 800, height: 600 },
+    ];
+
+    for (const bounds of rejected) {
+      expect(parseClientMessage({ t: "viewport", bounds }).ok).toBe(false);
+    }
   });
 });

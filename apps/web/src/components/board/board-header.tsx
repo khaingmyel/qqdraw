@@ -28,6 +28,8 @@ export function BoardHeader({
   peers,
   self,
   onRenameSelf,
+  followingUserId,
+  onFollowUser,
 }: {
   boardId: string;
   title: string;
@@ -37,6 +39,8 @@ export function BoardHeader({
   peers: Peer[];
   self: Identity | null;
   onRenameSelf: (name: string) => void;
+  followingUserId: string | null;
+  onFollowUser: (userId: string) => void;
 }) {
   const [shareState, setShareState] = useState<"idle" | "copied">("idle");
   const statusCopy = STATUS_COPY[status];
@@ -110,7 +114,13 @@ export function BoardHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <PresenceBar peers={peers} self={self} onRenameSelf={onRenameSelf} />
+        <PresenceBar
+          peers={peers}
+          self={self}
+          onRenameSelf={onRenameSelf}
+          followingUserId={followingUserId}
+          onFollowUser={onFollowUser}
+        />
         <button
           type="button"
           onClick={() => void copyShareLink()}

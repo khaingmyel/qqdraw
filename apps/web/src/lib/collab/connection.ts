@@ -2,11 +2,13 @@
 
 import type {
   ClientMessage,
+  FollowAction,
   Peer,
   PresenceState,
   SceneElement,
   SceneFile,
   ServerMessage,
+  ViewportBounds,
 } from "@qqdraw/shared";
 import type { Identity } from "../identity";
 
@@ -22,6 +24,8 @@ export type CollabHandlers = {
   onPresence(message: Extract<ServerMessage, { t: "presence" }>): void;
   onPeerJoined(peer: Peer, socketId: string): void;
   onPeerLeft(userId: string, socketId: string): void;
+  onFollow(message: Extract<ServerMessage, { t: "follow" }>): void;
+  onViewport(message: Extract<ServerMessage, { t: "viewport" }>): void;
 };
 
 export type CollabOptions = {
@@ -122,6 +126,15 @@ export class CollabConnection {
     this.send({ t: "files", files: [...files] });
   }
 
+  /** `unfollow` names the connection that was being followed. */
+  sendFollow(target: string, action: FollowAction): void {
+    this.send({ t: "follow", target, action });
+  }
+
+  sendViewport(bounds: ViewportBounds): void {
+    this.send({ t: "viewport", bounds });
+  }
+
   /**
    * Pointer moves arrive at input rate; coalesce to ~25fps.
    */
@@ -189,6 +202,14 @@ export class CollabConnection {
       }
       case "peer-left": {
         this.handlers.onPeerLeft(message.userId, message.socketId);
+        break;
+      }
+      case "follow": {
+        this.handlers.onFollow(message);
+        break;
+      }
+      case "viewport": {
+        this.handlers.onViewport(message);
         break;
       }
       case "error": {

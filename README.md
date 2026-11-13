@@ -185,10 +185,11 @@ _target_, and the drawn state walks toward it on every animation frame.
 
 Two copies of the same idea, because the two payloads are applied differently:
 
-| What moves              | Where it is eased                                          | Time constant |
-| ----------------------- | ---------------------------------------------------------- | ------------- |
-| Remote cursors          | `InteractiveCanvas.tsx` in the fork (render-time)          | 70 ms         |
-| Remote element geometry | `apps/web/src/lib/collab/element-motion.ts` (scene writes) | 70 ms         |
+| What moves               | Where it is eased                                            | Time constant |
+| ------------------------ | ------------------------------------------------------------ | ------------- |
+| Remote cursors           | `InteractiveCanvas.tsx` in the fork (render-time)            | 70 ms         |
+| Remote element geometry  | `apps/web/src/lib/collab/element-motion.ts` (scene writes)   | 70 ms         |
+| Remote viewport (follow) | `apps/web/src/lib/collab/viewport-motion.ts` (scroll writes) | 70 ms         |
 
 Cursors are pure render state, so the fork eases them without touching the
 scene. Element geometry is scene state, so the easing has to write through
@@ -210,9 +211,50 @@ Measured in a real browser at the real cadence (40 ms / 24 px per packet):
 Chromium tabs against a running board and asserts distinct identities, presence
 in the header, pixels actually painted on the interactive canvas, that the
 cursor and a dragged element move in small per-frame steps rather than jumping
-between packets, that picking a tool in one tab reaches the other, that a
+between packets, that picking a tool in one tab reaches the other, that
+following somebody adopts and tracks their viewport without stepping, that a
 library item inserted in one tab is drawn by a tab that has no library, and that
 the watcher re-broadcasts nothing.
+
+**Follow mode.** Clicking someone's chip in the header — or their avatar in the
+canvas's own user list — mirrors their view. The canvas only owns the _state_
+(`appState.userToFollow` plus the "Following …" badge), so on its own it does
+nothing but draw that badge. qqdraw relays the rest:
+
+```mermaid
+sequenceDiagram
+  participant A as Follower
+  participant S as room
+  participant B as Followed
+
+  A->>S: follow { target, action: "follow" }
+  S-->>B: follow { from: A, target }
+  Note over B: somebody is watching, so push what I can see
+  B->>S: viewport { bounds }
+  S-->>A: viewport { from: B, bounds }
+  Note over A: ease the scroll toward it
+```
+
+- Follow state is per **connection**, not per person: you follow a cursor, and a
+  person may have several. An unfollow names the connection, so the right peer
+  stops pushing.
+- The followed tab pushes only while it has followers, and only when it scrolls
+  or zooms, so a board nobody follows costs the wire nothing.
+- The follower eases its scroll toward each push instead of snapping to it. Zoom
+  is applied directly, because scroll units scale with it. Panning yourself
+  unfollows (the canvas does that), and stopping a follow mid-glide stops the
+  glide.
+- Cross-follow is ignored in the direction where the person you follow is also
+  following you, so two canvases cannot chase each other.
+
+Measured in the harness with pushes every 60 ms and 150 scene px apart (the
+follower sampled on every animation frame):
+
+| Follower's scroll, per frame | Applying each push | Eased |
+| ---------------------------- | ------------------ | ----- |
+| distinct positions (of 67)   | 13                 | 48    |
+| frames that did not move     | 82 %               | 21 %  |
+| largest single step          | 12.6 map px        | 4.8   |
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files
@@ -312,7 +354,7 @@ different feature with a different home: a server table plus a message type in
 | `bun run lint`           | ESLint (Next config)                                |
 | `bun test`               | unit tests for merge rules and protocol validation  |
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
-| `bun run presence:check` | real browser: cursors, motion, minimap, library     |
+| `bun run presence:check` | real browser: cursors, follow, minimap, library     |
 | `bun run db:generate`    | generate a migration after editing the schema       |
 | `bun run db:migrate`     | apply pending migrations                            |
 | `bun run db:studio`      | Drizzle Studio                                      |

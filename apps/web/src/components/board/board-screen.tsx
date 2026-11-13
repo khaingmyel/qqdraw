@@ -6,6 +6,7 @@ import type {
   PresenceState,
   SceneElement,
   SceneFile,
+  ViewportBounds,
 } from "@qqdraw/shared";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +54,8 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
+  /** Person whose viewport we are mirroring, for the chip highlight. */
+  const [followingUserId, setFollowingUserId] = useState<string | null>(null);
 
   const stageRef = useRef<StageHandle | null>(null);
   const queuedRef = useRef<SceneMessage[]>([]);
@@ -60,6 +63,8 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
   const presenceRef = useRef(new Map<string, PresenceRecord>());
   const peersRef = useRef<Peer[]>([]);
   const selfSocketRef = useRef<string | null>(null);
+  /** Connections following this tab. The stage pushes its viewport for them. */
+  const followersRef = useRef(new Set<string>());
 
   const pushCollaborators = useCallback(() => {
     const stage = stageRef.current;
@@ -130,8 +135,25 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
         pushCollaborators();
       },
       onPeerLeft: (socketId) => {
+        // A follower that disconnects must stop being pushed to; its socket is
+        // gone, so nothing else will tell us.
+        if (followersRef.current.delete(socketId)) {
+          stageRef.current?.setFollowers([...followersRef.current]);
+        }
         if (!presenceRef.current.delete(socketId)) return;
         pushCollaborators();
+      },
+      onFollow: ({ from, target, action }) => {
+        // We only care when *this* tab is the one being followed.
+        if (target !== selfSocketRef.current) return;
+
+        if (action === "follow") followersRef.current.add(from);
+        else followersRef.current.delete(from);
+
+        stageRef.current?.setFollowers([...followersRef.current]);
+      },
+      onViewport: ({ from, bounds }) => {
+        stageRef.current?.applyRemoteViewport(from, bounds);
       },
     }),
     [enqueue, pushCollaborators],
@@ -161,7 +183,35 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
     sendElements: (elements: SceneElement[]) => collab.sendElements(elements),
     sendFiles: (files: SceneFile[]) => collab.sendFiles(files),
     sendPresence: (presence: PresenceState) => collab.sendPresence(presence),
+    sendFollow: (target: string, action: "follow" | "unfollow") =>
+      collab.sendFollow(target, action),
+    sendViewport: (bounds: ViewportBounds) => collab.sendViewport(bounds),
   };
+
+  /**
+   * Chip click: follow that person's cursor, or stop if it is already them.
+   * Following is per connection, so a person with several tabs is represented
+   * by whichever one the socket map answers with first.
+   */
+  const followUser = useCallback(
+    (userId: string) => {
+      const stage = stageRef.current;
+      if (!stage) return;
+
+      if (userId === followingUserId) {
+        stage.follow(null);
+        return;
+      }
+
+      const socketId = collab.socketIdFor(userId);
+      if (!socketId) return;
+
+      const name =
+        collab.peers.find((peer) => peer.userId === userId)?.name ?? "Guest";
+      stage.follow({ socketId, name });
+    },
+    [collab, followingUserId],
+  );
 
   async function commitTitle() {
     const trimmed = title.trim();
@@ -191,10 +241,16 @@ export function BoardScreen({ board }: { board: BoardMeta }) {
         peers={collab.peers}
         self={identity}
         onRenameSelf={rename}
+        followingUserId={followingUserId}
+        onFollowUser={followUser}
       />
 
       <main className="relative min-h-0 flex-1">
-        <BoardCanvas transport={transport} onReady={handleReady} />
+        <BoardCanvas
+          transport={transport}
+          onReady={handleReady}
+          onFollowChange={setFollowingUserId}
+        />
 
         <BoardMinimap
           stage={stage}

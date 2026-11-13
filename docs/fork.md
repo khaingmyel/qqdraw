@@ -125,6 +125,7 @@ bun run dev            # terminal 2: app (Turbopack HMR)
 | Canvas internals (rendering, elements, tools, editor UI) | `vendor/excalidraw`                                  |
 | How the app applies/sends scene data, presence, files    | `apps/web/src/components/board/excalidraw-stage.tsx` |
 | Remote element motion (easing between packets)           | `apps/web/src/lib/collab/element-motion.ts`          |
+| Follow mode (relay + follower-side scroll easing)        | `apps/web/src/lib/collab/viewport-motion.ts`         |
 | Library palette persistence (per browser)                | `apps/web/src/lib/library-storage.ts`                |
 | Wire format, validation, merge rules                     | `packages/shared`                                    |
 | Board shell, gallery, presence UI                        | `apps/web/src/*`                                     |
@@ -150,9 +151,18 @@ The library is the same story in a different direction. Upstream ships the
 import/insert UI but leaves persistence to the host app, so the whole feature is
 `initialData.libraryItems` plus `onLibraryChange` wired to
 `apps/web/src/lib/library-storage.ts` — public props and one app module, no fork
-edit. Anything
-you insert is copied into the scene as ordinary elements, so collaboration never
-sees a library; see the [README](../README.md) § Libraries.
+edit. Anything you insert is copied into the scene as ordinary elements, so
+collaboration never sees a library; see the [README](../README.md) § Libraries.
+
+Follow mode is the clearest case of the fork stopping at the UI. The canvas owns
+`appState.userToFollow`, draws the avatar row that sets it and the "Following …"
+badge that clears it, and exposes `onUserFollow` — but it never moves the
+follower's viewport, because that needs a room to relay through. So the fork was
+never the missing piece: `excalidraw-stage.tsx` subscribes to `onUserFollow`,
+`packages/shared` carries `follow` and `viewport`, and
+the follower eases what it receives (`viewport-motion.ts`). Keep it that way —
+adding follow to the fork would mean re-implementing an upstream component that
+already does the UI half.
 
 ### The brand layer
 

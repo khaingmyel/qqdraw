@@ -5,6 +5,7 @@ import {
   EXCALIDRAW_FORK,
   Excalidraw,
   reconcileElements,
+  zoomToFitBounds,
 } from "@excalidraw/excalidraw";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
@@ -24,6 +25,7 @@ import {
   type PresenceState,
   type SceneElement,
   type SceneFile,
+  type ViewportBounds,
 } from "@qqdraw/shared";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTheme } from "@/components/theme/theme-provider";
@@ -32,6 +34,7 @@ import {
   ElementMotion,
   type ElementBox,
 } from "@/lib/collab/element-motion";
+import { ScrollMotion } from "@/lib/collab/viewport-motion";
 import { readStoredLibrary, writeStoredLibrary } from "@/lib/library-storage";
 import {
   unionBox,
@@ -80,17 +83,31 @@ export type StageHandle = {
   subscribeOverview(listener: (overview: BoardOverview) => void): () => void;
   /** Centres the viewport on a scene point (how the minimap navigates). */
   centerOn(sceneX: number, sceneY: number): void;
+  /**
+   * Follows the person behind a connection, or `null` to stop. The canvas draws
+   * the "Following …" badge and we relay the state to the wire; the viewport is
+   * the followed person's to push.
+   */
+  follow(target: { socketId: string; name: string } | null): void;
+  /** Connections that are currently following *this* tab. */
+  setFollowers(socketIds: string[]): void;
+  /** A followed connection's viewport arrived; move ours to match. */
+  applyRemoteViewport(from: string, bounds: ViewportBounds): void;
 };
 
 export type StageTransport = {
   sendElements(elements: SceneElement[]): void;
   sendFiles(files: SceneFile[]): void;
   sendPresence(presence: PresenceState): void;
+  sendFollow(target: string, action: "follow" | "unfollow"): void;
+  sendViewport(bounds: ViewportBounds): void;
 };
 
 type ExcalidrawStageProps = {
   transport: StageTransport;
   onReady: (handle: StageHandle) => void;
+  /** Person-level follow target, for highlighting the chip that was clicked. */
+  onFollowChange?: (userId: string | null) => void;
 };
 
 const SEND_COALESCE_MS = 40;
@@ -120,7 +137,11 @@ function pointerToolFor(type: string): PointerTool {
  * between the editor's imperative API and the collaboration protocol, so the
  * rest of the app never has to know about Excalidraw internals.
  */
-export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
+export function ExcalidrawStage({
+  transport,
+  onReady,
+  onFollowChange,
+}: ExcalidrawStageProps) {
   const { mode } = useTheme();
   const sceneBackground = SCENE_BACKGROUND[mode];
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
@@ -150,12 +171,56 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
   const activeToolRef = useRef<PointerTool>("selection");
   const buttonRef = useRef<PresenceState["button"]>("up");
 
+  /** Connection we are following, if any. */
+  const followTargetRef = useRef<string | null>(null);
+  /** Connections following this tab, which is what makes us push a viewport. */
+  const followersRef = useRef(new Set<string>());
+  const viewportTimerRef = useRef<number | null>(null);
+  const unsubscribeFollowRef = useRef<(() => void) | null>(null);
+
+  /**
+   * Follow mode easing. Packets arrive a few dozen times a second, so the
+   * follower walks its scroll toward the newest one instead of jumping to it.
+   *
+   * Built in an effect rather than a render-time memo because it closes over
+   * `apiRef`, and a ref read during render is exactly what the compiler refuses
+   * to cache.
+   */
+  const scrollMotionRef = useRef<ScrollMotion | null>(null);
+
+  useEffect(() => {
+    const motion = new ScrollMotion(
+      () => {
+        const api = apiRef.current;
+        if (!api) return null;
+        const state = api.getAppState();
+        return { scrollX: state.scrollX, scrollY: state.scrollY };
+      },
+      ({ scrollX, scrollY }) => {
+        // A plain setState in the canvas, so this is not mistaken for the user
+        // panning (which would unfollow on every frame).
+        apiRef.current?.updateScene({
+          appState: { scrollX, scrollY },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+      },
+    );
+
+    scrollMotionRef.current = motion;
+    return () => {
+      motion.stop();
+      scrollMotionRef.current = null;
+    };
+  }, []);
+
   const transportRef = useRef(transport);
   const onReadyRef = useRef(onReady);
+  const onFollowChangeRef = useRef(onFollowChange);
 
   useEffect(() => {
     transportRef.current = transport;
     onReadyRef.current = onReady;
+    onFollowChangeRef.current = onFollowChange;
   });
 
   const flushElementBatch = useCallback(() => {
@@ -367,6 +432,37 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     );
   }, [flushOverview]);
 
+  /**
+   * Sends our viewport, but only while somebody is following us: a board where
+   * nobody follows costs the wire nothing, exactly like the minimap.
+   *
+   * Coalesced on a short timer rather than a frame. Panning is a continuous
+   * gesture, and each receiver eases what it gets, so ~16 updates a second is
+   * plenty — sending every frame would only add bytes, not smoothness.
+   */
+  const publishViewport = useCallback(() => {
+    viewportTimerRef.current = null;
+    if (followersRef.current.size === 0) return;
+
+    const overview = readOverview();
+    if (!overview) return;
+
+    const { visible } = overview;
+    transportRef.current.sendViewport({
+      x: visible.x,
+      y: visible.y,
+      width: visible.width,
+      height: visible.height,
+    });
+  }, [readOverview]);
+
+  const scheduleViewportPublish = useCallback(() => {
+    if (followersRef.current.size === 0) return;
+    if (viewportTimerRef.current !== null) return;
+
+    viewportTimerRef.current = window.setTimeout(publishViewport, 60);
+  }, [publishViewport]);
+
   const subscribeOverview = useCallback(
     (listener: (overview: BoardOverview) => void) => {
       overviewListenersRef.current.add(listener);
@@ -536,6 +632,82 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
     );
   }, []);
 
+  /**
+   * Puts the followed person's viewport on our screen.
+   *
+   * Their bounds are in scene coordinates, so this works whatever zoom they
+   * are at: we fit their view of the board into ours. The position is eased
+   * toward on every frame (see `ScrollMotion`) because they push a few times a
+   * second and snapping to each push looks like the board stuttering.
+   *
+   * Ignored for anybody we are not following (a late packet), and in the
+   * cross-follow case where the person we follow is also following us — two
+   * canvases chasing each other would never settle, so whoever is not being
+   * watched drives.
+   */
+  const applyRemoteViewport = useCallback(
+    (from: string, bounds: ViewportBounds) => {
+      if (followTargetRef.current !== from) return;
+      if (followersRef.current.has(from)) return;
+
+      const api = apiRef.current;
+      if (!api) return;
+      if (bounds.width <= 0 || bounds.height <= 0) return;
+
+      const { appState } = zoomToFitBounds({
+        bounds: [
+          bounds.x,
+          bounds.y,
+          bounds.x + bounds.width,
+          bounds.y + bounds.height,
+        ],
+        appState: api.getAppState(),
+        fitToViewport: true,
+        viewportZoomFactor: 1,
+      });
+
+      const current = api.getAppState();
+      const zoomChanged =
+        Math.abs(current.zoom.value - appState.zoom.value) > 0.0001;
+
+      if (zoomChanged) {
+        // Scroll units scale with zoom, so easing through a zoom would drag the
+        // board sideways. Apply both, then keep easing from there.
+        scrollMotionRef.current?.stop();
+        api.updateScene({
+          appState: {
+            zoom: appState.zoom,
+            scrollX: appState.scrollX,
+            scrollY: appState.scrollY,
+          },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+        return;
+      }
+
+      const motion = scrollMotionRef.current;
+      if (!motion) {
+        // The easing instance is built on mount; before that a viewport is
+        // simply applied as it arrives.
+        api.updateScene({
+          appState: {
+            zoom: appState.zoom,
+            scrollX: appState.scrollX,
+            scrollY: appState.scrollY,
+          },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+        return;
+      }
+
+      motion.moveTo({
+        scrollX: appState.scrollX,
+        scrollY: appState.scrollY,
+      });
+    },
+    [],
+  );
+
   /** Drops whichever coalescing callback is still queued. */
   const clearPendingFlush = useCallback(() => {
     if (collaboratorsFrameRef.current !== null) {
@@ -646,9 +818,45 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       if (collaboratorsRef.current.length > 0) {
         setCollaborators(collaboratorsRef.current);
       }
+
+      // The canvas owns the follow state (its avatar list and the badge both
+      // write to it), so it tells us when it changes and we relay that.
+      unsubscribeFollowRef.current?.();
+      unsubscribeFollowRef.current = api.onUserFollow(
+        ({ userToFollow, action }) => {
+          followTargetRef.current =
+            action === "FOLLOW" ? userToFollow.socketId : null;
+
+          transportRef.current.sendFollow(
+            userToFollow.socketId,
+            action === "FOLLOW" ? "follow" : "unfollow",
+          );
+
+          // Stopping mid-glide must stop the glide too, otherwise the view
+          // keeps drifting toward somebody we no longer follow.
+          if (action !== "FOLLOW") scrollMotionRef.current?.stop();
+
+          // The app highlights chips per *person*, while following is per
+          // connection, so translate. A follow with no matching collaborator
+          // (it can only come from the canvas's own list, which needs one) is
+          // simply not highlighted.
+          const followed = collaboratorsRef.current.find(
+            (view) => view.socketId === userToFollow.socketId,
+          );
+          onFollowChangeRef.current?.(
+            action === "FOLLOW" ? (followed?.userId ?? null) : null,
+          );
+        },
+      );
     },
     [applyRemoteElements, applyRemoteFiles, setCollaborators],
   );
+
+  /** Panning or zooming: the minimap needs it, and so does anybody following. */
+  const handleScroll = useCallback(() => {
+    scheduleOverview();
+    scheduleViewportPublish();
+  }, [scheduleOverview, scheduleViewportPublish]);
 
   /**
    * One presence message describing the whole pointer. Every sender goes through
@@ -742,10 +950,39 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
       setCollaborators,
       subscribeOverview,
       centerOn,
+      follow: (target) => {
+        const api = apiRef.current;
+        if (!api) return;
+
+        // Setting the canvas's own follow state is the whole trigger: it draws
+        // the badge, and the subscription installed in `attachApi` turns the
+        // change into a wire message either way (chips here, avatars there).
+        api.updateScene({
+          appState: {
+            userToFollow: target
+              ? { socketId: target.socketId as SocketId, username: target.name }
+              : null,
+          },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+      },
+      setFollowers: (socketIds) => {
+        const grew = socketIds.some(
+          (socketId) => !followersRef.current.has(socketId),
+        );
+        followersRef.current = new Set(socketIds);
+
+        // The first follower gets the current view immediately instead of
+        // waiting for this tab to be panned.
+        if (grew) publishViewport();
+      },
+      applyRemoteViewport,
     }),
     [
       applyRemoteElements,
       applyRemoteFiles,
+      applyRemoteViewport,
+      publishViewport,
       scanLocalChanges,
       setCollaborators,
       subscribeOverview,
@@ -808,6 +1045,13 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         window.clearTimeout(overviewTimerRef.current);
         overviewTimerRef.current = null;
       }
+      if (viewportTimerRef.current !== null) {
+        window.clearTimeout(viewportTimerRef.current);
+        viewportTimerRef.current = null;
+      }
+      // The easing instance stops itself when the stage unmounts.
+      unsubscribeFollowRef.current?.();
+      unsubscribeFollowRef.current = null;
       clearPendingFlush();
     };
   }, [clearPendingFlush]);
@@ -835,7 +1079,7 @@ export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
         onChange={handleChange}
         onPointerUpdate={handlePointerUpdate}
         // Panning and zooming do not fire `onChange`, and the minimap needs both.
-        onScrollChange={scheduleOverview}
+        onScrollChange={handleScroll}
         onLibraryChange={writeStoredLibrary}
       />
     </div>

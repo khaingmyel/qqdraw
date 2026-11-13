@@ -350,6 +350,51 @@ class Tab {
     }
   }
 
+  /**
+   * A left-button drag, in `steps` moves spread over `duration` ms. Used to pan
+   * the canvas continuously, which no click can do.
+   */
+  async drag(
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    steps: number,
+    duration: number,
+  ): Promise<void> {
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: from.x,
+      y: from.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+      pointerType: "mouse",
+    });
+
+    const pause = duration / steps;
+    for (let step = 1; step <= steps; step++) {
+      const progress = step / steps;
+      await this.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: Math.round(from.x + (to.x - from.x) * progress),
+        y: Math.round(from.y + (to.y - from.y) * progress),
+        button: "left",
+        buttons: 1,
+        pointerType: "mouse",
+      });
+      await sleep(pause);
+    }
+
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: to.x,
+      y: to.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+      pointerType: "mouse",
+    });
+  }
+
   close(): void {
     // Closing the CDP socket is not closing the tab: the page keeps running,
     // keeps its collab socket open and keeps showing up as a peer. Close the
@@ -424,6 +469,16 @@ class WirePeer {
 
   sendElements(elements: unknown[]): void {
     this.socket.send(JSON.stringify({ t: "elements", elements }));
+  }
+
+  /** What a followed tab pushes: the scene rectangle it can see. */
+  sendViewport(bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): void {
+    this.socket.send(JSON.stringify({ t: "viewport", bounds }));
   }
 
   close(): void {
@@ -512,6 +567,31 @@ function sampleElement(ms: number): string {
 async function redPixels(tab: Tab): Promise<number> {
   const samples = await tab.evaluate<CursorSample[]>(sampleElement(160));
   return samples.reduce((most, sample) => Math.max(most, sample.n), 0);
+}
+
+/**
+ * Records the minimap's viewport rectangle every animation frame. The minimap is
+ * pushed from the canvas on every scroll change, so this is a readable proxy for
+ * "where the board sits", without needing the editor's internal state.
+ */
+function sampleViewport(ms: number): string {
+  return `new Promise((resolve) => {
+    const node = document.querySelector("[data-overview-viewport]");
+    if (!node) return resolve([]);
+    const samples = [];
+    const start = performance.now();
+    const tick = () => {
+      samples.push({
+        t: Math.round(performance.now() - start),
+        x: Number(node.getAttribute("x")),
+        y: Number(node.getAttribute("y")),
+        n: 1,
+      });
+      if (performance.now() - start < ${ms}) requestAnimationFrame(tick);
+      else resolve(samples);
+    };
+    requestAnimationFrame(tick);
+  })`;
 }
 
 /** Each scenario gets its own element: the server compares versions per id, so
@@ -775,6 +855,20 @@ function overlaps(
     a.y < b.y + b.height &&
     b.y < a.y + a.height
   );
+}
+
+/**
+ * Distance between two minimap viewport rectangles, in map pixels. Both tabs fit
+ * the same board into the same panel, so this reads as "how differently are
+ * they looking at it" without needing scene coordinates.
+ */
+function viewportGap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): number {
+  const dx = a.x + a.width / 2 - (b.x + b.width / 2);
+  const dy = a.y + a.height / 2 - (b.y + b.height / 2);
+  return Math.round(Math.hypot(dx, dy) * 10) / 10;
 }
 
 /** What a tab put on, and got off, the collab socket. */
@@ -1393,6 +1487,231 @@ async function main(): Promise<void> {
       );
       console.log("  toggle hides, reopens, and remembers the choice");
 
+      // 8. following somebody
+      //
+      // The canvas's own avatar list sets `userToFollow`; on its own that only
+      // draws a badge, because the viewport has to be relayed. This checks the
+      // relay: the followed tab pushes what it can see, the follower adopts it,
+      // and both entry points (canvas avatar, header chip) work.
+      console.log("• follow mode:");
+
+      const tabFollow = await Tab.open(debugPort, url);
+      tabs.push(tabFollow);
+      await waitForCanvas(tabFollow);
+      await waitForLive(tabFollow, "follow tab");
+
+      // A tab only becomes a drawn collaborator once it has said something, so
+      // move its pointer before expecting an avatar for it.
+      await tabFollow.bringToFront();
+      for (const [x, y] of [
+        [500, 300],
+        [560, 340],
+      ]) {
+        await tabFollow.mouseMove(x, y);
+        await sleep(80);
+      }
+      await sleep(300);
+
+      const FOLLOW_BADGE = `(() => {
+        const badge = document.querySelector(".follow-mode__badge");
+        return badge ? badge.textContent : null;
+      })()`;
+      const FOLLOWED_CHIP = `document.querySelector('[aria-pressed="true"][aria-label^="Stop following"]')?.getAttribute("aria-label") ?? null`;
+
+      // Pan the tab that will be followed, so the two views genuinely differ.
+      const mapFollow = await tabFollow.evaluate<MinimapReport | null>(MINIMAP);
+      assert(mapFollow?.map, "the followed tab has no minimap to pan with");
+      await tabFollow.click(
+        mapFollow.map.x + Math.round(mapFollow.map.width * 0.15),
+        mapFollow.map.y + Math.round(mapFollow.map.height * 0.85),
+      );
+      await sleep(400);
+
+      const them = await tabFollow.evaluate<MinimapReport | null>(MINIMAP);
+      const us = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(them?.viewport && us?.viewport, "both tabs have a viewport");
+
+      const before = viewportGap(us.viewport, them.viewport);
+      console.log(`  viewports start ${before} map px apart`);
+      assert(
+        before > 10,
+        `the tabs look at the same place (${before}px apart), so following cannot be observed`,
+      );
+
+      await tabA.bringToFront();
+      const avatars = await tabA.evaluate<number>(
+        `document.querySelectorAll(".UserList .Avatar").length`,
+      );
+      assert(
+        avatars > 0,
+        "tab A has no collaborator avatar in the canvas, so the canvas's own follow affordance is missing",
+      );
+
+      // Follow by name, through the header chip. The canvas's avatar row is the
+      // other entry point, but it has no per-person label to aim at, so the
+      // chip is what keeps this deterministic.
+      const identityFollow = await tabFollow.evaluate<{
+        userId: string;
+        name: string;
+      } | null>(IDENTITY);
+      assert(identityFollow, "the followed tab has an identity");
+
+      const clicked = await tabA.evaluate<string>(
+        `(() => {
+          const wanted = ${JSON.stringify(`Follow ${identityFollow.name}`)};
+          const chip = [...document.querySelectorAll('[aria-label]')].find(
+            (node) => node.getAttribute("aria-label") === wanted,
+          );
+          if (!chip) return "no chip";
+          chip.click();
+          return "clicked";
+        })()`,
+      );
+      assert(clicked === "clicked", `clicking the follow chip: ${clicked}`);
+      await sleep(900);
+
+      const badge = await tabA.evaluate<string | null>(FOLLOW_BADGE);
+      console.log(`  badge: ${JSON.stringify(badge)}`);
+      assert(
+        typeof badge === "string" && badge.includes(identityFollow.name),
+        `no "Following" badge for ${identityFollow.name} appeared: ${badge}`,
+      );
+
+      const chip = await tabA.evaluate<string | null>(FOLLOWED_CHIP);
+      assert(
+        typeof chip === "string",
+        `the header chip did not show the followed person: ${chip}`,
+      );
+      console.log(`  chip: ${chip}`);
+
+      const adopted = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(adopted?.viewport && them.viewport, "tab A has a viewport");
+      const afterFollow = viewportGap(adopted.viewport, them.viewport);
+      console.log(`  after following: ${afterFollow} map px apart`);
+      assert(
+        afterFollow <= 4,
+        `following did not adopt the other person's viewport (${afterFollow}px apart)`,
+      );
+
+      // ...and it keeps up while they keep moving.
+      await tabFollow.bringToFront();
+      await tabFollow.click(
+        mapFollow.map.x + Math.round(mapFollow.map.width * 0.85),
+        mapFollow.map.y + Math.round(mapFollow.map.height * 0.2),
+      );
+      await sleep(600);
+      const themMoved = await tabFollow.evaluate<MinimapReport | null>(MINIMAP);
+      await tabA.bringToFront();
+      await sleep(400);
+      const usMoved = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(
+        themMoved?.viewport && usMoved?.viewport,
+        "both tabs have a viewport",
+      );
+      const tracking = viewportGap(usMoved.viewport, themMoved.viewport);
+      console.log(`  after they pan again: ${tracking} map px apart`);
+      assert(
+        tracking <= 4,
+        `the follower stopped tracking the panned viewport (${tracking}px apart)`,
+      );
+
+      // Clicking the same chip again stops it, badge and all.
+      await tabA.evaluate(
+        `document.querySelector('[aria-pressed="true"][aria-label^="Stop following"]')?.click()`,
+      );
+      await sleep(400);
+      const stoppedBadge = await tabA.evaluate<string | null>(FOLLOW_BADGE);
+      assert(
+        stoppedBadge === null,
+        `the "Following" badge survived stopping: ${stoppedBadge}`,
+      );
+
+      await tabFollow.bringToFront();
+      console.log("  follows, tracks, and stops");
+
+      tabFollow.close();
+      await sleep(400);
+
+      // 8b. the follower's own scroll is eased, not snapped per packet
+      //
+      // Measured against a controlled cadence: the probe is the only
+      // collaborator left, so its avatar is the one to click, and it can push a
+      // viewport exactly as often as a real pan does (60ms). The follower must
+      // move on nearly every frame in between, rather than jumping once per
+      // packet and standing still.
+      await tabA.bringToFront();
+      await sleep(300);
+
+      const onlyAvatar = await tabA.evaluate<number>(
+        `document.querySelectorAll(".UserList .Avatar").length`,
+      );
+      assert(
+        onlyAvatar === 1,
+        `expected the probe to be the only collaborator left, saw ${onlyAvatar}`,
+      );
+      await tabA.evaluate(
+        `document.querySelector(".UserList .Avatar").click()`,
+      );
+      await sleep(500);
+
+      const smoothBadge = await tabA.evaluate<string | null>(FOLLOW_BADGE);
+      assert(
+        typeof smoothBadge === "string",
+        `following the probe peer did not start: ${smoothBadge}`,
+      );
+
+      // Warm-up: the first view of a person snaps (and sets the zoom), so it
+      // must land outside the measurement window.
+      probe.sendViewport({ x: 0, y: 0, width: 900, height: 600 });
+      await sleep(600);
+
+      const sampling = tabA.evaluate<CursorSample[]>(sampleViewport(1100));
+      let viewX = 0;
+      for (let index = 0; index < 12; index++) {
+        viewX += 150;
+        probe.sendViewport({ x: viewX, y: 0, width: 900, height: 600 });
+        await sleep(60);
+      }
+      const viewportStats = summarize(await sampling);
+      console.log(`  follower viewport: ${JSON.stringify(viewportStats)}`);
+      assert(
+        viewportStats.frames > 20,
+        `only ${viewportStats.frames} frames were sampled from the follower`,
+      );
+      // Snapped-per-packet looks like this: one frame moves ~20px and the next
+      // two are dead still, so more than half the frames are stalled.
+      assert(
+        viewportStats.stalled < 0.5,
+        `the follower's viewport stood still on ${Math.round(
+          viewportStats.stalled * 100,
+        )}% of frames: it is snapping per packet instead of easing`,
+      );
+      assert(
+        viewportStats.maxStep <= 12,
+        `the follower jumped ${viewportStats.maxStep} map px in one frame; steppy`,
+      );
+      console.log("  the follower eases between packets");
+
+      // ...and once stopped, a viewport that still arrives is ignored rather
+      // than applied. Checked here because the probe can push one on demand.
+      const parked = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      await tabA.evaluate(
+        `document.querySelector(".follow-mode__disconnect-btn")?.click()`,
+      );
+      await sleep(300);
+
+      probe.sendViewport({ x: 5000, y: 5000, width: 900, height: 600 });
+      await sleep(700);
+
+      const stillParked = await tabA.evaluate<MinimapReport | null>(MINIMAP);
+      assert(parked?.viewport && stillParked?.viewport, "tab A has a viewport");
+      const drift = viewportGap(parked.viewport, stillParked.viewport);
+      console.log(`  a push after stopping moved it ${drift} map px`);
+      assert(
+        drift < 1,
+        `tab A moved ${drift} map px for a viewport it no longer follows`,
+      );
+
       // 8. a library item travels as ordinary elements
       //
       // A library is a personal palette: importing a `.excalidrawlib` fills your
@@ -1402,6 +1721,15 @@ async function main(): Promise<void> {
       // tab A has been open since before the palette existed, so it is exactly
       // that: a user without the library.
       console.log("• library import:");
+
+      // Reload first, so tab A is at a default viewport *and* was loaded while
+      // the palette did not exist yet — that is the "user without the library"
+      // this scenario is about. Persisting the palette rewrites localStorage for
+      // the whole browser, so this cannot happen after the seed.
+      await tabA.goto(url);
+      await waitForCanvas(tabA);
+      await waitForLive(tabA, "tab A (reloaded before the import)");
+      await sleep(300);
 
       const libraryKey = "qqdraw-library-v1";
       // Seeded in the legacy v1 shape (a bare list of element arrays) on
