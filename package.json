@@ -1,0 +1,26 @@
+{
+  "name": "qqdraw",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '*' dev",
+    "dev:web": "bun run --filter '@qqdraw/web' dev",
+    "dev:server": "bun run --filter '@qqdraw/server' dev",
+    "build": "bun run --filter '@qqdraw/web' build",
+    "typecheck": "bun run --filter '*' typecheck",
+    "lint": "bun run --filter '@qqdraw/web' lint",
+    "test": "bun run --filter '@qqdraw/shared' test",
+    "smoke": "bun run --filter '@qqdraw/server' smoke",
+    "canvas:install": "env YARN_IGNORE_ENGINES=1 corepack yarn --cwd vendor/excalidraw install",
+    "canvas:build": "bun scripts/canvas.ts",
+    "canvas:watch": "bun scripts/canvas.ts --watch",
+    "db:generate": "bun run --filter '@qqdraw/server' db:generate",
+    "db:migrate": "bun run --filter '@qqdraw/server' db:migrate",
+    "db:studio": "bun run --filter '@qqdraw/server' db:studio",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down"
+  }
+}

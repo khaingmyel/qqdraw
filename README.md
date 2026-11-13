@@ -1,0 +1,265 @@
+# qqdraw
+
+A multiplayer mood board. Collect references, screenshots and scribbles on an
+infinite canvas with other people, in realtime.
+
+Built as a small, readable stack:
+
+| Piece     | Choice                                                                   |
+| --------- | ------------------------------------------------------------------------ |
+| Runtime   | [Bun](https://bun.sh) 1.4 (workspaces, native TS, built-in test)         |
+| Frontend  | Next.js 16 (App Router, Turbopack, Cache Components), React 19           |
+| Styling   | Tailwind CSS v4                                                          |
+| Canvas    | **our Excalidraw fork** (`vendor/excalidraw`, branch `qqdraw` @ v0.18.1) |
+| Backend   | [Elysia](https://elysiajs.com) 1.4 on `Bun.serve`, plus Swagger          |
+| Database  | PostgreSQL 17 via Drizzle ORM                                            |
+| Transport | Native WebSockets (`/ws`)                                                |
+
+We ship our own canvas: the Excalidraw repo is vendored in `vendor/excalidraw`
+and built into `packages/canvas`, which the web app depends on. See
+[docs/fork.md](docs/fork.md) for the workflow, decisions and merge runbook.
+
+---
+
+## Quickstart
+
+```bash
+bun install            # install every workspace
+cp .env.example .env    # only if you don't have one yet
+bun run canvas:install  # the fork's own deps (yarn, isolated toolchain)
+bun run canvas:build    # build the fork → packages/canvas
+bun run db:up          # Postgres 17 in Docker (localhost:5432, qqdraw/qqdraw)
+bun run db:migrate     # apply migrations
+bun run dev            # API on :3001 and web on :3000
+```
+
+`canvas:install` / `canvas:build` are only needed on a fresh clone and after you
+change fork source. If `vendor/excalidraw` is missing, see
+[docs/fork.md](docs/fork.md) for the clone command.
+
+Open http://localhost:3000, create a board, then open the same link in a second
+browser (or send it to a friend) to see cursors and edits sync.
+
+Optional: `bun run db:studio` for Drizzle Studio, http://localhost:3001/docs for
+the OpenAPI UI.
+
+### Without Docker
+
+Point `DATABASE_URL` at any Postgres 14+ instance, in the root `.env`:
+
+```bash
+createdb qqdraw
+```
+
+```dotenv
+DATABASE_URL=postgres://localhost:5432/qqdraw
+```
+
+---
+
+## Layout
+
+```
+apps/
+  web/                  Next.js app
+    src/app/            routes: gallery (/) and board (/b/[id]), server actions
+    src/components/
+      board/            canvas stage, header, presence bar
+      gallery/          board grid, create form
+    src/lib/
+      api.ts            typed client for the Elysia API
+      identity.ts       anonymous per-browser identity (localStorage)
+      collab/           WebSocket connection + React hook
+  server/               Elysia API + realtime
+    src/routes/         HTTP routes (Elysia `t` validation, Swagger metadata)
+    src/boards/         Drizzle queries
+    src/realtime/       rooms (in-memory authority) + `/ws` handler
+    src/db/             Drizzle schema and client
+    drizzle/            generated SQL migrations
+    scripts/smoke.ts    end-to-end API + protocol test
+packages/
+  shared/               protocol types, validation, merge rules — used by both
+  canvas/               generated: our fork's build artifact + manifest (do not edit)
+scripts/
+  canvas.ts             fork build → packages/canvas bridge (build + watch)
+docs/
+  fork.md               fork operations, decisions, merge runbook
+vendor/
+  excalidraw/           our fork (its own git repo and yarn toolchain)
+```
+
+The `shared` package is the contract between the two apps: one definition of
+every wire message, plus the reconciliation helpers. Both sides import its
+TypeScript source directly (Bun and Turbopack compile workspace packages).
+
+---
+
+## How collaboration works
+
+Excalidraw elements already carry what a last-writer-wins merge needs:
+`version` (monotonic), `versionNonce` (random tie-breaker), `index` (fractional
+z-order) and `isDeleted` (tombstones). qqdraw uses that instead of a CRDT.
+
+```mermaid
+sequenceDiagram
+  participant A as Alice (browser)
+  participant S as Elysia room
+  participant B as Bob (browser)
+
+  A->>S: hello { boardId, user }
+  S->>A: welcome { elements, files, peers, presence }
+  B->>S: hello { boardId, user }
+  S-->>A: peer-joined
+  S->>B: welcome {…}
+
+  Note over A: draws / moves an element
+  A->>S: elements [patch]
+  Note over S: merge (version, then lowest nonce)
+  S-->>B: elements [accepted]
+  S->>A: elements [rejected winners] (only if A lost)
+```
+
+**Writing.** Every editor update is diffed against the signatures the client
+believes the server holds (`id → "version:nonce"`), so only changed elements are
+sent, coalesced into ~40 ms batches.
+
+**Merging.** The room keeps the authoritative element map in memory and accepts
+an incoming element only if it is newer. Accepted changes are relayed to
+everyone else; rejected ones are echoed back to their author so their optimistic
+local edit snaps to the winner — otherwise a losing client would silently
+diverge.
+
+**Applying.** Remote patches go through Excalidraw's own `reconcileElements`
+(which also protects whatever you are actively editing), with
+`CaptureUpdateAction.NEVER` so remote edits never enter your undo stack. Winners
+are recorded as "already synced" before `updateScene`, which is what stops echo
+loops without a suppress-broadcast flag.
+
+**Presence.** Pointer positions, button state and selection are sent at most
+every 40 ms and written into `appState.collaborators`, so Excalidraw draws the
+native cursors, selection boxes and avatar stack. No custom cursor maths.
+
+**Images.** Binary files are sent once per file id, stored in `board_files`, and
+replayed to late joiners in the welcome payload. Reconnects re-send only files
+the server is not known to have.
+
+**Persistence.** Elements are flushed to `boards.elements` (jsonb) about 1.5 s
+after the last edit, on room eviction, and on SIGINT/SIGTERM. Rooms live in
+memory while someone is connected and are rebuilt from Postgres afterwards.
+
+---
+
+## Scripts
+
+| Command                  | What it does                                        |
+| ------------------------ | --------------------------------------------------- |
+| `bun run dev`            | API (:3001) and web (:3000) together                |
+| `bun run dev:web`        | just Next.js                                        |
+| `bun run dev:server`     | just Elysia (`bun --watch`, restarts on change)     |
+| `bun run build`          | production build of the web app                     |
+| `bun run typecheck`      | `tsc --noEmit` in every workspace                   |
+| `bun run lint`           | ESLint (Next config)                                |
+| `bun test`               | unit tests for merge rules and protocol validation  |
+| `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
+| `bun run db:generate`    | generate a migration after editing the schema       |
+| `bun run db:migrate`     | apply pending migrations                            |
+| `bun run db:studio`      | Drizzle Studio                                      |
+| `bun run db:up/down`     | start/stop the Postgres container                   |
+| `bun run canvas:install` | install the fork's deps (its own yarn lockfile)     |
+| `bun run canvas:build`   | build the fork and sync it into `packages/canvas`   |
+| `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)      |
+
+`bun run smoke` is the useful one: it verifies REST, the full WebSocket
+protocol, conflict handling, tombstones, presence, files, late joiners,
+persistence to Postgres, and deletion.
+
+---
+
+## Environment
+
+One env file for the whole monorepo: **`.env` at the repo root** (start from
+`.env.example`). Bun does not walk up directories for `.env`, and Next only
+loads `.env*` from its app directory, so each entrypoint loads the root file
+explicitly — `apps/web/next.config.ts`, `apps/server/src/env.ts` and
+`apps/server/drizzle.config.ts`.
+
+Variables already present in the real process environment are never overwritten,
+so deployment/platform env always wins over the file.
+
+| Variable              | Used by | Default / purpose                                    |
+| --------------------- | ------- | ---------------------------------------------------- |
+| `DATABASE_URL`        | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`     |
+| `PORT`                | server  | `3001`                                               |
+| `WEB_ORIGINS`         | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS) |
+| `ROOM_IDLE_MS`        | server  | `60000` — idle time before a room is evicted         |
+| `SCENE_FLUSH_MS`      | server  | `1500` — snapshot debounce                           |
+| `API_URL`             | web     | API base for Server Components / Actions             |
+| `NEXT_PUBLIC_API_URL` | web     | API base for the browser (inlined at build time)     |
+| `NEXT_PUBLIC_WS_URL`  | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`      |
+
+The web app talks to the API directly rather than through Next rewrites:
+rewrites are HTTP-only, and WebSocket upgrades do not survive them. In
+production put both behind one origin with nginx/Caddy (`/ → :3000`,
+`/api → :3001`, `/ws → :3001` with upgrade headers) and use `wss://`.
+
+---
+
+## Not included (deliberately)
+
+These are the obvious next steps, none of them blocked by the current design:
+
+- **Authentication.** Identity is an anonymous browser id plus a display name,
+  stored in localStorage. Boards are unlisted but public. To add accounts, put a
+  user id in the `hello` message (verify a session cookie during the upgrade)
+  and add an owner/members table.
+- **Horizontal scaling.** Rooms are in-process. To run more than one replica,
+  relay room messages through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) and
+  keep the same merge logic per room.
+- **Blob storage.** Files are stored as base64 data URLs in `board_files`. Fine
+  for mood boards of a few dozen images; move them to S3/R2 and serve signed
+  URLs for anything bigger.
+- **Thumbnails.** Gallery cards show metadata only. To add previews, run
+  `exportToBlob` on save (or in a worker) and store the result alongside the
+  board.
+- **CRDT semantics.** LWW is right for a mood board and is what Excalidraw's own
+  reconciliation uses. If you need offline editing with conflict-free text,
+  Yjs + awareness is the path (inside the fork or above it).
+- **Canvas background / app state.** Only elements, files and presence are
+  synced. Each viewer keeps their own scroll, zoom and background colour.
+
+## The canvas fork
+
+We own the canvas. `vendor/excalidraw` is a clone of
+[excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) on a local
+`qqdraw` branch at tag `v0.18.1` — the release our collaboration layer was
+written against. That makes the fork a drop-in from day one; everything we add to
+it afterwards is a deliberate commit.
+
+The fork builds in isolation (its own yarn lockfile, not a Bun workspace member)
+and is consumed as a generated artifact package:
+
+```
+vendor/excalidraw (own repo, own yarn)      scripts/canvas.ts      packages/canvas
+───────────────────────────────────         ───────────────       ──────────────
+yarn build:package  ───────────────────►  sync dist + generate ──►  @excalidraw/excalidraw
+  dist/{dev,prod,types}                     package.json from           (workspace:*)
+                                             the fork's manifest              │
+                                                                              ▼
+                                                                        apps/web
+```
+
+```bash
+bun run canvas:install  # only on a fresh clone: the fork's yarn deps
+bun run canvas:build    # fork → packages/canvas (also before `bun run build`)
+bun run canvas:watch    # fork work: rebuild dist/dev on save, with `bun run dev`
+```
+
+Two invariants must survive any change inside the fork:
+
+1. Remote updates never enter the local undo stack (`CaptureUpdateAction.NEVER`).
+2. Elements coming off the wire are **reconciled**, never replaced.
+
+Read **[docs/fork.md](docs/fork.md)** before touching the fork. It covers why the
+artifact indirection exists, where a given change belongs, the decisions taken
+(D1–D6), what is still open (package rename, fork remote, Node policy),
+troubleshooting, and the upstream merge runbook.

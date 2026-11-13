@@ -1,0 +1,16 @@
+node_modules
+.next
+dist
+packages/canvas/dist
+.env
+.env.*
+!.env.example
+!**/.env.example
+*.log
+.DS_Store
+.bun
+
+# The Excalidraw fork is its own git repository — see docs/fork.md.
+# Clone it into vendor/excalidraw, or convert this entry into a submodule if
+# you'd rather track it from here (see "Open decisions" in that document).
+/vendor/excalidraw/

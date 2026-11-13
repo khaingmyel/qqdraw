@@ -1,0 +1,252 @@
+"use client";
+
+import type {
+  ClientMessage,
+  Peer,
+  PresenceState,
+  SceneElement,
+  SceneFile,
+  ServerMessage,
+} from "@qqdraw/shared";
+import type { Identity } from "../identity";
+
+export type CollabStatus = "connecting" | "open" | "reconnecting" | "closed";
+
+export type WelcomeMessage = Extract<ServerMessage, { t: "welcome" }>;
+
+export type CollabHandlers = {
+  onStatus(status: CollabStatus): void;
+  onWelcome(message: WelcomeMessage): void;
+  onElements(elements: SceneElement[], from: string): void;
+  onFiles(files: SceneFile[], from: string): void;
+  onPresence(message: Extract<ServerMessage, { t: "presence" }>): void;
+  onPeerJoined(peer: Peer): void;
+  onPeerLeft(userId: string): void;
+};
+
+export type CollabOptions = {
+  url: string;
+  boardId: string;
+  identity: Identity;
+  handlers: CollabHandlers;
+};
+
+const PRESENCE_INTERVAL_MS = 40;
+const PING_INTERVAL_MS = 25_000;
+const MAX_BACKOFF_MS = 8_000;
+
+/**
+ * Framework-free WebSocket client for the board protocol.
+ *
+ * Owns reconnection, heartbeats and presence throttling so the React layer can
+ * stay declarative.
+ */
+export class CollabConnection {
+  status: CollabStatus = "closed";
+
+  private readonly options: CollabOptions;
+  private handlers: CollabHandlers;
+  private socket: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private pingTimer: number | null = null;
+  private presenceTimer: number | null = null;
+  private pendingPresence: PresenceState | null = null;
+  private lastPresenceAt = 0;
+  private attempt = 0;
+  private disposed = false;
+  private fatal = false;
+
+  constructor(options: CollabOptions) {
+    this.options = options;
+    this.handlers = options.handlers;
+  }
+
+  setHandlers(handlers: CollabHandlers): void {
+    this.handlers = handlers;
+  }
+
+  connect(): void {
+    if (this.disposed || this.fatal) return;
+
+    this.setStatus(this.attempt === 0 ? "connecting" : "reconnecting");
+
+    const socket = new WebSocket(this.options.url);
+    this.socket = socket;
+
+    socket.onopen = () => {
+      this.send({
+        t: "hello",
+        boardId: this.options.boardId,
+        user: {
+          userId: this.options.identity.userId,
+          name: this.options.identity.name,
+        },
+      });
+      this.startPing();
+    };
+
+    socket.onmessage = (event) => {
+      if (typeof event.data === "string") {
+        this.handleFrame(event.data);
+      }
+    };
+
+    socket.onclose = () => {
+      this.stopPing();
+      this.socket = null;
+      if (!this.disposed && !this.fatal) this.scheduleReconnect();
+    };
+
+    socket.onerror = () => {
+      // `close` follows and handles reconnection.
+    };
+  }
+
+  disconnect(): void {
+    this.disposed = true;
+    this.clearTimers();
+
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+    this.setStatus("closed");
+  }
+
+  sendElements(elements: readonly SceneElement[]): void {
+    if (elements.length === 0) return;
+    this.send({ t: "elements", elements: [...elements] });
+  }
+
+  sendFiles(files: readonly SceneFile[]): void {
+    if (files.length === 0) return;
+    this.send({ t: "files", files: [...files] });
+  }
+
+  /**
+   * Pointer moves arrive at input rate; coalesce to ~25fps.
+   */
+  sendPresence(presence: PresenceState): void {
+    this.pendingPresence = presence;
+
+    const elapsed = Date.now() - this.lastPresenceAt;
+    if (elapsed >= PRESENCE_INTERVAL_MS) {
+      this.flushPresence();
+      return;
+    }
+
+    if (this.presenceTimer === null) {
+      this.presenceTimer = window.setTimeout(() => {
+        this.presenceTimer = null;
+        this.flushPresence();
+      }, PRESENCE_INTERVAL_MS - elapsed);
+    }
+  }
+
+  private flushPresence(): void {
+    const presence = this.pendingPresence;
+    this.pendingPresence = null;
+    if (!presence) return;
+
+    this.lastPresenceAt = Date.now();
+    this.send({ t: "presence", ...presence });
+  }
+
+  private send(message: ClientMessage): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    this.socket.send(JSON.stringify(message));
+  }
+
+  private handleFrame(raw: string): void {
+    let message: ServerMessage;
+    try {
+      message = JSON.parse(raw) as ServerMessage;
+    } catch {
+      return;
+    }
+
+    switch (message.t) {
+      case "welcome": {
+        this.attempt = 0;
+        this.setStatus("open");
+        this.handlers.onWelcome(message);
+        break;
+      }
+      case "elements": {
+        this.handlers.onElements(message.elements, message.from);
+        break;
+      }
+      case "files": {
+        this.handlers.onFiles(message.files, message.from);
+        break;
+      }
+      case "presence": {
+        this.handlers.onPresence(message);
+        break;
+      }
+      case "peer-joined": {
+        this.handlers.onPeerJoined(message.peer);
+        break;
+      }
+      case "peer-left": {
+        this.handlers.onPeerLeft(message.userId);
+        break;
+      }
+      case "error": {
+        // A missing board will never come back by retrying.
+        if (message.code === "not-found") {
+          this.fatal = true;
+          this.setStatus("closed");
+        }
+        break;
+      }
+      case "pong": {
+        break;
+      }
+    }
+  }
+
+  private scheduleReconnect(): void {
+    const backoff = Math.min(500 * 2 ** this.attempt, MAX_BACKOFF_MS);
+    const jitter = Math.random() * 250;
+
+    this.attempt += 1;
+    this.setStatus("reconnecting");
+
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, backoff + jitter);
+  }
+
+  private startPing(): void {
+    this.stopPing();
+    this.pingTimer = window.setInterval(() => {
+      this.send({ t: "ping" });
+    }, PING_INTERVAL_MS);
+  }
+
+  private stopPing(): void {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private clearTimers(): void {
+    this.stopPing();
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.presenceTimer !== null) {
+      window.clearTimeout(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+  }
+
+  private setStatus(status: CollabStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.handlers.onStatus(status);
+  }
+}

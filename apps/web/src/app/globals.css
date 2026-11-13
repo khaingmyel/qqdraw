@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+
+  --color-paper: #f4f1ea;
+  --color-surface: #fbf9f4;
+  --color-ink: #1b1917;
+  --color-muted: #6f6a61;
+  --color-line: #e2dccf;
+  --color-accent: #c8452f;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: #f2c6ba;
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(27 25 23 / 0.35);
+    outline-offset: 2px;
+  }
+}
+
+/* A faint dot grid, the visual equivalent of a pinboard. */
+.paper-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgb(27 25 23 / 0.07) 1px,
+    transparent 0
+  );
+  background-size: 22px 22px;
+}
+
+/* Keep Excalidraw's inputs on the app's sans stack instead of its bundled
+   fallbacks. */
+.excalidraw .excalidraw-textarea__content,
+.excalidraw input,
+.excalidraw button {
+  font-family: var(--font-sans);
+}

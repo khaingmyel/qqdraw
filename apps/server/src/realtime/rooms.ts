@@ -1,0 +1,281 @@
+import {
+  mergeElements,
+  sortByFractionalIndex,
+  type Peer,
+  type PresenceState,
+  type SceneElement,
+  type SceneFile,
+  type ServerMessage,
+} from "@qqdraw/shared";
+import { getBoard, loadScene, saveFiles, saveScene } from "../boards/service.ts";
+import { env } from "../env.ts";
+
+export type Member = {
+  socketId: string;
+  userId: string;
+  name: string;
+  joinedAt: number;
+  presence: PresenceState;
+  /** Sends a pre-serialised payload to this socket. */
+  send: (payload: string) => void;
+  close: (code?: number, reason?: string) => void;
+};
+
+/**
+ * In-memory authority for one board.
+ *
+ * Elements are merged with Excalidraw's own last-write-wins rule
+ * (`version`, then lowest `versionNonce`), so the server and every client
+ * converge on the same scene without a full CRDT.
+ */
+export class Room {
+  readonly boardId: string;
+  readonly title: string;
+
+  private readonly elements = new Map<string, SceneElement>();
+  private readonly files = new Map<string, SceneFile>();
+  private readonly members = new Map<string, Member>();
+
+  private dirty = false;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushInFlight: Promise<void> | null = null;
+
+  constructor(
+    boardId: string,
+    title: string,
+    scene: { elements: SceneElement[]; files: SceneFile[] },
+  ) {
+    this.boardId = boardId;
+    this.title = title;
+    for (const element of scene.elements) {
+      this.elements.set(element.id, element);
+    }
+    for (const file of scene.files) {
+      this.files.set(file.id, file);
+    }
+  }
+
+  get isEmpty(): boolean {
+    return this.members.size === 0;
+  }
+
+  get elementList(): SceneElement[] {
+    return sortByFractionalIndex([...this.elements.values()]);
+  }
+
+  get fileList(): SceneFile[] {
+    return [...this.files.values()];
+  }
+
+  addMember(member: Member): void {
+    this.members.set(member.socketId, member);
+  }
+
+  removeMember(socketId: string): { userId: string; stillPresent: boolean } | null {
+    const member = this.members.get(socketId);
+    if (!member) return null;
+
+    this.members.delete(socketId);
+    const stillPresent = [...this.members.values()].some(
+      (other) => other.userId === member.userId,
+    );
+
+    return { userId: member.userId, stillPresent };
+  }
+
+  peers(): Peer[] {
+    const byUser = new Map<string, Peer>();
+    for (const member of this.members.values()) {
+      const existing = byUser.get(member.userId);
+      if (!existing || member.joinedAt < existing.joinedAt) {
+        byUser.set(member.userId, {
+          userId: member.userId,
+          name: member.name,
+          joinedAt: member.joinedAt,
+        });
+      }
+    }
+    return [...byUser.values()];
+  }
+
+  presenceSnapshot(): Record<string, PresenceState> {
+    const snapshot: Record<string, PresenceState> = {};
+    for (const member of this.members.values()) {
+      snapshot[member.userId] = member.presence;
+    }
+    return snapshot;
+  }
+
+  broadcast(message: ServerMessage, exceptSocketId?: string): void {
+    const payload = JSON.stringify(message);
+    for (const member of this.members.values()) {
+      if (member.socketId === exceptSocketId) continue;
+      member.send(payload);
+    }
+  }
+
+  applyElements(
+    incoming: readonly SceneElement[],
+  ): { accepted: SceneElement[]; rejected: SceneElement[] } {
+    const result = mergeElements(this.elements, incoming);
+    if (result.accepted.length > 0) this.scheduleFlush();
+    return result;
+  }
+
+  registerFiles(files: readonly SceneFile[]): SceneFile[] {
+    const fresh = files.filter((file) => !this.files.has(file.id));
+    if (fresh.length === 0) return [];
+
+    for (const file of fresh) {
+      this.files.set(file.id, file);
+    }
+
+    void saveFiles(this.boardId, fresh).catch((error) => {
+      console.error(`[room ${this.boardId}] failed to persist files`, error);
+    });
+
+    return fresh;
+  }
+
+  updatePresence(socketId: string, presence: PresenceState): Member | null {
+    const member = this.members.get(socketId);
+    if (!member) return null;
+    member.presence = presence;
+    return member;
+  }
+
+  /**
+   * Coalesces bursts of edits into a single snapshot write.
+   */
+  scheduleFlush(): void {
+    this.dirty = true;
+    if (this.flushTimer) return;
+
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flush();
+    }, env.sceneFlushMs);
+  }
+
+  async flush(): Promise<void> {
+    if (!this.dirty) {
+      await this.flushInFlight;
+      return;
+    }
+    if (this.flushInFlight) {
+      await this.flushInFlight;
+      return this.flush();
+    }
+
+    this.dirty = false;
+    const snapshot = this.elementList;
+
+    this.flushInFlight = saveScene(this.boardId, snapshot)
+      .catch((error) => {
+        console.error(`[room ${this.boardId}] failed to persist scene`, error);
+        this.dirty = true;
+      })
+      .finally(() => {
+        this.flushInFlight = null;
+      });
+
+    await this.flushInFlight;
+  }
+
+  dispose(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    for (const member of this.members.values()) {
+      member.close(1001, "Board closed");
+    }
+    this.members.clear();
+  }
+}
+
+/**
+ * Lazy room loader + idle eviction. Rooms live in memory while people are
+ * connected; Postgres is the durable copy.
+ */
+export class RoomRegistry {
+  private readonly rooms = new Map<string, Room>();
+  private readonly loading = new Map<string, Promise<Room | null>>();
+  private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  async join(boardId: string): Promise<Room | null> {
+    const existing = this.rooms.get(boardId);
+    if (existing) {
+      this.clearIdleTimer(boardId);
+      return existing;
+    }
+
+    const pending = this.loading.get(boardId);
+    if (pending) return pending;
+
+    const promise = this.load(boardId).finally(() => {
+      this.loading.delete(boardId);
+    });
+
+    this.loading.set(boardId, promise);
+    return promise;
+  }
+
+  private async load(boardId: string): Promise<Room | null> {
+    const board = await getBoard(boardId);
+    if (!board) return null;
+
+    const scene = await loadScene(boardId);
+    if (!scene) return null;
+
+    const room = new Room(boardId, board.title, scene);
+    this.rooms.set(boardId, room);
+    return room;
+  }
+
+  markEmpty(boardId: string): void {
+    this.clearIdleTimer(boardId);
+    this.idleTimers.set(
+      boardId,
+      setTimeout(() => {
+        this.idleTimers.delete(boardId);
+        void this.evict(boardId);
+      }, env.roomIdleMs),
+    );
+  }
+
+  private async evict(boardId: string): Promise<void> {
+    const room = this.rooms.get(boardId);
+    if (!room || !room.isEmpty) return;
+
+    // Flush while the room is still registered so a concurrent join can't load
+    // a stale snapshot in between.
+    await room.flush();
+    if (!room.isEmpty) return;
+
+    this.rooms.delete(boardId);
+  }
+
+  drop(boardId: string): void {
+    this.clearIdleTimer(boardId);
+    const room = this.rooms.get(boardId);
+    if (!room) return;
+
+    this.rooms.delete(boardId);
+    room.dispose();
+  }
+
+  async flushAll(): Promise<void> {
+    await Promise.all([...this.rooms.values()].map((room) => room.flush()));
+  }
+
+  private clearIdleTimer(boardId: string): void {
+    const timer = this.idleTimers.get(boardId);
+    if (timer) {
+      clearTimeout(timer);
+      this.idleTimers.delete(boardId);
+    }
+  }
+}
+
+export const roomRegistry = new RoomRegistry();

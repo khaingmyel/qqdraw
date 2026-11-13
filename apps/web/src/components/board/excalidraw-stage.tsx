@@ -1,0 +1,401 @@
+"use client";
+
+import {
+  CaptureUpdateAction,
+  EXCALIDRAW_FORK,
+  Excalidraw,
+  reconcileElements,
+} from "@excalidraw/excalidraw";
+import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
+import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type {
+  AppState,
+  BinaryFileData,
+  BinaryFiles,
+  Collaborator,
+  ExcalidrawImperativeAPI,
+  SocketId,
+} from "@excalidraw/excalidraw/types";
+import {
+  elementSignature,
+  type PresenceState,
+  type SceneElement,
+  type SceneFile,
+} from "@qqdraw/shared";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+
+export type CollaboratorView = {
+  userId: string;
+  name: string;
+  pointer: PresenceState["pointer"];
+  button: PresenceState["button"];
+  selectedElementIds: string[];
+};
+
+export type StageHandle = {
+  /** Full server snapshot: reconcile, then push anything the server is missing. */
+  applyWelcome(scene: {
+    elements: SceneElement[];
+    files: SceneFile[];
+  }): void;
+  applyRemoteElements(elements: SceneElement[]): void;
+  applyRemoteFiles(files: SceneFile[]): void;
+  setCollaborators(collaborators: CollaboratorView[]): void;
+};
+
+export type StageTransport = {
+  sendElements(elements: SceneElement[]): void;
+  sendFiles(files: SceneFile[]): void;
+  sendPresence(presence: PresenceState): void;
+};
+
+type ExcalidrawStageProps = {
+  transport: StageTransport;
+  onReady: (handle: StageHandle) => void;
+};
+
+const SEND_COALESCE_MS = 40;
+
+/**
+ * The only module that imports `@excalidraw/excalidraw`. It owns the bridge
+ * between the editor's imperative API and the collaboration protocol, so the
+ * rest of the app never has to know about Excalidraw internals.
+ */
+export function ExcalidrawStage({ transport, onReady }: ExcalidrawStageProps) {
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+
+  /** Element id → version signature that the server is known to have. */
+  const syncedRef = useRef(new Map<string, string>());
+  const sentFilesRef = useRef(new Set<string>());
+
+  const pendingElementsRef = useRef(new Map<string, SceneElement>());
+  const sendTimerRef = useRef<number | null>(null);
+  const pendingRemoteElementsRef = useRef<SceneElement[]>([]);
+  const pendingRemoteFilesRef = useRef<SceneFile[]>([]);
+
+  const collaboratorsRef = useRef<CollaboratorView[]>([]);
+  const collaboratorsFrameRef = useRef<number | null>(null);
+  const lastPointerRef = useRef<PresenceState["pointer"]>(null);
+  const selectedIdsRef = useRef<string[]>([]);
+
+  const transportRef = useRef(transport);
+  const onReadyRef = useRef(onReady);
+
+  useEffect(() => {
+    transportRef.current = transport;
+    onReadyRef.current = onReady;
+  });
+
+  const flushElementBatch = useCallback(() => {
+    sendTimerRef.current = null;
+    const batch = [...pendingElementsRef.current.values()];
+    pendingElementsRef.current.clear();
+    if (batch.length > 0) transportRef.current.sendElements(batch);
+  }, []);
+
+  const queueElements = useCallback(
+    (elements: SceneElement[]) => {
+      if (elements.length === 0) return;
+
+      for (const element of elements) {
+        pendingElementsRef.current.set(element.id, element);
+      }
+
+      if (sendTimerRef.current !== null) return;
+      sendTimerRef.current = window.setTimeout(
+        flushElementBatch,
+        SEND_COALESCE_MS,
+      );
+    },
+    [flushElementBatch],
+  );
+
+  const sendMissingFiles = useCallback(
+    (
+      elements: readonly OrderedExcalidrawElement[],
+      files: BinaryFiles,
+    ) => {
+      const missing: SceneFile[] = [];
+
+      for (const element of elements) {
+        if (element.type !== "image" || !element.fileId) continue;
+        if (sentFilesRef.current.has(element.fileId)) continue;
+
+        const file = files[element.fileId];
+        if (!file) continue;
+
+        sentFilesRef.current.add(element.fileId);
+        missing.push({
+          id: file.id,
+          mimeType: file.mimeType,
+          dataURL: file.dataURL,
+          created: file.created,
+          version: file.version,
+        });
+      }
+
+      if (missing.length > 0) transportRef.current.sendFiles(missing);
+    },
+    [],
+  );
+
+  /**
+   * Diffs the live scene against what the server is known to hold. Used on
+   * every editor update, and again after every (re)connect.
+   */
+  const scanLocalChanges = useCallback(
+    (
+      elements: readonly OrderedExcalidrawElement[],
+      files: BinaryFiles,
+    ) => {
+      const changed: SceneElement[] = [];
+
+      for (const element of elements) {
+        const signature = elementSignature(element);
+        if (syncedRef.current.get(element.id) === signature) continue;
+
+        syncedRef.current.set(element.id, signature);
+        changed.push(element as unknown as SceneElement);
+      }
+
+      if (changed.length > 0) queueElements(changed);
+      sendMissingFiles(elements, files);
+    },
+    [queueElements, sendMissingFiles],
+  );
+
+  const applyRemoteElements = useCallback((incoming: SceneElement[]) => {
+    if (incoming.length === 0) return;
+
+    const api = apiRef.current;
+    if (!api) {
+      pendingRemoteElementsRef.current.push(...incoming);
+      return;
+    }
+
+    const local = api.getSceneElementsIncludingDeleted();
+    const remote = incoming as unknown as RemoteExcalidrawElement[];
+    const next = reconcileElements(local, remote, api.getAppState());
+
+    // Record the winners so the echo from `updateScene` isn't re-broadcast.
+    const remoteById = new Map(remote.map((element) => [element.id, element]));
+    for (const element of next) {
+      const remoteElement = remoteById.get(element.id);
+      if (
+        remoteElement &&
+        elementSignature(element) === elementSignature(remoteElement)
+      ) {
+        syncedRef.current.set(element.id, elementSignature(remoteElement));
+      }
+    }
+
+    api.updateScene({
+      elements: next,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }, []);
+
+  const applyRemoteFiles = useCallback((incoming: SceneFile[]) => {
+    if (incoming.length === 0) return;
+
+    const api = apiRef.current;
+    if (!api) {
+      pendingRemoteFilesRef.current.push(...incoming);
+      return;
+    }
+
+    api.addFiles(
+      incoming.map(
+        (file) =>
+          ({
+            id: file.id,
+            mimeType: file.mimeType,
+            dataURL: file.dataURL,
+            created: file.created,
+            version: file.version,
+          }) as unknown as BinaryFileData,
+      ),
+    );
+  }, []);
+
+  const flushCollaborators = useCallback(() => {
+    collaboratorsFrameRef.current = null;
+
+    const api = apiRef.current;
+    if (!api) return;
+
+    const map = new Map<SocketId, Collaborator>();
+
+    for (const view of collaboratorsRef.current) {
+      const selectedElementIds: Record<string, true> = {};
+      for (const id of view.selectedElementIds) selectedElementIds[id] = true;
+
+      map.set(view.userId as SocketId, {
+        id: view.userId,
+        socketId: view.userId as SocketId,
+        username: view.name,
+        pointer: view.pointer
+          ? {
+              x: view.pointer.x,
+              y: view.pointer.y,
+              tool: "pointer",
+            }
+          : undefined,
+        button: view.button,
+        selectedElementIds,
+      });
+    }
+
+    api.updateScene({
+      collaborators: map,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }, []);
+
+  const setCollaborators = useCallback(
+    (collaborators: CollaboratorView[]) => {
+      collaboratorsRef.current = collaborators;
+
+      // Presence arrives faster than a screen refresh; coalesce per frame.
+      if (collaboratorsFrameRef.current !== null) return;
+      collaboratorsFrameRef.current = requestAnimationFrame(flushCollaborators);
+    },
+    [flushCollaborators],
+  );
+
+  const attachApi = useCallback(
+    (api: ExcalidrawImperativeAPI) => {
+      apiRef.current = api;
+
+      if (pendingRemoteFilesRef.current.length > 0) {
+        applyRemoteFiles(pendingRemoteFilesRef.current.splice(0));
+      }
+      if (pendingRemoteElementsRef.current.length > 0) {
+        applyRemoteElements(pendingRemoteElementsRef.current.splice(0));
+      }
+      if (collaboratorsRef.current.length > 0) {
+        setCollaborators(collaboratorsRef.current);
+      }
+    },
+    [applyRemoteElements, applyRemoteFiles, setCollaborators],
+  );
+
+  const handleChange = useCallback(
+    (
+      elements: readonly OrderedExcalidrawElement[],
+      appState: AppState,
+      files: BinaryFiles,
+    ) => {
+      if (appState.isLoading) return;
+
+      scanLocalChanges(elements, files);
+
+      // Selection changes also travel with presence.
+      const selectedIds = Object.keys(appState.selectedElementIds);
+      const selectionChanged =
+        selectedIds.length !== selectedIdsRef.current.length ||
+        selectedIds.some((id, index) => id !== selectedIdsRef.current[index]);
+
+      if (selectionChanged) {
+        selectedIdsRef.current = selectedIds;
+        transportRef.current.sendPresence({
+          pointer: lastPointerRef.current,
+          button: appState.cursorButton,
+          selectedElementIds: selectedIds,
+        });
+      }
+    },
+    [scanLocalChanges],
+  );
+
+  const handlePointerUpdate = useCallback(
+    (payload: {
+      pointer: { x: number; y: number; tool: "pointer" | "laser" };
+      button: "down" | "up";
+    }) => {
+      lastPointerRef.current = { x: payload.pointer.x, y: payload.pointer.y };
+      transportRef.current.sendPresence({
+        pointer: lastPointerRef.current,
+        button: payload.button,
+        selectedElementIds: selectedIdsRef.current,
+      });
+    },
+    [],
+  );
+
+  const handle = useMemo<StageHandle>(
+    () => ({
+      applyWelcome: ({ elements, files }) => {
+        // A (re)connect means our assumptions about the server's copy are void.
+        syncedRef.current.clear();
+
+        // Anything the server already has doesn't need re-uploading; anything
+        // it lost while we were offline gets sent again by scanLocalChanges.
+        sentFilesRef.current.clear();
+        for (const file of files) sentFilesRef.current.add(file.id);
+
+        applyRemoteFiles(files);
+        applyRemoteElements(elements);
+
+        const api = apiRef.current;
+        if (api) {
+          scanLocalChanges(
+            api.getSceneElementsIncludingDeleted(),
+            api.getFiles(),
+          );
+        }
+      },
+      applyRemoteElements,
+      applyRemoteFiles,
+      setCollaborators,
+    }),
+    [
+      applyRemoteElements,
+      applyRemoteFiles,
+      scanLocalChanges,
+      setCollaborators,
+    ],
+  );
+
+  useEffect(() => {
+    onReadyRef.current(handle);
+  }, [handle]);
+
+  useEffect(() => {
+    // Logs which canvas build is live. Importing this constant also pins the
+    // app to the fork at type-check time: the published npm package doesn't
+    // export it, so pointing the dependency back at npm fails to compile.
+    console.debug(`[qqdraw] canvas build: ${EXCALIDRAW_FORK}`);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (sendTimerRef.current !== null) {
+        window.clearTimeout(sendTimerRef.current);
+      }
+      if (collaboratorsFrameRef.current !== null) {
+        cancelAnimationFrame(collaboratorsFrameRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <div className="h-full w-full">
+      <Excalidraw
+        excalidrawAPI={attachApi}
+        isCollaborating
+        theme="light"
+        initialData={{
+          appState: {
+            viewBackgroundColor: "#fbfaf7",
+            currentItemStrokeColor: "#1b1917",
+          },
+        }}
+        onChange={handleChange}
+        onPointerUpdate={handlePointerUpdate}
+      />
+    </div>
+  );
+}
+
+export default ExcalidrawStage;
