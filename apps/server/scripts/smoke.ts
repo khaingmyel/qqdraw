@@ -496,13 +496,82 @@ async function main() {
       "the owner always sees their own board",
     );
 
-    // An invitation is a membership row. The emailed invite flow that creates
-    // it is still to come, so this test writes the row the way that flow would.
-    await sql`
-      insert into board_members (board_id, user_id)
-      values (${scopeId}, ${bobAccount.user.id})
-      on conflict do nothing
-    `;
+    // An invitation is a membership row, and the owner creates it by email. The
+    // invitee must have signed in once — a guest has no id to hold a row — so
+    // this is the whole manual flow until the emailed token lands.
+    const invited = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ email: "Bob@Smoke.test" }),
+    });
+    assert(invited.status === 201, `invite returned ${invited.status}`);
+    const invitedMember = (await invited.json()) as { userId: string };
+    assert(
+      invitedMember.userId === bobAccount.user.id,
+      "the invitation resolves the email to the right account",
+    );
+
+    const unknownInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ email: "nobody@smoke.test" }),
+    });
+    assert(
+      unknownInvite.status === 404,
+      `inviting an unknown email returned ${unknownInvite.status}`,
+    );
+
+    const selfInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ email: "alice@smoke.test" }),
+    });
+    assert(
+      selfInvite.status === 400,
+      `inviting the owner returned ${selfInvite.status}`,
+    );
+
+    // A member is not an owner: the list and the invitations stay the owner's.
+    const memberInvite = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: bobAccount.cookie,
+      },
+      body: JSON.stringify({ email: "carol@smoke.test" }),
+    });
+    assert(
+      memberInvite.status === 403,
+      `a member inviting someone returned ${memberInvite.status}`,
+    );
+
+    const memberList = await fetch(`${BASE}/api/boards/${scopeId}/members`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    assert(memberList.status === 200, "the owner reads the member list");
+    const memberRows = (await memberList.json()) as { userId: string }[];
+    assert(
+      memberRows.some((row) => row.userId === bobAccount.user.id),
+      "the invited account is in the member list",
+    );
+
+    const membersAsMember = await fetch(
+      `${BASE}/api/boards/${scopeId}/members`,
+      { headers: { cookie: bobAccount.cookie } },
+    );
+    assert(
+      membersAsMember.status === 403,
+      `a member reading the list returned ${membersAsMember.status}`,
+    );
     const visibleToMember = await fetch(`${BASE}/api/boards/${scopeId}`, {
       headers: { cookie: bobAccount.cookie },
     });
@@ -560,6 +629,24 @@ async function main() {
       "a member joins with their account id, not the claimed one",
     );
     memberSocket.close();
+
+    // Removing the row is the only way out of a private board, so it has to
+    // take effect immediately rather than at the next reconnect.
+    const removedMember = await fetch(
+      `${BASE}/api/boards/${scopeId}/members/${bobAccount.user.id}`,
+      { method: "DELETE", headers: { cookie: aliceAccount.cookie } },
+    );
+    assert(
+      removedMember.status === 200,
+      `removing a member returned ${removedMember.status}`,
+    );
+    const afterRemoval = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      headers: { cookie: bobAccount.cookie },
+    });
+    assert(
+      afterRemoval.status === 404,
+      `a removed member still saw the board (${afterRemoval.status})`,
+    );
 
     const listedWithVisibility = await fetch(`${BASE}/api/boards`, {
       headers: { cookie: aliceAccount.cookie },

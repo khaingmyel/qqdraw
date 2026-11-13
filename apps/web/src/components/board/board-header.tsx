@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
 import type { Identity } from "@/lib/identity";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { MembersPanel } from "./members-panel";
 import { PresenceBar } from "./presence-bar";
 
 /**
@@ -186,6 +187,9 @@ export function BoardHeader({
           onFollowUser={onFollowUser}
         />
 
+        {/* The member list is the access rule, so only the owner sees it. */}
+        {canManage ? <MembersPanel boardId={boardId} /> : null}
+
         {canManage ? (
           <button
             type="button"
@@ -213,13 +217,12 @@ export function BoardHeader({
         <button
           type="button"
           onClick={() => void copyShareLink()}
-          disabled={isPrivate}
           title={
             isPrivate
-              ? "This board is private — the link only opens for you and invited members"
+              ? "Copy the link — only you and the members you invited can open it"
               : "Copy a link anyone can open"
           }
-          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50 disabled:hover:bg-transparent"
+          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
           {shareState === "copied" ? "Copied" : "Share"}
         </button>

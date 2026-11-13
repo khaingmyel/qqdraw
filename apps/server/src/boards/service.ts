@@ -1,14 +1,21 @@
 import type {
   BoardListItem,
+  BoardMember,
   BoardMeta,
   BoardVisibility,
   SceneElement,
   SceneFile,
 } from "@qqdraw/shared";
 import { MAX_BOARD_TITLE_LENGTH } from "@qqdraw/shared";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.ts";
-import { boardFiles, boardMembers, boards, type BoardRow } from "../db/schema.ts";
+import {
+  boardFiles,
+  boardMembers,
+  boards,
+  users,
+  type BoardRow,
+} from "../db/schema.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -171,6 +178,89 @@ export async function boardAudience(id: string): Promise<Set<string>> {
   for (const member of members) audience.add(member.userId);
 
   return audience;
+}
+
+/**
+ * Invited members, newest last, with the account details the header shows.
+ *
+ * The owner is not in this list: they are on the board by right, not by row, so
+ * mixing the two would mean deleting the owner to remove a member.
+ */
+export async function listBoardMembers(
+  boardId: string,
+): Promise<BoardMember[]> {
+  if (!isUuid(boardId)) return [];
+
+  const rows = await db
+    .select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+      addedAt: boardMembers.createdAt,
+    })
+    .from(boardMembers)
+    .innerJoin(users, eq(users.id, boardMembers.userId))
+    .where(eq(boardMembers.boardId, boardId))
+    .orderBy(asc(boardMembers.createdAt));
+
+  return rows.map((row) => ({
+    userId: row.userId,
+    name: row.name,
+    email: row.email,
+    avatarUrl: row.avatarUrl,
+    addedAt: row.addedAt.toISOString(),
+  }));
+}
+
+/** One account, found by the email people know each other by. */
+export async function userByEmail(
+  email: string,
+): Promise<{ id: string; name: string; email: string; avatarUrl: string | null } | null> {
+  const normalized = email.trim().toLowerCase();
+  if (normalized.length === 0) return null;
+
+  const [row] = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(users)
+    .where(eq(users.email, normalized));
+
+  return row ?? null;
+}
+
+/** Idempotent: inviting someone twice is not an error. */
+export async function addBoardMember(
+  boardId: string,
+  userId: string,
+): Promise<void> {
+  await db
+    .insert(boardMembers)
+    .values({ boardId, userId })
+    .onConflictDoNothing();
+}
+
+export async function removeBoardMember(
+  boardId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!isUuid(boardId) || !isUuid(userId)) return false;
+
+  const rows = await db
+    .delete(boardMembers)
+    .where(
+      and(
+        eq(boardMembers.boardId, boardId),
+        eq(boardMembers.userId, userId),
+      ),
+    )
+    .returning({ userId: boardMembers.userId });
+
+  return rows.length > 0;
 }
 
 type BoardPatch = {
