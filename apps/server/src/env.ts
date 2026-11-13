@@ -51,6 +51,26 @@ const allowedOrigins = (
 const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
 
+/**
+ * The agent's judgement endpoint.
+ *
+ * The full path, not the host root, so it can point at a proxy or a local stub.
+ * Deliberately not `TYPESAFE_BASE_URL`: the SDK reads that name for the root and
+ * appends `/v1/systemone` itself, and one variable meaning two things is how a
+ * request ends up at `/v1/systemone/v1/systemone`. Trailing slashes are dropped
+ * so an inherited `.../systemone/` cannot produce a doubled path.
+ */
+const typesafeSystemOneUrl = (
+  process.env.TYPESAFE_SYSTEM_ONE_URL?.trim() ||
+  "https://api.typesafe.ai/v1/systemone"
+).replace(/\/+$/, "");
+
+try {
+  new URL(typesafeSystemOneUrl);
+} catch {
+  throw new Error(`Invalid TYPESAFE_SYSTEM_ONE_URL: ${typesafeSystemOneUrl}`);
+}
+
 export const env = {
   port,
   databaseUrl:
@@ -88,6 +108,17 @@ export const env = {
   mailFrom: process.env.MAIL_FROM?.trim() ?? "qqdraw <no-reply@qqdraw.local>",
   resendApiKey: process.env.RESEND_API_KEY?.trim() ?? "",
   mailEnabled: (process.env.RESEND_API_KEY?.trim() ?? "") !== "",
+
+  /**
+   * The agent's judgement layer (TypeSafe). Without a key there is no model to
+   * ask, so the agent is unavailable rather than silently guessing. The model is
+   * pinned by `TYPESAFE_MODEL` once its thresholds have been tuned against real
+   * boards, because an alias moves and its answers move with it.
+   */
+  typesafeApiKey: process.env.TYPESAFE_API_KEY?.trim() ?? "",
+  typesafeModel: process.env.TYPESAFE_MODEL?.trim() || "jev-latest",
+  typesafeSystemOneUrl,
+  typesafeEnabled: (process.env.TYPESAFE_API_KEY?.trim() ?? "") !== "",
 
   /**
    * Google sign-in (Phase 1). `googleEnabled` is what every surface branches on:
