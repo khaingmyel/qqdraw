@@ -147,6 +147,14 @@ native cursor, selection box and name label. Each collaborator carries the
 `background`/`stroke` pair from `presenceColorForId`, so a person's cursor is the
 same colour as their chip in the header. No custom cursor maths.
 
+The armed tool travels in the same message (`pointer.tool`), and the cursor is
+drawn as that tool: arrow for selection, I-beam for text, a marker for freedraw,
+the shape they are about to draw otherwise. It is a separate send because the
+tool changes without the pointer moving — press `R` and everyone's view of your
+cursor changes. Unknown tools fall back to the arrow, so a peer on an older build
+is never a broken cursor. The glyphs are the fork's (`qqdraw/cursors.ts`, see
+[`design-system.md`](./docs/design-system.md) §6).
+
 Presence is **keyed by connection, not by user**: the map the server keeps, the
 snapshot in `welcome` and the collaborator map handed to Excalidraw all use the
 WebSocket id (Excalidraw's `SocketId`), with the user id carried alongside.
@@ -201,7 +209,8 @@ Measured in a real browser at the real cadence (40 ms / 24 px per packet):
 Chromium tabs against a running board and asserts distinct identities, presence
 in the header, pixels actually painted on the interactive canvas, that the
 cursor and a dragged element move in small per-frame steps rather than jumping
-between packets, and that the watcher re-broadcasts nothing.
+between packets, that picking a tool in one tab reaches the other, and that the
+watcher re-broadcasts nothing.
 
 **Images.** Binary files are sent once per file id, stored in `board_files`, and
 replayed to late joiners in the welcome payload. Reconnects re-send only files

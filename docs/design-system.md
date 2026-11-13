@@ -214,6 +214,30 @@ Rules:
   the same colour in both modes. The palette itself is authored for light; do
   not add a second, dark palette.
 
+### The cursor carries the tool
+
+A remote cursor is drawn as the tool its owner is holding — arrow for selection,
+I-beam for text, a marker for freedraw, the shape they are about to draw
+otherwise. Upstream always draws the arrow; the glyph set is ours
+(`vendor/excalidraw/packages/excalidraw/qqdraw/cursors.ts`).
+
+Why it is worth the divergence: on a board with four people, "where is everyone"
+is answered by the name label, but "what is everyone doing" is answered by the
+tool. Someone holding the text tool is about to write, not point at your work.
+
+Rules:
+
+- **One colour**, the user's `background`; the glyph is a stroke over a white
+  halo, exactly like upstream's arrow, so it survives any canvas beneath it.
+- **Same grid as the icons** (24px, round caps), but simplified: a faithful copy
+  of a 24px toolbar icon is a smudge at 13px. Icons are for a 24px button; a
+  cursor is for a moving hand.
+- **Selection is the arrow.** It is the resting state, and the arrow is what
+  says "pointer", so it stays.
+- **Unknown tool, arrow.** A peer running an older build sends no tool at all;
+  a newer one may send a tool this build cannot draw. Both degrade to the arrow
+  rather than to nothing.
+
 ---
 
 ## 7. Implementation map
@@ -268,9 +292,10 @@ mapped onto them in `qqdraw/theme.scss`:
 | floating bar   | `.App-toolbar` (glass, 8px, `shadowFloating`)                                  |
 
 Icons live in `qqdraw/icons.tsx` on a 24px grid, stroke-only, 1.6 weight, round
-caps — the same restraint as the rest of the system. The fork's own rule is that
-`theme.scss` must stay the last CSS import in `index.tsx` (see
-[`fork.md`](./fork.md)).
+caps — the same restraint as the rest of the system. Remote cursor glyphs live in
+`qqdraw/cursors.ts`, authored on the same grid and derived from the same shapes.
+The fork's own rule is that `theme.scss` must stay the last CSS import in
+`index.tsx` (see [`fork.md`](./fork.md)).
 
 ---
 

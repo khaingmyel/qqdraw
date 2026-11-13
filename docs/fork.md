@@ -147,6 +147,7 @@ merges stay mechanical.
 | File         | Role                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `icons.tsx`  | Toolbar icon set: 24px grid, stroke-only, 1.6 weight, round caps. Imported by `shapes.tsx`, `components/Actions.tsx`, `components/LaserPointerButton.tsx`.         |
+| `cursors.ts` | Remote cursor glyphs: one per tool, same 24px grid, drawn into a 13px box. Called from `renderRemoteCursors` in `clients.ts`; falls back to upstream's arrow.      |
 | `theme.scss` | Achromatic design tokens mapped onto Excalidraw's CSS variables, glass 8px toolbar, 4px controls, dark (Carbon Dark) variants. Imported **last** from `index.tsx`. |
 | `logo.tsx`   | Welcome-screen mark and wordmark, replacing upstream's logo.                                                                                                       |
 
@@ -170,6 +171,13 @@ it, and only falls back to upstream's socket-id hash otherwise. That is what
 keeps a remote cursor the same colour as its presence chip; see
 [`design-system.md`](./design-system.md) §6 for the palette and
 [`FORK.md`](../vendor/excalidraw/FORK.md) for the divergence log.
+
+`CollaboratorPointer.tool` is widened to `CollaboratorPointerTool` (upstream's
+`"pointer" | "laser"` plus the tool types the editor reports) so a remote cursor
+can wear its owner's tool. Upstream never sends anything but `"pointer"` or
+`"laser"`, so a host that does not opt in behaves exactly as before. The host
+side is `excalidraw-stage.tsx`, which forwards `appState.activeTool.type` with
+presence and re-sends when the tool changes without the pointer moving.
 
 To change the palette, edit the tokens at the top of `theme.scss` and the
 matching `--ds-*` values in `apps/web/src/app/globals.css`. To add a tool icon,

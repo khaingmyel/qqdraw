@@ -12,7 +12,40 @@ export type Peer = {
   joinedAt: number;
 };
 
-export type PointerPosition = { x: number; y: number };
+/**
+ * Tools a peer can hold. Mirrors the tool types the canvas reports, plus
+ * `selection` for the default state where no tool is armed.
+ *
+ * It travels with presence so a remote cursor can wear the tool its owner is
+ * holding — the cheapest way to read intent from someone else's pointer without
+ * a cursor chat. Anything outside this list is treated as plain pointing, which
+ * is also what a client that predates the field gets.
+ */
+export const POINTER_TOOLS = [
+  "selection",
+  "hand",
+  "rectangle",
+  "diamond",
+  "ellipse",
+  "arrow",
+  "line",
+  "freedraw",
+  "text",
+  "image",
+  "eraser",
+  "frame",
+  "embeddable",
+  "laser",
+] as const;
+
+export type PointerTool = (typeof POINTER_TOOLS)[number];
+
+export type PointerPosition = {
+  x: number;
+  y: number;
+  /** Absent means "not saying", which renders as a plain pointer. */
+  tool?: PointerTool;
+};
 
 export type PresenceState = {
   pointer: PointerPosition | null;
@@ -132,13 +165,23 @@ function parseSceneFile(value: unknown): SceneFile | null {
   };
 }
 
+function parsePointerTool(value: unknown): PointerTool | undefined {
+  return typeof value === "string" &&
+    (POINTER_TOOLS as readonly string[]).includes(value)
+    ? (value as PointerTool)
+    : undefined;
+}
+
 function parsePresence(value: Record<string, unknown>): PresenceState {
-  const pointer = isRecord(value.pointer)
-    ? {
-        x: isFiniteNumber(value.pointer.x) ? value.pointer.x : 0,
-        y: isFiniteNumber(value.pointer.y) ? value.pointer.y : 0,
-      }
-    : null;
+  let pointer: PresenceState["pointer"] = null;
+  if (isRecord(value.pointer)) {
+    const tool = parsePointerTool(value.pointer.tool);
+    pointer = {
+      x: isFiniteNumber(value.pointer.x) ? value.pointer.x : 0,
+      y: isFiniteNumber(value.pointer.y) ? value.pointer.y : 0,
+      ...(tool ? { tool } : {}),
+    };
+  }
 
   const selectedElementIds = Array.isArray(value.selectedElementIds)
     ? value.selectedElementIds

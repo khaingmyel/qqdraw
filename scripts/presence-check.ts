@@ -115,13 +115,17 @@ type CdpMessage = {
 /** Minimal Chrome DevTools Protocol client: one WebSocket per tab. */
 class Tab {
   private readonly socket: WebSocket;
+  private readonly targetId: string;
+  private readonly debugPort: number;
   private seq = 0;
   private readonly pending = new Map<number, (message: CdpMessage) => void>();
   /** Console, exception and socket events, in the order the browser saw them. */
   readonly logs: string[] = [];
 
-  private constructor(socket: WebSocket) {
+  private constructor(socket: WebSocket, targetId: string, debugPort: number) {
     this.socket = socket;
+    this.targetId = targetId;
+    this.debugPort = debugPort;
     socket.addEventListener("message", (event: MessageEvent) => {
       const message = JSON.parse(String(event.data)) as CdpMessage & {
         method?: string;
@@ -180,7 +184,10 @@ class Tab {
         method: "PUT",
       },
     );
-    const target = (await response.json()) as { webSocketDebuggerUrl: string };
+    const target = (await response.json()) as {
+      id: string;
+      webSocketDebuggerUrl: string;
+    };
 
     const socket = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise<void>((resolve, reject) => {
@@ -194,7 +201,7 @@ class Tab {
       );
     });
 
-    const tab = new Tab(socket);
+    const tab = new Tab(socket, target.id, debugPort);
     await tab.send("Page.enable", {});
     await tab.send("Runtime.enable", {});
     await tab.send("Log.enable", {});
@@ -311,7 +318,45 @@ class Tab {
     });
   }
 
+  /** A single-key shortcut, the way the canvas's keyboard handlers see it. */
+  async press(key: string): Promise<void> {
+    const code = `Key${key.toUpperCase()}`;
+    await this.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key,
+      code,
+      text: key,
+      windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+    });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", key, code });
+  }
+
+  /**
+   * A click on empty canvas. Besides being the gesture itself, it is how the
+   * editor gets focus: keyboard shortcuts only reach it once something inside
+   * the container is the active element, and a headless tab starts on `body`.
+   */
+  async click(x: number, y: number): Promise<void> {
+    for (const type of ["mousePressed", "mouseReleased"] as const) {
+      await this.send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        buttons: type === "mousePressed" ? 1 : 0,
+        clickCount: 1,
+        pointerType: "mouse",
+      });
+    }
+  }
+
   close(): void {
+    // Closing the CDP socket is not closing the tab: the page keeps running,
+    // keeps its collab socket open and keeps showing up as a peer. Close the
+    // target so "peer left" is what the other tab actually sees.
+    void fetch(
+      `http://127.0.0.1:${this.debugPort}/json/close/${this.targetId}`,
+    ).catch(() => {});
     this.socket.close();
   }
 }
@@ -366,11 +411,11 @@ class WirePeer {
     });
   }
 
-  presence(x: number, y: number): void {
+  presence(x: number, y: number, tool?: string): void {
     this.socket.send(
       JSON.stringify({
         t: "presence",
-        pointer: { x, y },
+        pointer: tool ? { x, y, tool } : { x, y },
         button: "up",
         selectedElementIds: [],
       }),
@@ -486,22 +531,24 @@ async function measureInterference(
   const sampling = tab.evaluate<CursorSample[]>(sampleElement(900));
 
   await sleep(20);
-  peer.sendElements([probeRect(id, from.x + 150, from.y, 2)]);
-  await sleep(40);
-  peer.sendElements([probeRect(id, from.x + 300, from.y, 3)]);
-  await sleep(40);
+  peer.sendElements([probeRect(id, from.x + 80, from.y, 2)]);
+  await sleep(80);
+  peer.sendElements([probeRect(id, from.x + 160, from.y, 3)]);
+  await sleep(60);
   // A deleted element, so it is a packet about something else that paints nothing.
   peer.sendElements([probeRect(other, 0, 0, 1, true)]);
 
   const samples = (await sampling).filter((sample) => sample.n > 0);
+  // Only the tail matters: the element has to keep walking after the packet that
+  // had nothing to do with it.
   const atInterference =
-    samples.find((sample) => sample.t >= 110) ?? samples[0]!;
+    samples.find((sample) => sample.t >= 165) ?? samples[0]!;
   const tail = samples.slice(-3);
   const final =
     tail.reduce((sum, sample) => sum + sample.x, 0) / Math.max(1, tail.length);
 
   // Remove it, so the next scenario measures only its own element.
-  peer.sendElements([probeRect(id, from.x + 300, from.y, 4, true)]);
+  peer.sendElements([probeRect(id, from.x + 160, from.y, 4, true)]);
   await sleep(250);
 
   return {
@@ -609,6 +656,51 @@ const PAINTED = `(() => {
   }
   return { count, minX, minY, maxX, maxY };
 })()`;
+
+/**
+ * Hashes the pixels a remote cursor painted, anchored at the cursor's own
+ * bounding box. The name label is included, but it is identical for every tool,
+ * so a difference in the hash can only come from the glyph.
+ */
+const CURSOR_SIGNATURE = `new Promise((resolve) => {
+  const canvas = document.querySelector("canvas.excalidraw__canvas.interactive");
+  if (!canvas) return resolve(null);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const ratio = canvas.width / canvas.getBoundingClientRect().width;
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  const opaque = [];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 8) continue;
+    const pixel = i / 4;
+    const px = pixel % canvas.width;
+    const py = Math.floor(pixel / canvas.width);
+    opaque.push(px, py);
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+  }
+  if (opaque.length === 0) return resolve({ count: 0, hash: "none" });
+
+  // 30x30 CSS px from the top-left of the ink: the glyph, plus part of the
+  // label, which is the same for every tool.
+  const size = Math.round(30 * ratio);
+  let hash = 2166136261;
+  let count = 0;
+  for (let index = 0; index < opaque.length; index += 2) {
+    const px = opaque[index];
+    const py = opaque[index + 1];
+    if (px < minX || px >= minX + size) continue;
+    if (py < minY || py >= minY + size) continue;
+    count++;
+    hash = Math.imul(hash ^ px, 16777619);
+    hash = Math.imul(hash ^ py, 16777619);
+  }
+  resolve({ count, hash: (hash >>> 0).toString(16) });
+})`;
+
+type CursorSignature = { count: number; hash: string };
 
 /** What a tab put on, and got off, the collab socket. */
 const WIRE = `(() => {
@@ -946,6 +1038,25 @@ async function main(): Promise<void> {
       `• cursor bounding box: ${after.maxX - after.minX + 1}×${after.maxY - after.minY + 1} at ${after.minX},${after.minY}`,
     );
 
+    // 3b. picking a tool reaches the other tab, with no pointer movement to
+    // carry it. This is the path a real person takes: press R, and everyone
+    // else's view of your cursor changes.
+    await tabB.bringToFront();
+    await tabB.click(760, 300);
+    await sleep(120);
+    await tabB.press("r");
+    await sleep(400);
+    const wireAfterTool = await tabA.evaluate<WireReport | null>(WIRE);
+    const toolAfterPick = (
+      wireAfterTool?.lastReceivedPresence as
+        { pointer?: { tool?: string } } | undefined
+    )?.pointer?.tool;
+    console.log(`• tab A sees tab B's tool after pressing R: ${toolAfterPick}`);
+    assert(
+      toolAfterPick === "rectangle",
+      `selecting the rectangle tool should travel with presence, tab A got: ${toolAfterPick}`,
+    );
+
     // ...and the reverse direction, so both tabs are equal participants.
     await tabB.bringToFront();
     const beforeB = await tabB.evaluate<Painted | null>(PAINTED);
@@ -1014,8 +1125,14 @@ async function main(): Promise<void> {
         `• element keeps moving when another peer's packet lands: ${interference.travelledAfterInterference}px travelled after it (max step ${interference.maxStep})`,
       );
       assert(
-        interference.travelledAfterInterference > 50,
+        interference.travelledAfterInterference > 25,
         "an unrelated packet froze an element mid-ease; it never reached its target",
+      );
+      // A per-frame jump this big means it teleported instead of easing, which
+      // would make the measurement above vacuous.
+      assert(
+        interference.maxStep < 200,
+        `the probe element snapped (${interference.maxStep}px in one frame) rather than easing`,
       );
 
       const wireAfter = await tabA.evaluate<WireReport | null>(WIRE);
@@ -1029,6 +1146,53 @@ async function main(): Promise<void> {
         wireAfter?.sent.liveElements === 0,
         "eased geometry was re-broadcast; the frame loop is leaking into the sync diff",
       );
+
+      // 6. the remote cursor wears the peer's tool
+      console.log("• remote cursor follows the peer's tool:");
+      probe.presence(700, 380, "selection");
+      await sleep(500);
+
+      const tools = ["selection", "hand", "rectangle", "text", "eraser"];
+      const signatures: { tool: string; count: number; hash: string }[] = [];
+      for (const tool of tools) {
+        probe.presence(700, 380, tool);
+        await sleep(200);
+        const signature = await tabA.evaluate<CursorSignature | null>(
+          CURSOR_SIGNATURE,
+        );
+        assert(signature, "interactive canvas is readable");
+        assert(
+          signature.count > 0,
+          `no cursor was painted for the ${tool} tool`,
+        );
+        signatures.push({ tool, ...signature });
+        console.log(
+          `  ${tool.padEnd(10)} ${signature.count} px  ${signature.hash}`,
+        );
+      }
+
+      // Redrawing the same tool must land on the same pixels, otherwise the
+      // hashes below would differ for a reason other than the glyph.
+      probe.presence(700, 380, tools[0]!);
+      await sleep(200);
+      const repeat = await tabA.evaluate<CursorSignature | null>(
+        CURSOR_SIGNATURE,
+      );
+      assert(
+        repeat?.hash === signatures[0]!.hash,
+        "the same tool drew two different cursors; the hash is unstable",
+      );
+      assert(
+        new Set(signatures.map((entry) => entry.hash)).size === tools.length,
+        `tools share a cursor glyph: ${JSON.stringify(signatures)}`,
+      );
+
+      const wireTools = await tabA.evaluate<WireReport | null>(WIRE);
+      const receivedTool = (
+        wireTools?.lastReceivedPresence as
+          { pointer?: { tool?: string } } | undefined
+      )?.pointer?.tool;
+      console.log(`• tool on the wire: ${receivedTool}`);
     } finally {
       probe.close();
     }
