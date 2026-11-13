@@ -45,8 +45,8 @@ Two modes, one name set. Values are the single source of truth; they live in
 | `textPrimary`   | `#111111`               | `#F4F4F6`            | Titles, values, primary ink                |
 | `textSecondary` | `#63635E`               | `#9A9AA1`            | Labels, secondary copy                     |
 | `textMuted`     | `#94948E`               | `#636369`            | Metadata, placeholders, keybindings        |
-| `gridDot`       | `#D6D6D1`               | `#28282C`            | 24px dot grid                              |
-| `gridLine`      | `#EAEAE6`               | `#19191C`            | 24px line grid                             |
+| `gridDot`       | `#D6D6D1`               | `#28282C`            | Canvas dot lattice                         |
+| `gridLine`      | `#EAEAE6`               | `#19191C`            | Canvas rule lattice                        |
 
 Shadows:
 
@@ -103,16 +103,16 @@ Rules:
 
 ## 4. Shape, space and motion
 
-| Token          | Value | Applies to                                  |
-| -------------- | ----- | ------------------------------------------- |
-| Card radius    | 2px   | Canvas artifacts, swatches, thumbnails      |
-| Control radius | 4px   | Buttons, inputs, scrub fields, kbd          |
-| Segment radius | 5px   | Segmented control track (3px inner pill)    |
-| Panel radius   | 8px   | Floating toolbar, popovers, toasts          |
-| Hairline       | 1px   | All structural borders                      |
-| Spatial grid   | 8px   | Drag/resize snapping; 24px visible dot grid |
-| Control height | 28px  | Toolbar buttons, compact inputs             |
-| Bar height     | 40px  | Top bar / board header                      |
+| Token          | Value | Applies to                                                                                |
+| -------------- | ----- | ----------------------------------------------------------------------------------------- |
+| Card radius    | 2px   | Canvas artifacts, swatches, thumbnails                                                    |
+| Control radius | 4px   | Buttons, inputs, scrub fields, kbd                                                        |
+| Segment radius | 5px   | Segmented control track (3px inner pill)                                                  |
+| Panel radius   | 8px   | Floating toolbar, popovers, toasts                                                        |
+| Hairline       | 1px   | All structural borders                                                                    |
+| Spatial grid   | 8px   | Drag/resize snapping; visible canvas lattice follows the canvas `gridSize` (20px default) |
+| Control height | 28px  | Toolbar buttons, compact inputs                                                           |
+| Bar height     | 40px  | Top bar / board header                                                                    |
 
 Motion: 120–150ms, `ease`, and only `background-color`, `opacity`, `transform`,
 `box-shadow`. Nothing that triggers layout, no spring, no bounce.
@@ -320,6 +320,12 @@ mapped onto them in `qqdraw/theme.scss`:
 | control radius | `--border-radius-lg` / `--qq-radius-tool`                                      |
 | floating bar   | `.App-toolbar` (glass, 8px, `shadowFloating`)                                  |
 
+Two tokens are consumed by the canvas _renderer_ rather than by CSS, because the
+background is painted into the canvas: `gridLine` and `gridDot` are the
+`CANVAS_GRID` constants in `qqdraw/canvas-grid.ts`, used by
+`renderer/staticScene.ts`. Only light values exist there; Carbon Dark is a CSS
+inversion of the whole canvas, so the lattice inverts with the paper.
+
 Icons live in `qqdraw/icons.tsx` on a 24px grid, stroke-only, 1.6 weight, round
 caps — the same restraint as the rest of the system. Remote cursor glyphs live in
 `qqdraw/cursors.ts`, authored on the same grid and derived from the same shapes.
@@ -334,16 +340,17 @@ The reference shell above is the vocabulary; qqdraw applies it to the surfaces i
 actually has. Nothing here re-implements the canvas — Excalidraw owns that — so
 the mapping is explicit:
 
-| System element               | qqdraw surface                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------ |
-| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.              |
-| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.       |
-| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                    |
-| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill. |
-| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                 |
-| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).            |
-| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                 |
-| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                              |
+| System element               | qqdraw surface                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| 40px top bar                 | Gallery header (`apps/web/src/app/page.tsx`): breadcrumb, theme toggle.                  |
+| 40px board bar               | `board-header.tsx`: back, editable title, mono status, presence, share, theme.           |
+| Segmented / compact controls | Buttons and toggles at 28px height, 4px radius, hairline borders.                        |
+| Canvas background picker     | Fork menu control (`qqdraw/CanvasGridSwatch.tsx`): 5px track, 3px inner pill, 28px tall. |
+| Floating toolbar             | The fork's tool island: glass, 8px radius, `shadowFloating`, active tool = ink pill.     |
+| Inspector column             | Excalidraw's properties panel, restyled through the token map in §7.                     |
+| Canvas cards                 | Excalidraw elements. Selection outline and handles use `selection` (ink).                |
+| Board list cards             | `board-grid.tsx`: 2px radius, hairline, `shadowCard`, mono metadata.                     |
+| Collaborator chips           | `presence-bar.tsx` — the one sanctioned colour, see §6.                                  |
 
 Things the reference mockup has that qqdraw deliberately does **not** rebuild:
 its own canvas engine, its own layer list, and its own zoom HUD. Excalidraw

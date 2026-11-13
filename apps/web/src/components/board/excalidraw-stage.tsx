@@ -37,6 +37,11 @@ import {
 import { ScrollMotion } from "@/lib/collab/viewport-motion";
 import { readStoredLibrary, writeStoredLibrary } from "@/lib/library-storage";
 import {
+  readStoredCanvasGrid,
+  writeStoredCanvasGrid,
+  type StoredCanvasGrid,
+} from "@/lib/canvas-grid";
+import {
   unionBox,
   type BoardBox,
   type BoardOverview,
@@ -165,6 +170,8 @@ export function ExcalidrawStage({
   const overviewFrameRef = useRef<number | null>(null);
   const overviewTimerRef = useRef<number | null>(null);
   const loggedCursorsRef = useRef("");
+  /** Last grid preference this tab has seen, so writes happen only on change. */
+  const gridPrefRef = useRef<StoredCanvasGrid | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIdsRef = useRef<string[]>([]);
   /** Mirrored so a presence send always describes the whole pointer. */
@@ -905,6 +912,23 @@ export function ExcalidrawStage({
       // Local edits and zoom keep the minimap honest. Remote edits go through
       // `applyRemoteElements`, which does not fire `onChange`.
       scheduleOverview();
+
+      // The grid is a per-browser preference. `onChange` is the one place that
+      // sees both the menu control and the Ctrl+' shortcut, so it is where the
+      // choice gets written back; the first call only adopts the current state.
+      const grid: StoredCanvasGrid = {
+        enabled: appState.gridModeEnabled,
+        style: appState.gridStyle ?? "lines",
+      };
+      const previousGrid = gridPrefRef.current;
+      gridPrefRef.current = grid;
+      if (
+        previousGrid &&
+        (previousGrid.enabled !== grid.enabled ||
+          previousGrid.style !== grid.style)
+      ) {
+        writeStoredCanvasGrid(grid);
+      }
     },
     [scanLocalChanges, sendPresenceNow, scheduleOverview],
   );
@@ -1056,18 +1080,23 @@ export function ExcalidrawStage({
     };
   }, [clearPendingFlush]);
 
-  const initialData = useMemo(
-    () => ({
+  const initialData = useMemo(() => {
+    // Read at mount only: the canvas owns these from then on, and the preference
+    // is a property of this browser, not of the board.
+    const grid = readStoredCanvasGrid();
+
+    return {
       appState: {
         viewBackgroundColor: sceneBackground,
         currentItemStrokeColor: SCENE_INK,
+        gridModeEnabled: grid.enabled,
+        gridStyle: grid.style,
       },
       // Only read when the canvas mounts, so an import sticks across reloads
       // without the board ever knowing about it.
       libraryItems: readStoredLibrary(),
-    }),
-    [sceneBackground],
-  );
+    };
+  }, [sceneBackground]);
 
   return (
     <div className="h-full w-full">
