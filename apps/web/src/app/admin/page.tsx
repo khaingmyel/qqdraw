@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminSignInSkeleton } from "@/components/admin/admin-skeletons";
 import { AdminSignIn } from "@/components/admin/admin-sign-in";
 import { currentAdmin } from "@/lib/admin-session";
 
@@ -29,7 +30,7 @@ export default function AdminPage() {
     <div className="grid-surface min-h-dvh bg-canvas">
       <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-5 pb-10 sm:px-8">
         <AdminHeader />
-        <Suspense fallback={<div className="flex-1 pt-14" aria-hidden="true" />}>
+        <Suspense fallback={<AdminSignInSkeleton />}>
           <AdminGate />
         </Suspense>
       </div>

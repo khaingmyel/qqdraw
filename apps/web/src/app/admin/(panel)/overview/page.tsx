@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeading } from "@/components/admin/page-heading";
+import { OverviewSkeleton } from "@/components/admin/admin-skeletons";
 import { StatsStrip } from "@/components/admin/stats-strip";
 import { cachedAdminStats } from "@/lib/admin-data";
 import { formatRelativeTime } from "@/lib/format";
@@ -123,18 +124,6 @@ async function OverviewData() {
         <RecentBoards items={boards.items} />
       </div>
     </>
-  );
-}
-
-function OverviewSkeleton() {
-  return (
-    <div aria-hidden="true">
-      <div className="mt-8 h-[104px] rounded-card border border-line bg-surface" />
-      <div className="mt-10 grid gap-8 lg:grid-cols-2">
-        <div className="h-44 rounded-card border border-line bg-surface" />
-        <div className="h-44 rounded-card border border-line bg-surface" />
-      </div>
-    </div>
   );
 }
 

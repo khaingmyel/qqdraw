@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { ListSkeleton } from "@/components/admin/list-skeleton";
+import { SettingsSkeleton } from "@/components/admin/admin-skeletons";
 import { PageHeading } from "@/components/admin/page-heading";
 import { SettingsPanel } from "@/components/admin/settings-panel";
 import { serverApi } from "@/lib/server-api";
@@ -23,7 +23,7 @@ export default function SettingsPage() {
         title="Settings"
         description="Platform-wide switches. Every change is stored in Postgres and applied to the next request — the sidebar, the board and the realtime handler all read the same rows."
       />
-      <Suspense fallback={<ListSkeleton />}>
+      <Suspense fallback={<SettingsSkeleton />}>
         <SettingsData />
       </Suspense>
     </div>

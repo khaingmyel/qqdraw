@@ -3,8 +3,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AccountMenu } from "@/components/auth/account-menu";
 import { AuthWall } from "@/components/auth/auth-wall";
-import { BoardGrid } from "@/components/gallery/board-grid";
+import { BoardGrid, BoardGridSkeleton } from "@/components/gallery/board-grid";
 import { CreateBoardForm } from "@/components/gallery/create-board-form";
+import { Skeleton } from "@/components/skeleton";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { currentSession } from "@/lib/session";
 import { serverApi } from "@/lib/server-api";
@@ -78,10 +79,35 @@ function Intro({ title, body }: { title: string; body: string }) {
 
 function WorkspaceSkeleton() {
   return (
-    <section className="max-w-xl pt-12" aria-hidden="true">
-      <div className="h-7 w-40 rounded-card bg-surface-active" />
-      <div className="mt-3 h-4 w-64 rounded-card bg-surface-subtle" />
-    </section>
+    <>
+      <p className="sr-only" role="status">
+        Loading your boards
+      </p>
+
+      <div aria-hidden="true">
+        <section className="max-w-xl pt-12">
+          <Skeleton className="h-7 w-40 rounded-card" />
+          <div className="mt-3 space-y-1.5">
+            <Skeleton className="h-4 w-full rounded-card" />
+            <Skeleton className="h-4 w-5/6 rounded-card" />
+          </div>
+        </section>
+
+        <div className="mt-8 flex flex-col gap-1.5 rounded-control border border-line bg-surface p-1.5 shadow-card sm:flex-row sm:items-center">
+          <Skeleton className="h-8 min-w-0 flex-1 rounded-control" />
+          <Skeleton className="h-8 w-24 rounded-control" />
+        </div>
+
+        <section className="mt-12">
+          <div className="mb-4 flex items-baseline justify-between border-b border-line pb-2">
+            <Skeleton className="h-2.5 w-16 rounded-card" />
+            <Skeleton className="h-2.5 w-16 rounded-card" />
+          </div>
+
+          <BoardGridSkeleton />
+        </section>
+      </div>
+    </>
   );
 }
 

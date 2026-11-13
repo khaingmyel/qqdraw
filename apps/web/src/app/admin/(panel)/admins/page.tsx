@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminsTable } from "@/components/admin/admins-table";
-import { ListSkeleton } from "@/components/admin/list-skeleton";
+import { AdminsSkeleton } from "@/components/admin/admin-skeletons";
 import { PageHeading } from "@/components/admin/page-heading";
 import { currentAdmin } from "@/lib/admin-session";
 import { type AdminSearchParams, single } from "@/lib/admin-params";
@@ -51,7 +51,7 @@ export default function AdminsPage({
         title="Administrators"
         description="Who may open this dashboard. Administrator sessions are separate from board accounts, and the last administrator can never be removed."
       />
-      <Suspense fallback={<ListSkeleton />}>
+      <Suspense fallback={<AdminsSkeleton />}>
         <AdminsData searchParams={searchParams} />
       </Suspense>
     </div>
