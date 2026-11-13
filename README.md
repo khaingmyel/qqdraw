@@ -95,6 +95,14 @@ Both are CSS driven by one custom property, `--p`, which
 render per frame. `--p` defaults to `1`, so without JavaScript — and under
 `prefers-reduced-motion` — the page is complete and still, with no Lenis at all.
 
+Everything else is [Motion](https://motion.dev), through
+`components/landing/reveal.tsx`: the hero board assembles on load (cards land,
+the selection is made, then the cursors arrive and keep drifting while the board
+is on screen), headline lines slide out of their clip, section rules draw in,
+and copy rises into place once as it enters the viewport. `MotionConfig
+reducedMotion="user"` drops the transforms, and a `<noscript>` style forces every
+`[data-reveal]` element visible when JavaScript never runs.
+
 `bun run landing:check` drives it in Chromium: no sideways scroll at 1440, 1024,
 768 and 390; the board's cards stay inside their frame; the hero fits the first
 screen; Lenis attaches and detaches across a client-side navigation; both scenes
