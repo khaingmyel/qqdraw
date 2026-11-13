@@ -12,7 +12,11 @@
  * `--ui-font`; pointing it here means Inter wins without patching the fork and
  * the editor's text tool matches the rest of the product.
  */
-.excalidraw {
+/* Listed with `.theme--dark` too: the fork maps its tokens at that specificity
+   (upstream's dark block outranks a plain `.excalidraw`), so a bare selector
+   here would win in Paper Light and lose in Carbon Dark. */
+.excalidraw,
+.excalidraw.theme--dark {
   --ui-font: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -527,4 +531,471 @@
   outline: 2px solid color-mix(in srgb, var(--ds-selection) 35%, transparent);
   outline-offset: 2px;
   box-shadow: none;
+}
+
+/* ==========================================================================
+ * Inspector, finishing
+ *
+ * Two upstream leftovers the panel rules above expose:
+ *
+ * - A `fieldset` paints its legend *on* its top border, so the section hairline
+ *   came out as `STROKE WIDTH ———` with the gap below the caption instead of
+ *   above it. A floated legend is ordinary content (HTML spec, "rendered
+ *   legend"), so it sits under the hairline like the `h3` sections do.
+ * - Upstream caps the panel at `appState.height - 166` inline, which runs it
+ *   under the agent dock (bottom-16, ~56px tall). The cap below reserves the
+ *   board bar, the panel's top offset and the dock's corner, and the panel
+ *   scrolls inside itself instead of ducking under another overlay.
+ * ========================================================================== */
+
+.excalidraw .Island.App-menu__left .panelColumn fieldset > legend {
+  float: left;
+  width: 100%;
+}
+
+.excalidraw .Island.App-menu__left .panelColumn fieldset > legend + * {
+  clear: both;
+}
+
+.excalidraw .Island.App-menu__left {
+  max-height: calc(100dvh - 15.5rem) !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-border-strong) transparent;
+}
+
+/* ==========================================================================
+ * Top corners: menu trigger, library trigger, laser island
+ *
+ * Everything that floats at the top of the canvas is the same object as the
+ * tool bar, so it wears the same material and stands on the same 40px line:
+ * glass, blur, one hairline, `shadowFloating`, 8px. Upstream draws the two
+ * triggers as faint filled tiles at 32px, which read as a different product
+ * standing next to ours.
+ * ========================================================================== */
+
+.excalidraw .main-menu-trigger,
+.excalidraw .default-sidebar-trigger,
+.excalidraw .App-toolbar-container > .Island:not(.App-toolbar) {
+  height: 40px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background-color: var(--ds-glass);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--ds-shadow-floating);
+  color: var(--ds-text-secondary);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.excalidraw .main-menu-trigger {
+  width: 40px;
+  padding: 0;
+}
+
+.excalidraw .main-menu-trigger:hover,
+.excalidraw .default-sidebar-trigger:hover {
+  border-color: var(--ds-border);
+  background-color: var(--ds-surface-active);
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .main-menu-trigger:active,
+.excalidraw .default-sidebar-trigger:active {
+  border-color: var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-floating);
+}
+
+/* Open: the trigger is the same ink-free "selected" state as an inspector cell
+   at hover, so the menu reads as attached to it. */
+.excalidraw .sidebar-trigger__label-element input:checked + .default-sidebar-trigger {
+  background-color: var(--ds-surface-active);
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .default-sidebar-trigger {
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.excalidraw .main-menu-trigger svg,
+.excalidraw .default-sidebar-trigger svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The laser island holds one 28px cell centred on the bar's 40px line. */
+.excalidraw .App-toolbar-container > .Island:not(.App-toolbar) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+
+/* The hint under the tool bar is help, not content: textMuted, the size of a
+   control label, and never a second headline over the board. */
+.excalidraw .HintViewer {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+}
+
+/* ==========================================================================
+ * Menus: main menu and context menu
+ *
+ * Both are popovers, so both are a floating panel (8px, hairline,
+ * `shadowFloating`) holding 28px rows on the control grid — the same density as
+ * the inspector cells next to them. Rows hover to `surfaceActive` rather than
+ * upstream's inverted ink bar: ink means "chosen", and a pointer passing over a
+ * row has not chosen it. Shortcuts are keycap material — mono 10px, textMuted —
+ * and destructive rows stay achromatic (§1: colour belongs to content); the
+ * word is what warns.
+ * ========================================================================== */
+
+/* --- main menu ----------------------------------------------------------- */
+
+.excalidraw .dropdown-menu {
+  margin-top: 6px;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-container {
+  min-width: 15rem;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-floating);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-border-strong) transparent;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item {
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ds-text-primary);
+  transition: background-color 120ms ease;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item-base {
+  column-gap: 8px;
+  font-size: 13px;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item:hover,
+.excalidraw .dropdown-menu.manual-hover .dropdown-menu-item--hovered {
+  background-color: var(--ds-surface-active) !important;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item:active {
+  border-color: transparent;
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item--selected,
+.excalidraw .dropdown-menu.manual-hover .dropdown-menu-item--selected {
+  background-color: var(--ds-surface-active) !important;
+  --icon-fill-color: var(--ds-text-primary);
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ds-text-secondary);
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item__shortcut {
+  opacity: 1;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+}
+
+/* Captions inside the menu ("Canvas background", "Canvas grid") are the
+   inspector's micro label, so the two panels speak the same way. */
+.excalidraw .dropdown-menu .dropdown-menu-group-title {
+  margin: 10px 8px 6px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.excalidraw .dropdown-menu .dropdown-menu-item-custom {
+  margin-top: 0;
+  padding: 0 8px 6px;
+}
+
+/* --- context menu -------------------------------------------------------- */
+
+.excalidraw .context-menu {
+  min-width: 13.5rem;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-floating);
+}
+
+.excalidraw .context-menu .context-menu-item {
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px 0 24px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ds-text-primary);
+  grid-template-columns: 1fr auto;
+  transition: background-color 120ms ease;
+}
+
+.excalidraw .context-menu .context-menu-item:hover,
+.excalidraw .context-menu .context-menu-item:focus-visible {
+  background-color: var(--ds-surface-active);
+  color: var(--ds-text-primary);
+  outline: none;
+}
+
+.excalidraw .context-menu .context-menu-item .context-menu-item__label {
+  margin-inline-end: 24px;
+}
+
+.excalidraw .context-menu .context-menu-item .context-menu-item__shortcut {
+  opacity: 1;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+}
+
+.excalidraw .context-menu .context-menu-item.checkmark::before {
+  left: 8px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .context-menu .context-menu-item.dangerous .context-menu-item__label,
+.excalidraw .context-menu .context-menu-item.dangerous:hover .context-menu-item__label {
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .context-menu .context-menu-item.dangerous:hover {
+  background-color: var(--ds-surface-active);
+}
+
+.excalidraw .context-menu .context-menu-item-separator {
+  margin: 4px -4px;
+  border-top: 1px solid var(--ds-border);
+}
+
+/* Main-menu captions are the fork's own markup with inline sizes (upstream's
+   background picker and `qqdraw/CanvasGridSwatch.tsx`), so they are reached by
+   test id and need `!important` to beat the inline style. Same micro label as
+   the inspector, inset to the swatches' 10px. */
+.excalidraw .dropdown-menu :is([data-testid="canvas-background-label"], [data-testid="canvas-grid-label"]) {
+  margin: 10px 0 6px 10px !important;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px !important;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+/* ==========================================================================
+ * Library sidebar
+ *
+ * The sidebar is a docked panel, not a popover: `surface` with a hairline
+ * edge, and the floating shadow only while it overlays the board. Its tabs are
+ * the design system's segmented control (§5) — `surfaceSubtle` track, 5px, the
+ * active segment a raised `surface` pill — because choosing Search or Library
+ * is choosing a view, not a tool, so it does not get the ink pill. Headings
+ * become micro labels: a library is a tray of references, and an 18px bold
+ * title over it competes with the references themselves.
+ * ========================================================================== */
+
+.excalidraw,
+.excalidraw.theme--dark {
+  --sidebar-bg-color: var(--ds-surface);
+  --sidebar-border-color: var(--ds-border);
+  --sidebar-shadow: var(--ds-shadow-floating);
+  --library-dropdown-shadow: var(--ds-shadow-floating);
+}
+
+.excalidraw .sidebar-tabs-root {
+  padding-top: 12px;
+}
+
+.excalidraw .sidebar__header {
+  padding: 0 12px 12px;
+}
+
+.excalidraw .sidebar__header::after {
+  width: calc(100% - 24px);
+}
+
+.excalidraw .default-sidebar .sidebar-triggers {
+  gap: 2px;
+  margin-block: 0;
+  padding: 2px;
+  border: 1px solid var(--ds-border);
+  border-radius: 5px;
+  background-color: var(--ds-surface-subtle);
+}
+
+.excalidraw .default-sidebar .sidebar-triggers .sidebar-tab-trigger {
+  --button-bg: transparent;
+  --button-hover-bg: transparent;
+  --button-color: var(--ds-text-secondary);
+  --button-hover-color: var(--ds-text-primary);
+
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border-radius: 3px;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.excalidraw .default-sidebar .sidebar-triggers .sidebar-tab-trigger[data-state="active"] {
+  --button-bg: var(--ds-surface);
+  --button-hover-bg: var(--ds-surface);
+  --button-color: var(--ds-text-primary);
+  --button-hover-color: var(--ds-text-primary);
+
+  color: var(--ds-text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+.excalidraw .default-sidebar .sidebar-tab-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Pin and close: ghost icon buttons on the 28px grid. */
+.excalidraw .sidebar__header__buttons {
+  gap: 2px;
+}
+
+.excalidraw .sidebar__header__buttons button {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  color: var(--ds-text-secondary);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.excalidraw .sidebar__header__buttons button:hover {
+  background: var(--ds-surface-active);
+  color: var(--ds-text-primary);
+}
+
+.excalidraw .sidebar__header__buttons button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.excalidraw .sidebar__header__buttons .sidebar__dock.selected svg {
+  stroke: var(--ds-text-primary);
+  fill: var(--ds-text-primary);
+}
+
+/* Headings: "Personal Library", "Library". */
+.excalidraw .library-menu-items-container__header {
+  margin: 4px 0 8px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+
+.excalidraw .library-menu-items-container__header--excal {
+  margin-top: 20px;
+}
+
+.excalidraw .library-menu-items-container__items {
+  padding: 16px 0;
+}
+
+/* Empty state: one quiet line and its hint — the system's waiting-at-the-door
+   voice, not a headline. */
+.excalidraw .library-menu-items__no-items {
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.excalidraw .library-menu-items__no-items__label {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ds-text-primary);
+}
+
+/* Library units are canvas artifacts: 2px card radius, hairline, `surface`. */
+.excalidraw .library-unit {
+  border: 1px solid var(--ds-border);
+  border-radius: 2px;
+  background-color: var(--ds-surface-subtle);
+  transition: border-color 120ms ease;
+}
+
+.excalidraw .library-unit:hover,
+.excalidraw .library-unit--hover {
+  border-color: var(--ds-border-strong);
+}
+
+.excalidraw .library-unit--selected {
+  border-color: var(--ds-selection);
+}
+
+/* The menu that opens off the library's kebab is the same popover as the
+   main menu: the rules above already draw it, this only drops upstream's
+   bigger radius and padding. */
+.excalidraw .layer-ui__library .dropdown-menu .dropdown-menu-container {
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.excalidraw .layer-ui__library .library-menu-dropdown-container--in-heading {
+  top: 12px;
+  right: 12px;
+}
+
+/* Upstream pulses the "add to library" mark forever. Motion in this system is
+   a response to an act (§4), never an idle loop; the ink tile is signal enough. */
+.excalidraw .library-unit__adder {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background-color: var(--ds-selection);
+  animation: none;
+}
+
+.excalidraw .library-unit__adder svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ds-surface);
 }
