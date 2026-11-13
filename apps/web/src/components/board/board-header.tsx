@@ -1,11 +1,19 @@
 "use client";
 
-import type { BoardVisibility, JoinRequest, Peer } from "@qqdraw/shared";
+import type {
+  BoardVisibility,
+  JoinRequest,
+  Peer,
+  ScaffoldTemplate,
+} from "@qqdraw/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
+import type { ExportFormat } from "./excalidraw-stage";
+import { ExportMenu } from "./export-menu";
 import { MembersPanel } from "./members-panel";
+import { TemplateGallery } from "./template-gallery";
 
 /**
  * Status is text plus a small square, never a coloured dot — the design system
@@ -70,6 +78,24 @@ function GlobeGlyph() {
   );
 }
 
+function ListGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 7h16M4 12h10M4 17h13" />
+    </svg>
+  );
+}
+
 export function BoardHeader({
   boardId,
   ownerId,
@@ -92,6 +118,11 @@ export function BoardHeader({
   requests,
   onApproveGuest,
   onDenyGuest,
+  agentBusy,
+  onPickTemplate,
+  outlineOpen,
+  onToggleOutline,
+  onExport,
 }: {
   boardId: string;
   ownerId: string | null;
@@ -118,6 +149,12 @@ export function BoardHeader({
   requests: JoinRequest[];
   onApproveGuest: (socketId: string) => void;
   onDenyGuest: (socketId: string) => void;
+  /** A turn is running, so the room would refuse a template asked for now. */
+  agentBusy: boolean;
+  onPickTemplate: (template: ScaffoldTemplate) => void;
+  outlineOpen: boolean;
+  onToggleOutline: () => void;
+  onExport: (format: ExportFormat) => void;
 }) {
   const [shareState, setShareState] = useState<"idle" | "copied">("idle");
   const statusCopy = waiting
@@ -196,6 +233,26 @@ export function BoardHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {/* Board actions first: opening with a template, reading the sections,
+            taking the board away. They are about the drawing; the rest of this
+            row is about who may see it. */}
+        <TemplateGallery busy={agentBusy} onPick={onPickTemplate} />
+
+        <button
+          type="button"
+          onClick={onToggleOutline}
+          aria-pressed={outlineOpen}
+          title="Sections on this board"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors ${
+            outlineOpen ? "bg-surface-active text-ink" : "hover:bg-surface-active"
+          }`}
+        >
+          <ListGlyph />
+          <span className="hidden md:inline">Sections</span>
+        </button>
+
+        <ExportMenu onExport={onExport} />
+
         {/* Presence and access live in one panel: the header keeps its space. */}
         <MembersPanel
           boardId={boardId}

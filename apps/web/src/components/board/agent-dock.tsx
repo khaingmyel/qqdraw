@@ -2,6 +2,7 @@
 
 import {
   MAX_AGENT_PROMPT_LENGTH,
+  isTurnInFlight,
   type AgentNode,
   type AgentTurn,
   type AgentTurnState,
@@ -101,15 +102,27 @@ const ACTION =
 export function AgentDock({
   turn,
   notice,
+  canStop,
   onAsk,
   onUndo,
+  onStop,
   onDismissNotice,
 }: {
   turn: AgentTurn | null;
   notice: { code: string; message: string } | null;
+  /**
+   * Whether this tab started the turn in flight.
+   *
+   * A turn belongs to the connection that asked for it — that is the only
+   * controller the server holds — so offering stop to anyone else would be a
+   * button that does nothing.
+   */
+  canStop: boolean;
   onAsk: (prompt: string) => void;
   /** Takes back every element of one turn; the server owns what that means. */
   onUndo: (requestId: string) => void;
+  /** Stops the turn in flight; what is already drawn stays. */
+  onStop: () => void;
   onDismissNotice: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
@@ -122,11 +135,7 @@ export function AgentDock({
   const [lastSent, setLastSent] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const busy =
-    turn !== null &&
-    (turn.state === "thinking" ||
-      turn.state === "partitioning" ||
-      turn.state === "drawing");
+  const busy = isTurnInFlight(turn);
 
   /** The turn this tab is watching, or null between turns. */
   const runningId = busy && turn ? turn.requestId : null;
@@ -260,6 +269,20 @@ export function AgentDock({
                 <span className="pr-1 font-mono text-[10px] tabular-nums text-muted">
                   {doneNodes}/{totalNodes}
                 </span>
+              ) : null}
+              {busy && canStop ? (
+                // A turn that is taking too long is the person's call to end, not
+                // ours: the server stops at its next checkpoint and reports
+                // `cancelled`, and what it had already drawn stays and can be
+                // undone from the same row.
+                <button
+                  type="button"
+                  onClick={onStop}
+                  title="Stop the agent — what it has drawn stays on the board"
+                  className={ACTION}
+                >
+                  stop
+                </button>
               ) : null}
               {canUndo ? (
                 <button

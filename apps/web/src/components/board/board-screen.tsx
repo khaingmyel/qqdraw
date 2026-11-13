@@ -1,15 +1,21 @@
 "use client";
 
-import type {
-  AiCapability,
-  BoardComment,
-  BoardMeta,
-  BoardVisibility,
-  Peer,
-  PresenceState,
-  SceneElement,
-  SceneFile,
-  ViewportBounds,
+import {
+  STICKY_HEIGHT,
+  STICKY_WIDTH,
+  isTurnInFlight,
+  scaffoldOption,
+  stickyElements,
+  type AiCapability,
+  type BoardComment,
+  type BoardMeta,
+  type BoardVisibility,
+  type Peer,
+  type PresenceState,
+  type ScaffoldTemplate,
+  type SceneElement,
+  type SceneFile,
+  type ViewportBounds,
 } from "@qqdraw/shared";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -25,10 +31,11 @@ import { BoardCommentsLayer } from "./board-comments-layer";
 import { BoardHeader } from "./board-header";
 import { AgentDock } from "./agent-dock";
 import { BoardMinimap } from "./board-minimap";
+import { BoardOutlinePanel } from "./board-outline-panel";
 import { BoardHelpButton } from "./board-help-button";
 import { BoardClosed } from "./board-closed";
 import { JoinWaiting } from "./join-waiting";
-import type { CollaboratorView, StageHandle } from "./excalidraw-stage";
+import type { CollaboratorView, ExportFormat, StageHandle } from "./excalidraw-stage";
 
 type SceneMessage =
   | { kind: "welcome"; message: WelcomeMessage }
@@ -123,6 +130,8 @@ export function BoardScreen({
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
+  /** Whether the section list is open. A panel over the canvas, not a route. */
+  const [outlineOpen, setOutlineOpen] = useState(false);
   /** Whether the next canvas click drops a comment pin. */
   const [commentMode, setCommentMode] = useState(false);
   /** The unsent pin's scene position while its composer is open. */
@@ -460,6 +469,83 @@ export function BoardScreen({
     [pushCollaborators],
   );
 
+  /**
+   * Opens a blank template where the asker is looking.
+   *
+   * The ask carries the plan, so the room draws it without a model call: the
+   * layout is already decided by the catalog, and what the turn adds is the
+   * things that make it look made rather than pasted — a frame, cursors, and one
+   * undo for the whole template.
+   */
+  const pickTemplate = useCallback(
+    (template: ScaffoldTemplate) => {
+      collab.sendAsk(
+        scaffoldOption(template).name,
+        stageRef.current?.visibleBounds() ?? undefined,
+        { mode: "scaffold", scaffold: { template } },
+      );
+    },
+    [collab],
+  );
+
+  /** Stable, so the panel's Escape listener is bound once per open. */
+  const closeOutline = useCallback(() => setOutlineOpen(false), []);
+
+  /** A blank note in the middle of what this person can see. */
+  const addSticky = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const view = stage.visibleBounds();
+    const centre = view
+      ? { x: view.x + view.width / 2, y: view.y + view.height / 2 }
+      : { x: 0, y: 0 };
+
+    stage.addElements(
+      stickyElements({
+        // Unique per note, so two quick clicks cannot collide — the id seeds both
+        // the box and its words.
+        id: crypto.randomUUID(),
+        x: Math.round(centre.x - STICKY_WIDTH / 2),
+        y: Math.round(centre.y - STICKY_HEIGHT / 2),
+      }),
+      // Selected, so the new note is visibly the one you just made, and so it is
+      // the thing the next keystroke or drag acts on.
+      { select: true },
+    );
+  }, []);
+
+  /**
+   * Downloads the board this tab is rendering.
+   *
+   * The only surface here with no agent equivalent: the file comes from this
+   * tab's canvas, and the server holds elements rather than pictures.
+   */
+  const exportBoard = useCallback(
+    async (format: ExportFormat) => {
+      const blob = await stageRef.current?.exportScene(format);
+      if (!blob) return;
+
+      const extension = format === "json" ? "excalidraw" : format;
+      const slug =
+        title
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "board";
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug}.${extension}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    },
+    [title],
+  );
+
   const transport = {
     sendElements: (elements: SceneElement[]) => collab.sendElements(elements),
     sendFiles: (files: SceneFile[]) => collab.sendFiles(files),
@@ -560,6 +646,11 @@ export function BoardScreen({
         requests={collab.requests}
         onApproveGuest={collab.approveGuest}
         onDenyGuest={collab.denyGuest}
+        agentBusy={isTurnInFlight(collab.agentTurn)}
+        onPickTemplate={pickTemplate}
+        outlineOpen={outlineOpen}
+        onToggleOutline={() => setOutlineOpen((open) => !open)}
+        onExport={(format) => void exportBoard(format)}
       />
 
       <main className="relative min-h-0 flex-1">
@@ -645,6 +736,27 @@ export function BoardScreen({
               </ClusterButton>
 
               <ClusterButton
+                active={false}
+                label="Add a note"
+                onClick={addSticky}
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 4h14v10l-5 5H5z" />
+                  <path d="M14 19v-5h5" />
+                </svg>
+              </ClusterButton>
+
+              <ClusterButton
                 active={commentMode}
                 label={
                   commentMode
@@ -683,6 +795,12 @@ export function BoardScreen({
               <BoardHelpButton />
             </div>
 
+            <BoardOutlinePanel
+              stage={stage}
+              open={outlineOpen}
+              onClose={closeOutline}
+            />
+
             <BoardChatPanel
               open={chatOpen}
               messages={collab.chat}
@@ -717,6 +835,11 @@ export function BoardScreen({
                   }
                   onDismissNotice={collab.dismissNotice}
                   onUndo={collab.sendRevert}
+                  onStop={collab.sendCancel}
+                  canStop={
+                    collab.agentTurn !== null &&
+                    collab.agentTurn.by === collab.selfUserId
+                  }
                 />
               </div>
             ) : null}
