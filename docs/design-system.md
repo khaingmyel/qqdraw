@@ -45,8 +45,8 @@ Two modes, one name set. Values are the single source of truth; they live in
 | `textPrimary`   | `#111111`               | `#F4F4F6`            | Titles, values, primary ink                |
 | `textSecondary` | `#63635E`               | `#9A9AA1`            | Labels, secondary copy                     |
 | `textMuted`     | `#94948E`               | `#636369`            | Metadata, placeholders, keybindings        |
-| `gridDot`       | `#D6D6D1`               | `#28282C`            | Canvas dot lattice                         |
-| `gridLine`      | `#EAEAE6`               | `#19191C`            | Canvas rule lattice                        |
+| `gridDot`       | `#D6D6D1`               | `#28282C`            | 24px dot lattice (gallery and canvas)      |
+| `gridLine`      | `#EAEAE6`               | `#19191C`            | Rule lattice (canvas only)                 |
 
 Shadows:
 
@@ -103,16 +103,16 @@ Rules:
 
 ## 4. Shape, space and motion
 
-| Token          | Value | Applies to                                                                                |
-| -------------- | ----- | ----------------------------------------------------------------------------------------- |
-| Card radius    | 2px   | Canvas artifacts, swatches, thumbnails                                                    |
-| Control radius | 4px   | Buttons, inputs, scrub fields, kbd                                                        |
-| Segment radius | 5px   | Segmented control track (3px inner pill)                                                  |
-| Panel radius   | 8px   | Floating toolbar, popovers, toasts                                                        |
-| Hairline       | 1px   | All structural borders                                                                    |
-| Spatial grid   | 8px   | Drag/resize snapping; visible canvas lattice follows the canvas `gridSize` (20px default) |
-| Control height | 28px  | Toolbar buttons, compact inputs                                                           |
-| Bar height     | 40px  | Top bar / board header                                                                    |
+| Token          | Value | Applies to                                                                                                           |
+| -------------- | ----- | -------------------------------------------------------------------------------------------------------------------- |
+| Card radius    | 2px   | Canvas artifacts, swatches, thumbnails                                                                               |
+| Control radius | 4px   | Buttons, inputs, scrub fields, kbd                                                                                   |
+| Segment radius | 5px   | Segmented control track (3px inner pill)                                                                             |
+| Panel radius   | 8px   | Floating toolbar, popovers, toasts                                                                                   |
+| Hairline       | 1px   | All structural borders                                                                                               |
+| Spatial grid   | 8px   | Drag/resize snapping. The dot lattice is a fixed 24px tile (as on the home page); rules follow the canvas `gridSize` |
+| Control height | 28px  | Toolbar buttons, compact inputs                                                                                      |
+| Bar height     | 40px  | Top bar / board header                                                                                               |
 
 Motion: 120–150ms, `ease`, and only `background-color`, `opacity`, `transform`,
 `box-shadow`. Nothing that triggers layout, no spring, no bounce.

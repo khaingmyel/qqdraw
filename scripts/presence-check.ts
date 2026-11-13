@@ -90,9 +90,13 @@ type Painted = {
 
 type GridInk = {
   ink: number;
-  darkest: number;
   width: number;
   height: number;
+  /** Lattice pitch in CSS px; null when the canvas is empty. */
+  pitch: number | null;
+  /** Dot diameter in CSS px; null when the canvas is empty. */
+  dotSize: number | null;
+  firstRow: number;
 };
 
 type WireReport = {
@@ -860,6 +864,10 @@ type MinimapReport = {
  * count honest if a cursor or a collaborator hue ever lands here (they are
  * drawn on the interactive layer anyway), and the paper itself sits at #f5f5f3
  * in light mode and #ffffff in dark, both above the cutoff.
+ *
+ * `pitch` and `dotSize` come from the topmost row of ink, grouped into dots, and
+ * are reported in CSS pixels so they can be compared with the gallery's
+ * `.grid-surface` (a 24px tile with a 1px dot) at any device pixel ratio.
  */
 const GRID_INK = `(() => {
   const canvas = document.querySelector("canvas.excalidraw__canvas.static");
@@ -870,22 +878,66 @@ const GRID_INK = `(() => {
   const { width, height } = canvas;
   const { data } = context.getImageData(0, 0, width, height);
 
-  let ink = 0;
-  let darkest = 255;
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] === 0) continue;
+  const isInk = (x, y) => {
+    const index = (y * width + x) * 4;
+    if (data[index + 3] === 0) return false;
     const r = data[index];
     const g = data[index + 1];
     const b = data[index + 2];
     // Neutral only: the grid tokens are achromatic, by design.
-    if (Math.max(r, g, b) - Math.min(r, g, b) > 10) continue;
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 10) return false;
     // Lighter than any grid token: paper.
-    if (r >= 242) continue;
-    ink += 1;
-    if (r < darkest) darkest = r;
+    return r < 242;
+  };
+
+  let ink = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isInk(x, y)) ink += 1;
+    }
   }
 
-  return { ink, darkest, width, height };
+  // Group the ink columns of the first dotted row: consecutive starts are the
+  // lattice pitch, and each group's width is the dot's diameter.
+  let firstRow = -1;
+  for (let y = 0; y < height && firstRow < 0; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isInk(x, y)) { firstRow = y; break; }
+    }
+  }
+
+  let pitch = null;
+  let dotSize = null;
+  if (firstRow >= 0) {
+    const groups = [];
+    for (let x = 0; x < width; x++) {
+      if (!isInk(x, firstRow)) continue;
+      const last = groups[groups.length - 1];
+      if (last && x - last[last.length - 1] === 1) last.push(x);
+      else groups.push([x]);
+    }
+    const starts = groups.map((group) => group[0]);
+    const gaps = starts.slice(1).map((x, index) => x - starts[index]);
+    // The lattice is offset by the scroll position, so gaps alternate by a
+    // pixel; the median is the pitch.
+    gaps.sort((a, b) => a - b);
+    const dpr = window.devicePixelRatio || 1;
+    pitch = gaps.length ? gaps[Math.floor(gaps.length / 2)] / dpr : null;
+
+    // The dot's width comes from its widest row: the first row to have any ink
+    // is the disc's soft top edge, one pixel wide even when the dot is two.
+    let widest = 0;
+    for (let y = 0; y < height; y++) {
+      let run = 0;
+      for (let x = 0; x < width; x++) {
+        run = isInk(x, y) ? run + 1 : 0;
+        if (run > widest) widest = run;
+      }
+    }
+    dotSize = widest / dpr;
+  }
+
+  return { ink, width, height, pitch, dotSize, firstRow };
 })()`;
 
 function overlaps(
@@ -1963,10 +2015,23 @@ async function main(): Promise<void> {
         "the Dots option is not in the menu",
       );
       const dots = await measure();
-      console.log(`  dots: ${dots.ink} grid px`);
+      console.log(
+        `  dots: ${dots.ink} grid px · ${dots.pitch}px pitch · ${dots.dotSize}px dots`,
+      );
       assert(
         dots.ink > 2000,
         `a dotted canvas painted too little to be a lattice: ${dots.ink} px`,
+      );
+      // The gallery's `.grid-surface` is a 24px tile with a 2px dot; the canvas
+      // is supposed to be the same paper, not a 20px rules lattice with dots on
+      // it. Half a pixel of slack covers the scroll offset landing off-grid.
+      assert(
+        dots.pitch !== null && Math.abs(dots.pitch - 24) <= 0.5,
+        `the dot lattice should be the gallery's 24px tile, measured ${dots.pitch}px`,
+      );
+      assert(
+        dots.dotSize !== null && dots.dotSize >= 1.5 && dots.dotSize <= 3,
+        `dots should be about 2px across, measured ${dots.dotSize}px`,
       );
 
       assert(
@@ -1975,12 +2040,12 @@ async function main(): Promise<void> {
       );
       const grid = await measure();
       console.log(`  grid: ${grid.ink} grid px`);
-      // Dashed rules on a 20px lattice cover roughly 1.8× the pixels of 3px
-      // dots at this zoom. A 1.4× floor says "clearly more" without pinning the
-      // assertion to a device pixel ratio.
+      // Dots are a 24px tile of 2px dots; dashed rules on a 20px lattice are an
+      // order of magnitude denser. Requiring several times the ink is what says
+      // the two styles really are different textures.
       assert(
-        grid.ink > dots.ink * 1.4,
-        `rules should cover clearly more than dots (${grid.ink} vs ${dots.ink} px)`,
+        grid.ink > dots.ink * 3,
+        `rules should be far denser than dots (${grid.ink} vs ${dots.ink} px)`,
       );
 
       const storedGrid = await gridTab.evaluate<string | null>(
