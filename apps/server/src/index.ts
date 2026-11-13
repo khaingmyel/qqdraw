@@ -1,5 +1,4 @@
 import { cors } from "@elysiajs/cors";
-import { swagger } from "@elysiajs/swagger";
 import { Elysia } from "elysia";
 import { ensureDefaultAdmin } from "./admin/seed.ts";
 import { sql } from "./db/index.ts";
@@ -26,20 +25,35 @@ const base = new Elysia()
   .use(boardRoutes)
   .use(realtime);
 
-const app = env.isProduction
-  ? base
-  : base.use(
-      swagger({
-        path: "/docs",
-        documentation: {
-          info: {
-            title: "qqdraw API",
-            version: "0.1.0",
-            description: "Boards and realtime collaboration for qqdraw.",
-          },
+/**
+ * The OpenAPI page, which is a development surface and nothing else.
+ *
+ * Loaded through `import()` and kept in `devDependencies` so a production
+ * deployment never resolves it: the plugin pulls a documentation UI and its
+ * schema tooling into the process, and none of that is reachable by a request
+ * here, so the smallest production dependency tree is the right one. The
+ * dynamic import is also what makes that true rather than nominal — a static
+ * import would resolve at boot whether the route was registered or not.
+ *
+ * The cast is because the plugin widens Elysia's generics rather than changing
+ * any route: what is assigned is the same app with one more handler on it.
+ */
+let app = base;
+if (!env.isProduction) {
+  const { swagger } = await import("@elysiajs/swagger");
+  app = base.use(
+    swagger({
+      path: "/docs",
+      documentation: {
+        info: {
+          title: "qqdraw API",
+          version: "0.1.0",
+          description: "Boards and realtime collaboration for qqdraw.",
         },
-      }),
-    );
+      },
+    }),
+  ) as unknown as typeof base;
+}
 
 async function main() {
   try {

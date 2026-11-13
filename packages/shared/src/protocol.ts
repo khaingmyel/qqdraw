@@ -11,6 +11,47 @@ export const MAX_SELECTED_IDS = 1000;
  * cannot make everyone else's canvas jump to 1e300.
  */
 export const MAX_VIEWPORT_BOUNDS = 10_000_000;
+/**
+ * How large one serialized element may be, in characters of JSON.
+ *
+ * A bound rather than a guess: a freedraw element carries every point of its
+ * stroke, so a legitimate one can be tens of kilobytes, while a hostile one can
+ * be as large as the frame allows. Half a megabyte leaves room for a long
+ * stroke and refuses an element that is really an upload wearing a shape.
+ */
+export const MAX_ELEMENT_BYTES = 512 * 1024;
+/**
+ * The media types a board file may claim.
+ *
+ * The canvas draws files through `<img>`, and nothing else here serves their
+ * bytes, so this is not what stands between a script and the origin — but a
+ * board is a shared, long-lived store, and only pictures belong in it. Anything
+ * an image element cannot draw is refused at the door rather than stored and
+ * echoed back for ever.
+ */
+export const IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/svg+xml",
+  "image/bmp",
+  "image/tiff",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+] as const;
+
+const IMAGE_MIME_TYPE_SET: ReadonlySet<string> = new Set(IMAGE_MIME_TYPES);
+
+/** Whether a media type may be stored as a board file. Case-insensitive. */
+export function isImageMimeType(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    IMAGE_MIME_TYPE_SET.has(value.trim().toLowerCase())
+  );
+}
 
 export type Peer = {
   userId: string;
@@ -171,7 +212,23 @@ export type AddMemberResult =
 export type InviteInfo = {
   boardId: string;
   boardTitle: string;
+  /**
+   * The address the invitation was sent to, partly masked.
+   *
+   * The page only has to say "this link is for that mailbox", and the token
+   * travels by email, so the full address is not the page's to publish: whoever
+   * the message was forwarded to should learn enough to recognise it, not enough
+   * to harvest it.
+   */
   email: string;
+  /**
+   * Whether the signed-in account is the invitee.
+   *
+   * Answered here because the page cannot compare against a masked address, and
+   * because the answer belongs to the same authority that will accept the link.
+   * `false` when nobody is signed in.
+   */
+  forYou: boolean;
   expiresAt: string;
 };
 
@@ -283,6 +340,15 @@ export type JoinRequest = {
 /* -------------------------------------------------------------------------- */
 
 export type ClientMessage =
+  /**
+   * The first frame on every socket.
+   *
+   * `user` is what an anonymous connection would like to be called, and nothing
+   * more. The server decides identity: a session cookie is the account, and a
+   * guest is given an id of the server's own (`guest:<socket>`), because an id a
+   * browser chose is an id any browser can choose — and the room keys eviction
+   * and its roster on it. The name is always honoured, sanitised by length.
+   */
   | { t: "hello"; boardId: string; user: { userId: string; name: string } }
   | { t: "elements"; elements: SceneElement[] }
   | { t: "files"; files: SceneFile[] }
@@ -336,7 +402,17 @@ export type ServerMessage =
   | {
       t: "welcome";
       board: { id: string; title: string };
-      self: Peer & { socketId: string };
+      self: Peer & {
+        socketId: string;
+        /**
+         * Whether this connection is anonymous.
+         *
+         * Said by the server rather than inferred from `userId`: a guest's id is
+         * the server's, so comparing it with the id the browser asked for would
+         * answer "not a guest" for every guest.
+         */
+        guest: boolean;
+      };
       elements: SceneElement[];
       files: SceneFile[];
       peers: Peer[];
@@ -458,6 +534,17 @@ function parseSceneElement(value: unknown): SceneElement | null {
   if (!isFiniteNumber(value.version)) return null;
   if (!isFiniteNumber(value.versionNonce)) return null;
 
+  // Elements are kept as the client sent them, because the renderer needs
+  // fields this layer does not model. That makes the whole object the payload,
+  // so its size is what has to be bounded — see `MAX_ELEMENT_BYTES`.
+  let bytes: number;
+  try {
+    bytes = JSON.stringify(value).length;
+  } catch {
+    return null;
+  }
+  if (bytes > MAX_ELEMENT_BYTES) return null;
+
   return {
     ...value,
     id: value.id,
@@ -472,13 +559,13 @@ function parseSceneElement(value: unknown): SceneElement | null {
 function parseSceneFile(value: unknown): SceneFile | null {
   if (!isRecord(value)) return null;
   if (!isShortString(value.id, 256)) return null;
-  if (!isShortString(value.mimeType, 128)) return null;
+  if (!isImageMimeType(value.mimeType)) return null;
   if (!isShortString(value.dataURL, 32 * 1024 * 1024)) return null;
   if (!value.dataURL.startsWith("data:")) return null;
 
   return {
     id: value.id,
-    mimeType: value.mimeType,
+    mimeType: value.mimeType.trim().toLowerCase(),
     dataURL: value.dataURL,
     created: isFiniteNumber(value.created) ? value.created : Date.now(),
     version: isFiniteNumber(value.version) ? value.version : undefined,

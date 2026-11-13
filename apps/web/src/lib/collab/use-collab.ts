@@ -56,6 +56,14 @@ export function useCollab(options: {
   /** Who the server says this connection is — the account id when signed in. */
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
   /**
+   * Whether that connection is anonymous.
+   *
+   * Told by the server rather than inferred: a guest's id is the server's own
+   * (`guest:<socket>`), so it no longer equals the id the browser asked for.
+   * `null` until a welcome says.
+   */
+  const [selfGuest, setSelfGuest] = useState<boolean | null>(null);
+  /**
    * The turn the room is running, or the last one it finished.
    *
    * State rather than an imperative handle: a late joiner receives it in
@@ -115,6 +123,7 @@ export function useCollab(options: {
           socketsRef.current.set(message.self.socketId, message.self.userId);
           setPeers(message.peers);
           setSelfUserId(message.self.userId);
+          setSelfGuest(message.self.guest === true);
           setAgentTurn(message.agent ?? null);
           setClosedCode(null);
           setPending(null);
@@ -164,9 +173,14 @@ export function useCollab(options: {
           // roster would show people it can no longer see or be seen by; the next
           // welcome is what fills it again.
           setPeers([]);
+          setSelfGuest(null);
           socketsRef.current.clear();
         },
-        onJoinPending: (message) => setPending(message),
+        onJoinPending: (message) => {
+          // At the door is still anonymous, and that is what the chrome renders.
+          setSelfGuest(true);
+          setPending(message);
+        },
         onJoinRequest: (request) =>
           setRequests((current) => [
             ...current.filter((entry) => entry.socketId !== request.socketId),
@@ -194,6 +208,7 @@ export function useCollab(options: {
     status,
     peers,
     selfUserId,
+    selfGuest,
     closedCode,
     agentTurn,
     notice,

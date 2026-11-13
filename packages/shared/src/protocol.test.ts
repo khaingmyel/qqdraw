@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_AGENT_PROMPT_LENGTH,
+  MAX_ELEMENT_BYTES,
   MAX_FILES_PER_MESSAGE,
   MAX_VIEWPORT_BOUNDS,
   parseClientMessage,
@@ -136,6 +137,73 @@ describe("parseClientMessage", () => {
     });
 
     expect(result.ok).toBe(false);
+  });
+
+  test("rejects an element larger than the wire will carry", () => {
+    const result = parseClientMessage({
+      t: "elements",
+      elements: [
+        {
+          id: "e1",
+          type: "text",
+          version: 1,
+          versionNonce: 2,
+          text: "x".repeat(MAX_ELEMENT_BYTES),
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  test("keeps an element that is merely large", () => {
+    const result = parseClientMessage({
+      t: "elements",
+      elements: [
+        {
+          id: "e1",
+          type: "freedraw",
+          version: 1,
+          versionNonce: 2,
+          points: Array.from({ length: 2000 }, (_, index) => [index, index]),
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+  });
+
+  test("rejects a file that is not an image", () => {
+    const result = parseClientMessage({
+      t: "files",
+      files: [
+        {
+          id: "f",
+          mimeType: "text/html",
+          dataURL: "data:text/html;base64,PHNjcmlwdD4=",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  test("normalises the media type of an accepted file", () => {
+    const result = parseClientMessage({
+      t: "files",
+      files: [
+        {
+          id: "f",
+          mimeType: " IMAGE/PNG ",
+          dataURL: "data:image/png;base64,AAAA",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "files") {
+      expect(result.value.files[0]?.mimeType).toBe("image/png");
+    }
   });
 
   test("accepts starting and stopping a follow", () => {

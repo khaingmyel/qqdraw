@@ -6,12 +6,14 @@ import {
   clearAdminSessionCookie,
   clearSignInFailures,
   createAdminSession,
+  pause,
   recordSignInFailure,
   revokeAdminSession,
   sessionAdmin,
   setAdminSessionCookie,
   setLastLogin,
-  signInBlockedFor,
+  signInCooldownFor,
+  signInDelayFor,
   toPlatformAdmin,
 } from "../admin/auth.ts";
 import { adminAnalytics } from "../admin/analytics.ts";
@@ -90,18 +92,23 @@ export const adminRoutes = new Elysia({ prefix: "/api/admin", tags: ["admin"] })
 
   .post(
     "/auth/sign-in",
-    async ({ request, body, cookie, status }) => {
-      const blocked = signInBlockedFor(body.username);
-      if (blocked > 0) {
-        const minutes = Math.max(1, Math.ceil(blocked / 60_000));
-        return status(429, {
-          error: `Too many sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
-        });
-      }
+    async ({ request, body, cookie, status, set }) => {
+      // A pause that grows with the failures behind this username. It is a delay
+      // rather than a refusal: an attacker who knows an administrator's name must
+      // not be able to lock them out of their own dashboard just by guessing.
+      await pause(signInDelayFor(body.username));
 
       const row = await authenticateAdmin(body.username, body.password);
       if (!row) {
         recordSignInFailure(body.username);
+
+        // Say how long the pause will be next time, so a client can back off on
+        // its own rather than discovering it through slower responses.
+        const cooldown = signInCooldownFor(body.username);
+        if (cooldown > 0) {
+          set.headers["retry-after"] = String(Math.ceil(cooldown / 1000));
+        }
+
         // One message for both cases: an unknown username must not read
         // differently from a wrong password.
         return status(401, { error: "Invalid username or password" });
@@ -350,20 +357,23 @@ export const adminRoutes = new Elysia({ prefix: "/api/admin", tags: ["admin"] })
 
       // Two guards keep the door from being locked from the inside: you cannot
       // remove the session you are using, and the last administrator cannot be
-      // removed at all.
+      // removed at all. The second guard is also in the statement itself, so two
+      // concurrent removals cannot both see two admins and delete both.
       if (current.id === params.id) {
         return status(400, {
           error: "You cannot remove the account you are signed in with",
         });
       }
-      if ((await countPlatformAdmins()) <= 1) {
+
+      const removed = await deletePlatformAdmin(params.id);
+      if (removed === "last-admin") {
         return status(400, {
           error: "At least one platform administrator must remain",
         });
       }
-
-      const removed = await deletePlatformAdmin(params.id);
-      if (!removed) return status(404, { error: "Administrator not found" });
+      if (removed === "missing") {
+        return status(404, { error: "Administrator not found" });
+      }
       return { ok: true };
     },
     {

@@ -644,11 +644,20 @@ so deployment/platform env always wins over the file.
 | `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)   |
 | `ROOM_IDLE_MS`                     | server  | `60000` — idle time before a room is evicted           |
 | `SCENE_FLUSH_MS`                   | server  | `1500` — snapshot debounce                             |
+| `MAX_BOARD_ELEMENTS`               | server  | `20000` — elements one board may hold                  |
+| `MAX_BOARD_SCENE_BYTES`            | server  | `16777216` — serialised scene one board may hold       |
+| `MAX_BOARD_FILE_BYTES`             | server  | `104857600` — image bytes one board may hold           |
+| `BOARDS_PER_HOUR`                  | server  | `60` — boards one account may create per hour          |
+| `INVITES_PER_HOUR`                 | server  | `30` — invitations one account may send per hour       |
+| `INVITES_PER_BOARD_PER_HOUR`       | server  | `20` — invitations one board may send per hour         |
+| `MAIL_SENDS_PER_HOUR`              | server  | `100` — mail the whole process may send per hour       |
 | `API_URL`                          | web     | API base for Server Components / Actions               |
 | `NEXT_PUBLIC_API_URL`              | web     | API base for the browser (inlined at build time)       |
 | `NEXT_PUBLIC_WS_URL`               | web     | WebSocket URL, e.g. `wss://draw.example.com/ws`        |
 | `AUTH_DEV_BYPASS`                  | server  | `0` — `1` enables the dev sign-in (never in prod)      |
+| `AUTH_DEV_EMAILS`                  | server  | unset — comma-separated addresses the dev door accepts |
 | `SESSION_TTL_DAYS`                 | server  | `30` — fixed session lifetime in days                  |
+| `INVITE_TTL_DAYS`                  | server  | `7` — how long an invitation link works                |
 | `GOOGLE_CLIENT_ID`                 | server  | unset — Google OAuth client; hides the button if empty |
 | `GOOGLE_CLIENT_SECRET`             | server  | unset — must be set with the id, or neither is used    |
 | `GOOGLE_REDIRECT_URI`              | server  | unset — derived from the request; only for proxies     |
@@ -683,6 +692,10 @@ in:
 - **Development** — `AUTH_DEV_BYPASS=1` enables `POST /api/auth/dev` with just
   an email. That route returns **404** when `NODE_ENV=production`, whatever the
   variable says, so it cannot become a password-free door on a real deployment.
+  It also refuses any address whose account has signed in with Google: dev
+  sign-in proves nothing, so it may not resolve to a real person's row. Set
+  `AUTH_DEV_EMAILS` (comma separated) to narrow the door to a few addresses;
+  the server prints a warning on every boot while it is open.
 
 `bun run smoke` and `bun run presence:check` sign themselves in this way; the
 browsers they drive stay signed out, because the guest per-tab identity is what

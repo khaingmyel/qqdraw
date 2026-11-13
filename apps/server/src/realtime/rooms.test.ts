@@ -246,3 +246,86 @@ describe("Room file ceiling", () => {
     expect(subject.registerFiles([file("b", 3)]).refused).toHaveLength(1);
   });
 });
+
+describe("Room scene ceilings", () => {
+  function shape(id: string, version = 1): SceneElement {
+    return { id, type: "rectangle", version, versionNonce: 1, x: 0, y: 0 };
+  }
+
+  test("refuses a new element once the board is full", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxElements: 2 },
+    );
+
+    const first = subject.applyElements([shape("a"), shape("b"), shape("c")]);
+
+    expect(first.accepted.map((entry) => entry.id)).toEqual(["a", "b"]);
+    expect(first.dropped.map((entry) => entry.id)).toEqual(["c"]);
+  });
+
+  test("a full board still accepts edits and deletions", () => {
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxElements: 2 },
+    );
+
+    subject.applyElements([shape("a"), shape("b")]);
+
+    // Moving an element the board already holds is not growth.
+    const moved = subject.applyElements([{ ...shape("a", 2), x: 40 }]);
+    expect(moved.accepted).toHaveLength(1);
+    expect(moved.dropped).toHaveLength(0);
+
+    // ...and neither is deleting one, which is how room is made again.
+    const deleted = subject.applyElements([
+      { ...shape("b", 2), isDeleted: true },
+    ]);
+    expect(deleted.accepted).toHaveLength(1);
+  });
+
+  test("refuses growth past the scene's byte budget", () => {
+    const first = { ...shape("a"), text: "x".repeat(150) };
+    const second = { ...shape("b"), text: "x".repeat(150) };
+    // Same shape and same id length, so the two cost exactly the same.
+    const size = JSON.stringify(first).length;
+
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      { maxSceneBytes: size * 2 - 1 },
+    );
+
+    expect(subject.applyElements([first]).accepted).toHaveLength(1);
+
+    const refused = subject.applyElements([second]);
+    expect(refused.accepted).toHaveLength(0);
+    expect(refused.dropped).toHaveLength(1);
+  });
+
+  test("replacing an element is charged for its new size, not both", () => {
+    const before = { ...shape("a"), text: "x".repeat(150) };
+    const after = { ...shape("a", 2), text: "x".repeat(150) };
+    const other = { ...shape("b"), text: "x".repeat(150) };
+    const size = JSON.stringify(before).length;
+
+    const subject = new Room(
+      "board-1",
+      "Board",
+      { elements: [], files: [] },
+      // Room for two elements, not three: only a replacement's *new* size may
+      // count, or the second element here would be refused.
+      { maxSceneBytes: size * 2 + 1 },
+    );
+
+    subject.applyElements([before]);
+
+    const both = subject.applyElements([after, other]);
+    expect(both.accepted.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+});

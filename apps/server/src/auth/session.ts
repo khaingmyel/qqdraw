@@ -127,6 +127,13 @@ export async function revokeAllSessions(userId: string): Promise<void> {
  *
  * Keyed on email because that is all the dev form collects. Phase 1 keys on
  * `google_sub` instead and only falls back to email for the first link.
+ *
+ * The one address this must never open is an account Google has already
+ * claimed: dev sign-in asks for no proof of anything, so letting it resolve to a
+ * real person's row would be a password-free takeover of every account on the
+ * deployment. Google-linked rows are therefore refused, which also keeps the
+ * two paths honest — a dev account can be adopted by its owner through Google,
+ * and never the other way round.
  */
 export async function findOrCreateDevUser(
   email: string,
@@ -135,6 +142,13 @@ export async function findOrCreateDevUser(
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedName =
     name.trim() || normalizedEmail.split("@")[0] || "Dev";
+
+  const [existing] = await db
+    .select({ id: users.id, googleSub: users.googleSub })
+    .from(users)
+    .where(eq(users.email, normalizedEmail));
+
+  if (existing?.googleSub) throw new DevSignInRefusedError();
 
   const [row] = await db
     .insert(users)
@@ -146,10 +160,16 @@ export async function findOrCreateDevUser(
     .onConflictDoUpdate({
       target: users.email,
       set: { name: normalizedName, lastSeenAt: new Date() },
+      // The conflict target is a Google-linked row if it exists; the check above
+      // saw it a moment ago, but the guard is repeated here so a row linked in
+      // between cannot be renamed by a dev sign-in.
+      where: isNull(users.googleSub),
     })
     .returning();
 
-  return toAccountUser(row!);
+  if (!row) throw new DevSignInRefusedError();
+
+  return toAccountUser(row);
 }
 
 export function setSessionCookie(
@@ -209,6 +229,9 @@ export function serializeCookie(
 export function clearCookieHeader(name: string): string {
   return serializeCookie(name, "", { maxAge: 0 });
 }
+
+/** Raised when a dev sign-in is asked to open an account it may not. */
+export class DevSignInRefusedError extends Error {}
 
 /** Raised when a Google identity cannot be attached to an existing account. */
 export class EmailInUseError extends Error {}

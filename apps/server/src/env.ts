@@ -37,6 +37,53 @@ if (!Number.isInteger(port) || port <= 0) {
   throw new Error(`Invalid PORT: ${rawPort}`);
 }
 
+const isProduction = process.env.NODE_ENV === "production";
+
+/**
+ * A positive number from the environment, or a boot failure.
+ *
+ * Every other tunable here is validated, and the ones that were not are the
+ * ones that could be `NaN`: a misspelled `SESSION_TTL_DAYS` used to produce a
+ * cookie with `Max-Age=NaN` rather than an error, which is a bug that can only
+ * be found in production. A config that cannot mean what it says stops the
+ * server instead.
+ */
+function envNumber(
+  name: string,
+  fallback: number,
+  options: { min?: number; max?: number; integer?: boolean } = {},
+): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+
+  const value = Number(raw);
+  const min = options.min ?? 0;
+  const max = options.max ?? Number.MAX_SAFE_INTEGER;
+  const sane =
+    Number.isFinite(value) &&
+    value >= min &&
+    value <= max &&
+    (!options.integer || Number.isInteger(value));
+
+  if (!sane) {
+    throw new Error(
+      `Invalid ${name}: ${raw}${options.integer ? " (expected a whole number)" : ""}`,
+    );
+  }
+  return value;
+}
+
+/**
+ * A deployment without a database URL is a misconfigured one, and the default
+ * below is a developer convenience rather than a credential. In production it
+ * must be said out loud, or a missing variable starts a server pointed at a
+ * local database that may not exist — or worse, one that does.
+ */
+const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
+if (databaseUrl === "" && isProduction) {
+  throw new Error("DATABASE_URL must be set in production");
+}
+
 const allowedOrigins = (
   process.env.WEB_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000"
 )
@@ -50,6 +97,19 @@ const allowedOrigins = (
  */
 const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+
+/**
+ * The addresses the development sign-in may open, if it is narrowed at all.
+ *
+ * Empty means "any address a developer types", which is what the dev form has
+ * always done; setting it turns that door into a list. Either way it is shut in
+ * production and it can never reach an account that Google has already claimed
+ * — see `findOrCreateDevUser`.
+ */
+const authDevEmails = (process.env.AUTH_DEV_EMAILS ?? "")
+  .split(",")
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
 
 /**
  * The agent's judgement endpoint.
@@ -218,7 +278,7 @@ const filesDir = resolve(
 export const env = {
   port,
   databaseUrl:
-    process.env.DATABASE_URL ?? "postgres://qqdraw:qqdraw@localhost:5432/qqdraw",
+    databaseUrl || "postgres://qqdraw:qqdraw@localhost:5432/qqdraw",
   /**
    * Comma separated list of browser origins allowed to call the API.
    */
@@ -229,18 +289,27 @@ export const env = {
    * back to the first allowed origin.
    */
   webUrl: process.env.WEB_URL ?? allowedOrigins[0] ?? "http://localhost:3000",
-  isProduction: process.env.NODE_ENV === "production",
+  isProduction,
   /**
    * The dev-only sign-in (Phase 0) exists so the app can be used and tested
    * before a Google OAuth client exists. It is refused in production, whatever
    * the variable says — an environment file must not be able to open a
    * password-free door on a live deployment.
+   *
+   * `NODE_ENV !== "production"` is the guard that matters, and it is worth
+   * knowing how thin it is: a runtime that never sets `NODE_ENV` is not a
+   * production deployment as far as this check can tell. The rest of the
+   * protection is in the sign-in itself, which can never take over an account
+   * that has signed in with Google (`findOrCreateDevUser`), and in `AUTH_DEV_EMAILS`
+   * for a deployment that wants the door open to one address only.
    */
   authDevEnabled:
     process.env.AUTH_DEV_BYPASS === "1" &&
     process.env.NODE_ENV !== "production",
+  /** Addresses the development sign-in may open. Empty means any. */
+  authDevEmails,
   /** How long a session lives. Fixed, not sliding: see docs/saas.md. */
-  sessionTtlDays: Number(process.env.SESSION_TTL_DAYS ?? 30),
+  sessionTtlDays: envNumber("SESSION_TTL_DAYS", 30, { min: 1, max: 365 }),
 
   /**
    * Invitations. Without a provider the invite link is logged instead of sent,
@@ -248,10 +317,34 @@ export const env = {
    * and why the create-invite response always carries the link back to the
    * owner, who can pass it on by hand.
    */
-  inviteTtlDays: Number(process.env.INVITE_TTL_DAYS ?? 7),
+  inviteTtlDays: envNumber("INVITE_TTL_DAYS", 7, { min: 1, max: 365 }),
   mailFrom: process.env.MAIL_FROM?.trim() ?? "qqdraw <no-reply@qqdraw.local>",
   resendApiKey: process.env.RESEND_API_KEY?.trim() ?? "",
   mailEnabled: (process.env.RESEND_API_KEY?.trim() ?? "") !== "",
+
+  /**
+   * Abuse ceilings. The product has no accounts to bill and no traffic to shape,
+   * but it does have three things that cost money or reach a stranger: creating
+   * boards, inviting by email, and sending mail. Each is bounded per hour per
+   * account, and mail additionally per process so one deployment cannot be used
+   * to fan out through the provider's account.
+   */
+  boardsPerHour: envNumber("BOARDS_PER_HOUR", 60, {
+    min: 1,
+    integer: true,
+  }),
+  invitesPerHour: envNumber("INVITES_PER_HOUR", 30, {
+    min: 1,
+    integer: true,
+  }),
+  invitesPerBoardPerHour: envNumber("INVITES_PER_BOARD_PER_HOUR", 20, {
+    min: 1,
+    integer: true,
+  }),
+  mailSendsPerHour: envNumber("MAIL_SENDS_PER_HOUR", 100, {
+    min: 1,
+    integer: true,
+  }),
 
   /**
    * The agent's judgement layer (TypeSafe). Without a key there is no model to
@@ -307,8 +400,27 @@ export const env = {
    * How long a room may sit in memory without clients before it is flushed and
    * dropped. Rooms are rebuilt from Postgres on the next join.
    */
-  roomIdleMs: Number(process.env.ROOM_IDLE_MS ?? 60_000),
-  sceneFlushMs: Number(process.env.SCENE_FLUSH_MS ?? 1_500),
+  roomIdleMs: envNumber("ROOM_IDLE_MS", 60_000, { min: 1_000 }),
+  sceneFlushMs: envNumber("SCENE_FLUSH_MS", 1_500, { min: 50 }),
+  /**
+   * How much scene one board may hold.
+   *
+   * Files have had a ceiling since they moved out of the row; elements had none,
+   * which meant any signed-in person on a public board could grow one in memory
+   * and in Postgres without limit. Two bounds rather than one because they fail
+   * differently: `maxBoardElements` stops a flood of small shapes, and
+   * `maxBoardSceneBytes` stops ten thousand large ones. A board already over a
+   * bound when it loads is left alone — dropping stored work to meet a limit is
+   * not a limit, it is data loss.
+   */
+  maxBoardElements: envNumber("MAX_BOARD_ELEMENTS", 20_000, {
+    min: 1,
+    integer: true,
+  }),
+  maxBoardSceneBytes: envNumber("MAX_BOARD_SCENE_BYTES", 16 * 1024 * 1024, {
+    min: 1024,
+    integer: true,
+  }),
   /**
    * How many bytes of files one board may keep.
    *
@@ -316,7 +428,10 @@ export const env = {
    * which is what grows over time. Files the canvas no longer references stop
    * counting once the room settles, so deleting an image makes room again.
    */
-  maxBoardFileBytes: Number(process.env.MAX_BOARD_FILE_BYTES ?? 100 * 1024 * 1024),
+  maxBoardFileBytes: envNumber("MAX_BOARD_FILE_BYTES", 100 * 1024 * 1024, {
+    min: 1024,
+    integer: true,
+  }),
   /**
    * Where uploaded bytes live. Postgres keeps the metadata (`board_files`); the
    * bytes themselves are content-addressed blobs, so a board's row stays small
@@ -326,3 +441,17 @@ export const env = {
    */
   filesDir,
 };
+
+/**
+ * Names the door that is open, on every boot, rather than in a comment.
+ *
+ * A password-free sign-in is the one setting where "it was on in the .env" is
+ * indistinguishable from "the deployment is compromised", so it says so out
+ * loud. It is a warning and not a failure because development needs it.
+ */
+if (env.authDevEnabled) {
+  console.warn(
+    "\n  WARNING  dev sign-in is enabled (AUTH_DEV_BYPASS=1). No password is required," +
+      "\n           and NODE_ENV is not \"production\". Turn it off for anything public.\n",
+  );
+}

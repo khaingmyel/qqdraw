@@ -8,7 +8,10 @@ services:
       POSTGRES_PASSWORD: qqdraw
       POSTGRES_DB: qqdraw
     ports:
-      - "5432:5432"
+      # Loopback only: this is a development database with a development
+      # password, and publishing it on every interface makes it a database anyone
+      # on the network can reach with a password they can read in this file.
+      - "127.0.0.1:5432:5432"
     volumes:
       - qqdraw-pgdata:/var/lib/postgresql/data
     healthcheck:

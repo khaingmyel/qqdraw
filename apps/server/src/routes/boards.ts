@@ -31,6 +31,12 @@ import {
 import { sessionUser } from "../auth/session.ts";
 import { env } from "../env.ts";
 import { sendInviteMail } from "../mail/index.ts";
+import {
+  boardsCreatedLimit,
+  invitesPerBoardLimit,
+  invitesSentLimit,
+  retryAfterLabel,
+} from "../platform/limits.ts";
 import { roomRegistry } from "../realtime/rooms.ts";
 import { getPlatformSettings } from "../platform/settings.ts";
 
@@ -48,6 +54,22 @@ const createTitleSchema = t.String({ maxLength: MAX_BOARD_TITLE_LENGTH });
 const visibilitySchema = t.Union(
   BOARD_VISIBILITIES.map((value) => t.Literal(value)),
 );
+
+/**
+ * An address, partly hidden.
+ *
+ * Enough to recognise your own mailbox and not enough to harvest a stranger's:
+ * the invite token travels by email, so whoever holds it is usually the invitee,
+ * but a forwarded link should not hand over the address it was sent to.
+ */
+function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at <= 0) return "***";
+
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  return `${local.slice(0, 1)}${local.length > 1 ? "***" : ""}@${domain}`;
+}
 
 export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
   .get("/health", () => ({ ok: true, uptime: process.uptime() }), {
@@ -89,6 +111,16 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
             error: `This platform allows ${limit} board${limit === 1 ? "" : "s"} per account. Delete one to make room.`,
           });
         }
+      }
+
+      // A burst ceiling on top of the stored cap: a cap of "none" is the default,
+      // and even an uncapped account should not be able to make a thousand boards
+      // in a minute.
+      const quota = boardsCreatedLimit.take(user.id);
+      if (!quota.allowed) {
+        return status(429, {
+          error: `That is ${quota.limit} new boards this hour — try again in ${retryAfterLabel(quota.retryAfterMs)}`,
+        });
       }
 
       const board = await createBoard(
@@ -232,6 +264,23 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
       const email = body.email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return status(400, { error: "Enter an email address" });
+      }
+
+      // An invitation is a mail send and a membership row, so it is bounded:
+      // per person and per board. Without this, one owner could enumerate the
+      // account table one address at a time and spend the deployment's mail
+      // reputation doing it.
+      const perPerson = invitesSentLimit.take(user.id);
+      if (!perPerson.allowed) {
+        return status(429, {
+          error: `That is ${perPerson.limit} invitations this hour — try again in ${retryAfterLabel(perPerson.retryAfterMs)}`,
+        });
+      }
+      const perBoard = invitesPerBoardLimit.take(params.id);
+      if (!perBoard.allowed) {
+        return status(429, {
+          error: `This board has sent ${perBoard.limit} invitations this hour — try again in ${retryAfterLabel(perBoard.retryAfterMs)}`,
+        });
       }
 
       const account = await userByEmail(email);
@@ -522,16 +571,27 @@ export const boardRoutes = new Elysia({ prefix: "/api", tags: ["boards"] })
 
   .get(
     "/invites/:token",
-    async ({ params, status }) => {
+    async ({ request, params, status }) => {
       const invite = await findBoardInvite(params.token);
       if (!invite) {
         return status(404, { error: "Invitation not found" });
       }
 
+      // The page has to say whether this link is for the signed-in person, but
+      // it must not publish the address the link was sent to: a forwarded
+      // invitation should teach its holder enough to recognise the mailbox, not
+      // enough to harvest it. So the address is masked here and the question is
+      // answered here, by the same authority that will accept the link.
+      const viewer = await sessionUser(request);
+      const forYou =
+        viewer !== null &&
+        viewer.email.trim().toLowerCase() === invite.email.trim().toLowerCase();
+
       return {
         boardId: invite.boardId,
         boardTitle: invite.boardTitle,
-        email: invite.email,
+        email: maskEmail(invite.email),
+        forYou,
         expiresAt: invite.expiresAt,
       };
     },

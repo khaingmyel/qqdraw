@@ -651,14 +651,19 @@ async function main() {
     assert(
       !scopeDoor.socket.messages.some(
         (message) =>
-          message.t === "peer-joined" && message.peer.userId === "knocker",
+          message.t === "peer-joined" &&
+          message.peer.userId === knockPending.self.userId,
       ),
       "a guest who was refused was seated anyway",
     );
 
     scopeDoor.admitAll();
 
-    // A guest with no account can hold a live connection to it.
+    // A guest with no account can hold a live connection to it — and it joins as
+    // whoever the *server* says, even when it asks to be the owner. The claimed id
+    // is what used to decide eviction, so a guest that named itself the owner
+    // survived the board being closed; this socket claims exactly that id and is
+    // expected to be evicted anyway, below.
     const publicGuest = await TestSocket.connect();
     sockets.push(publicGuest);
     const publicGuestClosed = new Promise<number>((resolve) => {
@@ -669,11 +674,23 @@ async function main() {
     publicGuest.send({
       t: "hello",
       boardId: scopeId,
-      user: { userId: "scope-guest", name: "Scope Guest" },
+      user: { userId: aliceAccount.user.id, name: "Scope Guest" },
     });
-    await publicGuest.waitFor(
+    const publicGuestWelcome = (await publicGuest.waitFor(
       "guest welcome",
       (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      publicGuestWelcome.self.guest === true,
+      "a socket with no session is told it is a guest",
+    );
+    assert(
+      publicGuestWelcome.self.userId !== aliceAccount.user.id,
+      "a guest cannot claim an account id",
+    );
+    assert(
+      publicGuestWelcome.self.userId.startsWith("guest:"),
+      `a guest is given a server id (got ${publicGuestWelcome.self.userId})`,
     );
 
     const toPrivate = await fetch(`${BASE}/api/boards/${scopeId}`, {
@@ -793,14 +810,38 @@ async function main() {
     const inviteBody = (await inviteInfo.json()) as {
       email: string;
       boardTitle: string;
+      forYou: boolean;
     };
+    // The address is masked for anyone holding the link: a forwarded invitation
+    // should not hand over the mailbox it was sent to.
     assert(
-      inviteBody.email === "newcomer@smoke.test",
-      "the invite names the address it was sent to",
+      inviteBody.email === "n***@smoke.test",
+      `the invite masks the address it was sent to (got ${inviteBody.email})`,
+    );
+    assert(
+      inviteBody.email !== "newcomer@smoke.test",
+      "the invite does not publish the full address",
+    );
+    assert(
+      inviteBody.forYou === false,
+      "an anonymous lookup is not told it is for them",
     );
     assert(
       inviteBody.boardTitle === "Visibility board",
       "the invite names the board",
+    );
+
+    // ...and someone else's session is told the same, by the server, rather than
+    // comparing a masked address on the page.
+    const inviteAsOwner = await fetch(`${BASE}/api/invites/${inviteToken}`, {
+      headers: { cookie: aliceAccount.cookie },
+    });
+    const inviteAsOwnerBody = (await inviteAsOwner.json()) as {
+      forYou: boolean;
+    };
+    assert(
+      inviteAsOwnerBody.forYou === false,
+      "the lookup answers for the signed-in account, not for the token",
     );
 
     const acceptAnon = await fetch(`${BASE}/api/invites/${inviteToken}/accept`, {
@@ -823,6 +864,17 @@ async function main() {
     // The invitee signs in for the first time — which is the whole point of the
     // emailed link: it no longer requires an existing account.
     const newcomer = await signIn("newcomer@smoke.test", "Newcomer");
+
+    const inviteAsInvitee = await fetch(`${BASE}/api/invites/${inviteToken}`, {
+      headers: { cookie: newcomer.cookie },
+    });
+    const inviteAsInviteeBody = (await inviteAsInvitee.json()) as {
+      forYou: boolean;
+    };
+    assert(
+      inviteAsInviteeBody.forYou === true,
+      "the invitee's own session is recognised",
+    );
     const acceptRight = await fetch(
       `${BASE}/api/invites/${inviteToken}/accept`,
       { method: "POST", headers: { cookie: newcomer.cookie } },
@@ -1070,18 +1122,20 @@ async function main() {
       boardId: scopeId,
       user: { userId: "kick-me", name: "Kick Me" },
     });
-    await kickedGuest.waitFor(
+    const kickedGuestWelcome = (await kickedGuest.waitFor(
       "guest welcome",
       (message) => message.t === "welcome",
-    );
+    )) as Extract<ServerMessage, { t: "welcome" }>;
 
+    // The owner kicks by the id the server gave that connection — which is what
+    // the members panel shows — not by anything the guest claimed.
     const kicked = await fetch(`${BASE}/api/boards/${scopeId}/kick`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         cookie: aliceAccount.cookie,
       },
-      body: JSON.stringify({ userId: "kick-me" }),
+      body: JSON.stringify({ userId: kickedGuestWelcome.self.userId }),
     });
     assert(kicked.status === 200, `kick returned ${kicked.status}`);
 
@@ -1094,7 +1148,7 @@ async function main() {
       `a kicked guest closed with ${kickCode}, expected 4409`,
     );
 
-    // A kick is a disconnect, not a revocation: the same identity may rejoin.
+    // A kick is a disconnect, not a revocation: a new connection may rejoin.
     const rejoinedGuest = await TestSocket.connect();
     sockets.push(rejoinedGuest);
     rejoinedGuest.send({
@@ -1102,9 +1156,13 @@ async function main() {
       boardId: scopeId,
       user: { userId: "kick-me", name: "Kick Me" },
     });
-    await rejoinedGuest.waitFor(
+    const rejoinedWelcome = (await rejoinedGuest.waitFor(
       "kicked guest may rejoin",
       (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
+    assert(
+      rejoinedWelcome.self.userId !== kickedGuestWelcome.self.userId,
+      "a reconnecting guest is a new connection, not the one that was kicked",
     );
 
     const memberKick = await fetch(`${BASE}/api/boards/${scopeId}/kick`, {
@@ -1113,7 +1171,7 @@ async function main() {
         "content-type": "application/json",
         cookie: bobAccount.cookie,
       },
-      body: JSON.stringify({ userId: "kick-me" }),
+      body: JSON.stringify({ userId: rejoinedWelcome.self.userId }),
     });
     assert(
       memberKick.status === 403,
@@ -1260,11 +1318,16 @@ async function main() {
       boardId,
       user: { userId: "bob", name: "Bob" },
     });
-    await bob.waitFor("bob welcome", (message) => message.t === "welcome");
+    const welcomeB = (await bob.waitFor(
+      "bob welcome",
+      (message) => message.t === "welcome",
+    )) as Extract<ServerMessage, { t: "welcome" }>;
 
     await alice.waitFor(
       "alice sees bob join",
-      (message) => message.t === "peer-joined" && message.peer.userId === "bob",
+      (message) =>
+        message.t === "peer-joined" &&
+        message.peer.userId === welcomeB.self.userId,
     );
     console.log("• Two peers joined");
 
@@ -1306,7 +1369,9 @@ async function main() {
     late.ws.close();
     await alice.waitFor(
       "alice sees the late joiner leave",
-      (message) => message.t === "peer-left" && message.userId === "late",
+      (message) =>
+        message.t === "peer-left" &&
+        message.userId === lateWelcome.self.userId,
     );
 
     // Element accepted and relayed to the other peer.
@@ -1317,7 +1382,7 @@ async function main() {
         message.t === "elements" &&
         message.elements.some((entry) => entry.id === "rect-1"),
     )) as Extract<ServerMessage, { t: "elements" }>;
-    assert(relayed.from === "alice", "Relay attributes the sender");
+    assert(relayed.from === welcomeA.self.userId, "Relay attributes the sender");
 
     // Stale patch (same version, higher nonce) must lose, and the author is
     // told the authoritative version so their local copy converges.
@@ -1362,7 +1427,8 @@ async function main() {
     });
     const presence = (await bob.waitFor(
       "bob receives presence",
-      (message) => message.t === "presence" && message.userId === "alice",
+      (message) =>
+        message.t === "presence" && message.userId === welcomeA.self.userId,
     )) as Extract<ServerMessage, { t: "presence" }>;
     assert(presence.pointer?.x === 12, "Pointer coordinates are relayed");
     assert(
@@ -1422,11 +1488,13 @@ async function main() {
     bob.close();
     await alice.waitFor(
       "alice sees bob leave",
-      (message) => message.t === "peer-left" && message.userId === "bob",
+      (message) =>
+        message.t === "peer-left" && message.userId === welcomeB.self.userId,
     );
 
-    // Presence is per connection, not per user: two tabs of the same browser
-    // must be two cursors, because they share one user id.
+    // Presence is per connection: two tabs are two cursors. Each anonymous tab
+    // is given its own id by the server, so they are two people here — which is
+    // exactly what the canvas needs them to be.
     const daveA = await TestSocket.connect();
     sockets.push(daveA);
     daveA.send({
@@ -1452,11 +1520,16 @@ async function main() {
     )) as Extract<ServerMessage, { t: "welcome" }>;
     assert(
       welcomeDaveA.self.socketId !== welcomeDaveB.self.socketId,
-      "Two connections of one user are two sockets",
+      "Two connections of one browser are two sockets",
     );
     assert(
-      welcomeDaveB.presence[welcomeDaveA.self.socketId]?.userId === "dave",
-      "A tab sees the other tab of the same user in the presence snapshot",
+      welcomeDaveA.self.userId !== welcomeDaveB.self.userId,
+      "Two anonymous tabs are given two ids, whatever they claimed",
+    );
+    assert(
+      welcomeDaveB.presence[welcomeDaveA.self.socketId]?.userId ===
+        welcomeDaveA.self.userId,
+      "A tab sees the other tab of the same browser in the presence snapshot",
     );
 
     daveA.send({
@@ -1490,8 +1563,16 @@ async function main() {
       (message) => message.t === "welcome",
     )) as Extract<ServerMessage, { t: "welcome" }>;
     assert(
-      welcomeE.peers.filter((entry) => entry.userId === "dave").length === 1,
-      "A user still present in another tab keeps one roster slot",
+      welcomeE.peers.some(
+        (entry) => entry.userId === welcomeDaveB.self.userId,
+      ),
+      "The tab still here is listed as a peer",
+    );
+    assert(
+      !welcomeE.peers.some(
+        (entry) => entry.userId === welcomeDaveA.self.userId,
+      ),
+      "The tab that closed is not still listed",
     );
 
     // Identity comes from the session, never from the wire: a signed-in socket

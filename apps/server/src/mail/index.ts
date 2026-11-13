@@ -1,4 +1,5 @@
 import { env } from "../env.ts";
+import { mailSendsLimit, retryAfterLabel } from "../platform/limits.ts";
 
 /**
  * Outbound mail, deliberately one function wide.
@@ -42,6 +43,18 @@ export async function sendInviteMail(
 
   if (!env.mailEnabled) {
     console.log(`[mail] ${subject}\n[mail] to: ${mail.to}\n[mail] ${mail.url}`);
+    return { delivered: false };
+  }
+
+  // One budget for the whole process, checked here rather than in the route so
+  // every future sender inherits it. Refusing to send is not a failure of the
+  // invitation: the link still goes back to the owner, who can pass it on.
+  const budget = mailSendsLimit.take("global");
+  if (!budget.allowed) {
+    console.warn(
+      `[mail] send budget of ${budget.limit}/hour is spent; not sending to ${mail.to}. ` +
+        `Free again in ${retryAfterLabel(budget.retryAfterMs)}.`,
+    );
     return { delivered: false };
   }
 
