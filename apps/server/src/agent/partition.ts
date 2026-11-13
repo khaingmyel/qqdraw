@@ -1,5 +1,7 @@
 import { MAX_AGENT_NODES, MAX_AGENT_ROLE_LENGTH } from "@qqdraw/shared";
+import { parseEdits, type EditAction } from "./edit.ts";
 import { parsePlan, type DiagramPlan } from "./plan.ts";
+import { parseSketch, type Sketch } from "./sketch.ts";
 
 /**
  * How a supervisor splits one request into regions it can hand to workers.
@@ -25,6 +27,66 @@ export type RegionPlan = {
 };
 
 export type Partition = { regions: RegionPlan[] };
+
+/**
+ * What a planner may answer with.
+ *
+ * Two modes rather than one shape, because "the architecture of Shopify" and
+ * "a big circle in the centre" are different jobs. A diagram is a graph code
+ * lays out; a sketch is primitives code places. Forcing the second through the
+ * first is what made every answer look like a wall of boxes.
+ *
+ * A missing `mode` reads as `diagram`, so the stub and older answers keep
+ * working.
+ */
+export type AgentPlan =
+  | { kind: "diagram"; regions: RegionPlan[] }
+  | { kind: "sketch"; sketch: Sketch }
+  | { kind: "edit"; edits: EditAction[] };
+
+export type AgentPlanParse =
+  | { ok: true; plan: AgentPlan }
+  | { ok: false; error: string };
+
+/**
+ * Parses either mode, from an untrusted model answer.
+ *
+ * `parsePartition` and `parseSketch` stay separate: each names its own failing
+ * path, which is what makes a repair turn fixable.
+ */
+export function parseAgentPlan(value: unknown): AgentPlanParse {
+  if (!isRecord(value)) {
+    return { ok: false, error: "the answer must be an object" };
+  }
+
+  // Already-validated plans are re-validated rather than trusted: the model path
+  // parses once and returns the plan, and the orchestrator parses what it is
+  // handed. Accepting either shape is what keeps one parse from rejecting the
+  // other's work.
+  if (value.kind === "edit" || value.mode === "edit") {
+    const parsed = parseEdits(value.edits);
+    return parsed.ok
+      ? { ok: true, plan: { kind: "edit", edits: parsed.edits } }
+      : { ok: false, error: `edits: ${parsed.error}` };
+  }
+
+  if (value.kind === "sketch" || value.mode === "sketch") {
+    const parsed = parseSketch(value.sketch);
+    return parsed.ok
+      ? { ok: true, plan: { kind: "sketch", sketch: parsed.sketch } }
+      : { ok: false, error: `sketch: ${parsed.error}` };
+  }
+
+  const parsed = parsePartition(
+    value.kind === "diagram" ? { regions: value.regions } : value,
+  );
+  return parsed.ok
+    ? {
+        ok: true,
+        plan: { kind: "diagram", regions: parsed.partition.regions },
+      }
+    : { ok: false, error: parsed.error };
+}
 
 /**
  * The supervisor is itself a node, so workers get one fewer slot.

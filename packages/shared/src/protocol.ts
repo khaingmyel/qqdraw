@@ -204,6 +204,7 @@ export const AGENT_TURN_STATES = [
   "done",
   "failed",
   "cancelled",
+  "reverted",
 ] as const;
 
 export type AgentTurnState = (typeof AGENT_TURN_STATES)[number];
@@ -290,6 +291,15 @@ export type ClientMessage =
    * put the work. Optional: an older client simply does not say.
    */
   | { t: "ask"; prompt: string; viewport?: ViewportBounds }
+  /**
+   * Undo one agent turn.
+   *
+   * Names a request rather than elements: the board already records which turn
+   * produced each element, so undoing is a tombstone per element of that turn
+   * rather than an inference about what looks related. Ids are the server's, so
+   * this can only name work that exists.
+   */
+  | { t: "revert"; requestId: string }
   | { t: "ping" };
 
 /* -------------------------------------------------------------------------- */
@@ -573,6 +583,13 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
       }
 
       return { ok: true, value: { t: "ask", prompt, ...(viewport ? { viewport } : {}) } };
+    }
+
+    case "revert": {
+      if (!isShortString(payload.requestId, 64)) {
+        return { ok: false, error: "revert needs a request id" };
+      }
+      return { ok: true, value: { t: "revert", requestId: payload.requestId } };
     }
 
     case "follow": {

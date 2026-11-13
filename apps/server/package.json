@@ -12,6 +12,7 @@
     "agent:probe": "bun scripts/probe-agent.ts",
     "agent:draw": "bun scripts/agent-draw.ts",
     "repair:indices": "bun scripts/repair-indices.ts",
+    "repair:tombstones": "bun scripts/prune-tombstones.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"

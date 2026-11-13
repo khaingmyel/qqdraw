@@ -182,5 +182,7 @@ export function useCollab(options: {
       connectionRef.current?.sendViewport(bounds),
     sendAsk: (prompt: string, viewport?: ViewportBounds) =>
       connectionRef.current?.sendAsk(prompt, viewport),
+    sendRevert: (requestId: string) =>
+      connectionRef.current?.sendRevert(requestId),
   };
 }

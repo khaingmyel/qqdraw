@@ -165,8 +165,22 @@ export function BoardScreen({
         // A worker's batch is a whole region, built in draw order; a person's is
         // the diff they just made. Only the first is worth drawing in.
         const reveal = revealRef.current;
-        if (agent && reveal) reveal.push(elements);
-        else enqueue({ kind: "elements", elements });
+        if (agent && reveal) {
+          reveal.push(elements);
+          return;
+        }
+
+        // A deletion can arrive while an agent batch is still painting — an
+        // undo, most often. Those elements must leave the queue too, or the rest
+        // of the batch lands after the tombstone.
+        if (reveal) {
+          const removed = elements
+            .filter((element) => element.isDeleted === true)
+            .map((element) => String(element.id));
+          if (removed.length > 0) reveal.drop(new Set(removed));
+        }
+
+        enqueue({ kind: "elements", elements });
       },
       onFiles: (files) => enqueue({ kind: "files", files }),
       onPresence: (message) => {
@@ -356,6 +370,7 @@ export function BoardScreen({
               )
             }
             onDismissNotice={collab.dismissNotice}
+            onUndo={collab.sendRevert}
           />
         </div>
 

@@ -6,11 +6,20 @@ import {
   MAX_PLAN_TITLE_LENGTH,
   PLAN_NODE_KINDS,
 } from "./plan.ts";
+import { MAX_EDITS } from "./edit.ts";
 import {
   MAX_PARTITION_REGIONS,
-  parsePartition,
+  parseAgentPlan,
   stubPartition,
 } from "./partition.ts";
+import {
+  MAX_GRID_CELLS,
+  MAX_SKETCH_ACTIONS,
+  MAX_SKETCH_POINTS,
+  SKETCH_ANCHORS,
+  SKETCH_SHAPES,
+  SKETCH_SIZES,
+} from "./sketch.ts";
 import type { Planner } from "./run.ts";
 
 /**
@@ -48,9 +57,34 @@ const REQUEST_TIMEOUT_MS = 60_000;
 /** One repair is worth it; a third attempt is just paying twice for the same answer. */
 const MAX_ATTEMPTS = 2;
 
-const SYSTEM_PROMPT = `You turn one request into a drawing: a few named regions, each with the nodes it needs and the edges between them.
+const SYSTEM_PROMPT = `You are the drawing hand on a shared whiteboard. Someone asks for something and you draw it, the way a person standing at the board would.
 
-Rules:
+You answer in one of two modes. Pick by what was asked, not by habit.
+
+## mode "sketch" — a picture
+Use it when the request names something a person would draw: a shape, an object, a scene, a figure, a few words. "a big circle in the centre", "a cat", "a sun over some clouds", "write hello".
+Answer with sketch.actions, in the order you would draw them:
+- { "op": "shape", "shape": one of ${SKETCH_SHAPES.join(" | ")}, "id": "h1", "at": {...}, "size": ... }
+- { "op": "text", "text": "...", "at": {...}, "size": ... } — a word, or a heading with "size": "large". Add "w" (a fraction of the view) when it is a block of prose, and "align": "left" so it reads as a paragraph.
+- { "op": "line", "length": 0.6, "angle": 90, "dashed": true } — a rule, an axis, a separator, a leader. Centred on "at"; "length" is a fraction of the view's width and "angle" is degrees from level (90 points down). Give "points" instead — [{ "x": -0.3, "y": 0 }, { "x": 0.2, "y": 0.35 }] — for a polyline, as offsets from "at".
+- { "op": "freedraw", "points": [...] } — a hand-drawn stroke: a scribble, a circle drawn round something, a freehand curve, an arrow you draw yourself. The points are offsets from "at" between -1 and 1, in the order a hand moves. "size" sets how heavy the stroke is.
+- { "op": "grid", "id": "t1", "columns": 18, "rows": 7, "cells": [{ "c": 1, "r": 1, "label": "H" }, ...] } — a table.
+- { "op": "connect", "from": "h1", "to": "b1", "label": "..." } — an arrow between two shapes you named.
+
+A grid is how a table is drawn: a timetable, a calendar, a seating chart, a scoreboard, a periodic table. "columns" and "rows" are the extent, "cells" lists only the cells that have something in them — c is the column from the left and r the row from the top, both starting at 1. "columns" and "rows" put nothing in the table: a grid draws only the cells you list, so list every entry and an empty grid draws nothing at all. Put the entry itself in "label". Leave a cell out to leave it blank. Do not draw the same table as a row of shapes, and never answer a table with a few boxes that merely name its parts: four boxes labelled "s block" and "p block" are not a periodic table, one grid of cells is.
+
+Place with "at": an anchor, one of ${SKETCH_ANCHORS.join(", ")}, and/or "x"/"y" as fractions 0..1 of what the person can see. "size" is one of ${SKETCH_SIZES.join(", ")} and is relative to the view; "big" means "large". Use "w"/"h" fractions only when a shape must be wider or taller than the words imply.
+Anything made of many loose items — a legend, a row of choices, a set of steps — needs a position for every item: give each one its own "x"/"y" and never two the same. Code lays out only what you leave unplaced, in a plain row, and it cannot know your grid. A table is the exception, because a grid places its own cells.
+Style is optional: "fill" and "stroke" take a colour name (none, white, gray, blue, teal, green, amber, orange, red, pink, purple, violet, yellow, black), plus "dashed", "rounded", "opacity" (0..1) and "angle" in degrees.
+Give a shape a "label" only when those words belong inside the shape.
+
+Draw the thing, not a diagram of it. Asked for a circle, answer with one ellipse — not three boxes and two arrows. Compose when the picture needs it: a cat is a circle for the head, two diamonds for the ears, an ellipse for the body, two small ellipses for eyes. Parts you place must not overlap unless the picture means them to. Add nothing nobody asked for — no frame, no legend, no heading. A sketch is capped at ${MAX_SKETCH_ACTIONS} actions; a good drawing rarely needs more than a dozen.
+
+A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses.
+
+## mode "diagram" — a system
+Use it when the request is a system, a process, a plan, an outline or a comparison: things made of parts and the relationships between them. "the architecture of Shopify", "how a bill becomes law", "a study plan for calculus".
+Answer with regions, each holding a plan of nodes and edges.
 - Answer with as many regions as the request actually needs, up to ${MAX_PARTITION_REGIONS}. One is a legitimate answer for a small request; more is not better.
 - A role is one or two lowercase words naming the region: "introduction", "checkout", "week-one".
 - Give a region as many nodes as it genuinely needs and no more. Two is a fine answer. Do not pad a small region to match a large one.
@@ -59,29 +93,271 @@ Rules:
 - A label is what a reader sees in a box: at most ${MAX_PLAN_LABEL_LENGTH} characters, in the words they would use themselves. Plain language beats jargon.
 - Label an edge when a reader would otherwise have to ask what it carries.
 - Regions must be independent. Never draw an edge from one region into another.
-- Never give positions, sizes, colours, coordinates or counts. Geometry is computed from what you say.
+- Never give positions, sizes, colours, coordinates or counts in this mode. Geometry is computed from what you say.
 
-This is used for any kind of request: a software architecture, a study plan, an essay outline, a project timeline, a decision the person is weighing up, a recipe. Read the request and choose the shape that fits it. Do not assume it is about software.
+## mode "edit" — a change to what is already there
+Use it when the request changes something on the board rather than adding to it: "make it bigger", "move the wheel left", "colour the body blue", "delete the roof", "rename the shop to store".
+The board is listed after the request, one element per line, each with a handle like e3, its type, its label in quotes, and [selected] when the asker has it selected.
+Answer with edits. Each edit names exactly one handle as "target":
+- { "op": "move", "target": "e3", "at": { "anchor": "center" } } — put its centre there. Or "by": { "x": 0.1, "y": -0.05 } to nudge it, as fractions of the view; negative is left and up.
+- { "op": "resize", "target": "e3", "scale": 1.5 } — scale is relative. Or "size": "small" | "medium" | "large" | "full", or "w"/"h" as fractions of the view.
+- { "op": "style", "target": "e3", "style": { "fill": "blue", "stroke": "black", "dashed": true, "rounded": true, "opacity": 0.5 } }
+- { "op": "text", "target": "e3", "text": "the new words" }
+- { "op": "delete", "target": "e3" }
+Prefer the selected element when the request says "this", "it", "that", or names nothing to go on. Otherwise pick the handle whose label and type fit the words. Use only handles from the list. If what was asked for is not on the board, draw it instead — do not bend the nearest thing into it. "Bigger" is a scale of about 1.3; "twice as big" is 2; "a bit smaller" is 0.8.
 
-If the request is vague, choose a sensible, conventional structure and name it. Do not ask questions.`;
+## Choosing
+A change to something that already exists is an edit. A picture is a sketch. A structure with parts that connect is a diagram. Something laid out in rows and columns — a periodic table, a timetable, a calendar — is a sketch with one grid, not a diagram and not a handful of boxes naming its regions. A single word or phrase is a sketch with one text action. If it is genuinely ambiguous, do what a person at a whiteboard would do.
+Never turn a request for one shape into a plan of boxes. Never turn a request for an architecture into a loose scatter of shapes — use the diagram, which lays it out properly.
+
+This is used for any kind of request: a software architecture, a study plan, an essay outline, a project timeline, a decision the person is weighing up, a recipe, a doodle. Do not assume it is about software.
+
+Example: "draw a big circle in the center" answers
+{"mode":"sketch","sketch":{"title":"Circle","actions":[{"op":"shape","id":"c1","shape":"ellipse","at":{"anchor":"center"},"size":"large"}]}}
+
+If the request is vague, choose a sensible, conventional reading and draw it. Do not ask questions.`;
 
 function repairPrompt(error: string): string {
   return `That could not be drawn: ${error}. Return the whole partition again, corrected. Keep every part that was already valid.`;
 }
 
 /**
+ * Where to put something, in the same words a person would use: an anchor
+ * and/or a pair of fractions of the view.
+ *
+ * Shared between drawing and editing because both place things against what
+ * the asker can see, and two copies would drift.
+ */
+const PLACEMENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    anchor: { type: "string", enum: [...SKETCH_ANCHORS] },
+    x: { type: "number" },
+    y: { type: "number" },
+  },
+} as const;
+
+/** Colours by name, never by hex: the palette is code's to choose. */
+const STYLE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    fill: { type: "string" },
+    stroke: { type: "string" },
+    dashed: { type: "boolean" },
+    rounded: { type: "boolean" },
+    opacity: { type: "number" },
+  },
+} as const;
+
+/**
+ * A stroke offset, relative to the stroke's anchor.
+ *
+ * Negative on purpose: half of every shape is up and left of its centre.
+ */
+const POINT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["x", "y"],
+  properties: {
+    x: { type: "number" },
+    y: { type: "number" },
+  },
+} as const;
+
+/**
  * The wire shape, written as JSON Schema so a provider can constrain decoding.
+ *
+ * Each action is its own schema rather than one flat object that merely allows
+ * every field. That distinction is the whole difference between "you may name a
+ * grid" and "a grid must list its cells": with the permissive version a model
+ * asked for a table answered an empty lattice, and nothing in the contract said
+ * otherwise.
  *
  * `strict` is left off by the caller and `edges[].label` is not required: strict
  * mode insists every property be required, and an edge without a label is a
- * legitimate answer. Providers that reject the looser shape are handled by the
+ * legitimate answer. Providers that reject this shape are handled by the
  * fallback ladder in the transport, not by weakening the schema here.
  */
+export const ACTION_SCHEMA = {
+  anyOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["op", "shape"],
+      properties: {
+        op: { type: "string", enum: ["shape"] },
+        id: { type: "string", maxLength: 32 },
+        shape: { type: "string", enum: [...SKETCH_SHAPES] },
+        at: PLACEMENT_SCHEMA,
+        size: { type: "string", enum: [...SKETCH_SIZES] },
+        w: { type: "number" },
+        h: { type: "number" },
+        label: { type: "string", maxLength: 64 },
+        style: STYLE_SCHEMA,
+        angle: { type: "number" },
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["op", "text"],
+      properties: {
+        op: { type: "string", enum: ["text"] },
+        id: { type: "string", maxLength: 32 },
+        text: { type: "string", maxLength: 200 },
+        at: PLACEMENT_SCHEMA,
+        size: { type: "string", enum: [...SKETCH_SIZES] },
+        style: STYLE_SCHEMA,
+        angle: { type: "number" },
+        align: { type: "string", enum: ["left", "center", "right"] },
+        w: { type: "number" },
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      // `length` or `points` is what makes a line a line; the parser refuses an
+      // empty one, and the schema should not invite it either.
+      required: ["op"],
+      properties: {
+        op: { type: "string", enum: ["line"] },
+        id: { type: "string", maxLength: 32 },
+        at: PLACEMENT_SCHEMA,
+        length: { type: "number" },
+        angle: { type: "number" },
+        points: {
+          type: "array",
+          minItems: 2,
+          maxItems: MAX_SKETCH_POINTS,
+          items: POINT_SCHEMA,
+        },
+        dashed: { type: "boolean" },
+        style: STYLE_SCHEMA,
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["op", "points"],
+      properties: {
+        op: { type: "string", enum: ["freedraw"] },
+        id: { type: "string", maxLength: 32 },
+        at: PLACEMENT_SCHEMA,
+        points: {
+          type: "array",
+          minItems: 2,
+          maxItems: MAX_SKETCH_POINTS,
+          items: POINT_SCHEMA,
+        },
+        size: { type: "string", enum: [...SKETCH_SIZES] },
+        style: STYLE_SCHEMA,
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      // `cells` is required on purpose. Without it a model could satisfy the
+      // schema by naming a lattice and listing nothing — which it did, twice,
+      // answering a periodic table with an empty grid and no way to tell.
+      required: ["op", "columns", "rows", "cells"],
+      properties: {
+        op: { type: "string", enum: ["grid"] },
+        id: { type: "string", maxLength: 32 },
+        columns: { type: "number" },
+        rows: { type: "number" },
+        cells: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_GRID_CELLS,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["c", "r", "label"],
+            properties: {
+              c: { type: "number" },
+              r: { type: "number" },
+              label: { type: "string", maxLength: 64 },
+            },
+          },
+        },
+        at: PLACEMENT_SCHEMA,
+        size: { type: "string", enum: [...SKETCH_SIZES] },
+        w: { type: "number" },
+        h: { type: "number" },
+        style: STYLE_SCHEMA,
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["op", "from", "to"],
+      properties: {
+        op: { type: "string", enum: ["connect"] },
+        id: { type: "string", maxLength: 32 },
+        from: { type: "string", maxLength: 32 },
+        to: { type: "string", maxLength: 32 },
+        label: { type: "string", maxLength: 64 },
+        dashed: { type: "boolean" },
+        arrowhead: { type: "boolean" },
+      },
+    },
+  ],
+} as const;
+
+/**
+ * One change to an element already on the board.
+ *
+ * `target` is a handle (`e3`) rather than an element id: a model cannot be
+ * trusted to echo a uuid intact, and a handle is what the inventory it was
+ * given uses.
+ */
+export const EDIT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["op", "target"],
+  properties: {
+    op: { type: "string", enum: ["move", "resize", "style", "text", "delete"] },
+    target: { type: "string", maxLength: 32 },
+    at: PLACEMENT_SCHEMA,
+    by: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        x: { type: "number" },
+        y: { type: "number" },
+      },
+    },
+    scale: { type: "number" },
+    size: { type: "string", enum: [...SKETCH_SIZES] },
+    w: { type: "number" },
+    h: { type: "number" },
+    style: STYLE_SCHEMA,
+    text: { type: "string", maxLength: 200 },
+  },
+} as const;
+
 export const PARTITION_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["regions"],
+  required: ["mode"],
   properties: {
+    mode: { type: "string", enum: ["sketch", "diagram", "edit"] },
+    sketch: {
+      type: "object",
+      additionalProperties: false,
+      required: ["actions"],
+      properties: {
+        title: { type: "string", maxLength: 80 },
+        actions: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_SKETCH_ACTIONS,
+          items: ACTION_SCHEMA,
+        },
+      },
+    },
     regions: {
       type: "array",
       minItems: 1,
@@ -131,6 +407,12 @@ export const PARTITION_SCHEMA = {
           },
         },
       },
+    },
+    edits: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_EDITS,
+      items: EDIT_SCHEMA,
     },
   },
 } as const;
@@ -338,10 +620,17 @@ export function createLlmPlanner(options: {
   transport: ChatTransport;
 }): Planner {
   return {
-    async partition({ prompt, signal }) {
+    async partition({ prompt, signal, boardInventory }) {
+      // The inventory is appended rather than put in the system prompt: it
+      // changes every turn, and a model that sees it next to the request treats
+      // "the wheel" as a thing in front of it rather than a general concept.
+      const userContent = boardInventory
+        ? `${prompt}\n\nBoard, one element per line, with a handle:\n${boardInventory}`
+        : prompt;
+
       const messages: ChatMessage[] = [
         { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: prompt },
+        { role: "user", content: userContent },
       ];
 
       let lastError = "the answer was not JSON";
@@ -353,12 +642,18 @@ export function createLlmPlanner(options: {
           signal,
         });
 
+        if (process.env.AGENT_DEBUG) {
+          // Long enough to hold a table: an answer that is cut short here is the
+          // one case where the shape of the whole answer is the diagnosis.
+          console.error(`[agent] raw answer: ${text.slice(0, 6000)}`);
+        }
+
         if (signal.aborted) throw new Error("The request was cancelled.");
 
         const value = extractJson(text);
         if (value !== null) {
-          const parsed = parsePartition(value);
-          if (parsed.ok) return parsed.partition;
+          const parsed = parseAgentPlan(value);
+          if (parsed.ok) return parsed.plan;
           lastError = parsed.error;
         }
 

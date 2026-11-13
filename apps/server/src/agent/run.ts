@@ -1,4 +1,5 @@
 import {
+  revealDurationMs,
   type AgentNode,
   type AgentTurn,
   type AgentTurnState,
@@ -7,11 +8,24 @@ import {
 } from "@qqdraw/shared";
 import { buildDiagram } from "./build.ts";
 import {
+  editCandidates,
+  inventoryText,
+  resolveEdits,
+  type EditAction,
+  type EditCandidate,
+} from "./edit.ts";
+import {
   layoutPlan,
   packArtifacts,
   type PlacedArtifact,
 } from "./layout.ts";
-import { parsePartition, type RegionPlan } from "./partition.ts";
+import { parseAgentPlan, type RegionPlan } from "./partition.ts";
+import {
+  resolveSketch,
+  sketchFrame,
+  type Sketch,
+  type SketchViewport,
+} from "./sketch.ts";
 import type { Room } from "../realtime/rooms.ts";
 
 /**
@@ -53,6 +67,14 @@ export type AgentBoard = {
   add(elements: SceneElement[], from: string): void;
   /** Publishes the whole supervision tree, which is what the rail renders. */
   publish(turn: AgentTurn): void;
+  /**
+   * What is on the board right now.
+   *
+   * Editing needs to know what exists. Optional so a board that cannot answer
+   * still supports drawing; a turn that asks for an edit then finds nothing to
+   * edit, which is a failure it can report rather than a crash.
+   */
+  elements?(): readonly SceneElement[];
 };
 
 export type Planner = {
@@ -61,7 +83,17 @@ export type Planner = {
    * `parsePartition` rather than trusting the type, because a model that returns
    * the wrong shape is a bad day, not a broken build.
    */
-  partition(input: { prompt: string; signal: AbortSignal }): Promise<unknown>;
+  partition(input: {
+    prompt: string;
+    signal: AbortSignal;
+    /**
+     * What is already on the board, with a handle per element.
+     *
+     * Passed to the model so "make the wheel bigger" can name `e6`. Built by the
+     * orchestrator, which is the side that knows the board.
+     */
+    boardInventory?: string;
+  }): Promise<unknown>;
 };
 
 export type RunInput = {
@@ -74,6 +106,21 @@ export type RunInput = {
   requestId: string;
   /** Top-left of the whole turn in scene coordinates. */
   origin?: Point;
+  /**
+   * What the asker can see, in scene coordinates.
+   *
+   * A sketch is placed against this — "centre", "large" — because a drawing is
+   * made where the person is looking, not at an arbitrary anchor. Absent, the
+   * sketch falls back to a sensible box past `origin`.
+   */
+  viewport?: SketchViewport | null;
+  /**
+   * The asker's current selection.
+   *
+   * An edit prefers it: "make it bigger" means the thing they are holding, not
+   * whatever else the model finds on the board.
+   */
+  selection?: readonly string[];
   /**
    * Stops the wave. What has already been drawn stays: a half-finished diagram a
    * person can keep editing beats a board that empties itself under them.
@@ -298,13 +345,84 @@ export class LocalOrchestrator implements Orchestrator {
     try {
       publish("thinking");
 
-      const raw = await planner.partition({ prompt, signal });
+      // The board as it stands, with a handle per element. Built before asking
+      // so the model can name what is already there; an empty board simply
+      // leaves the inventory out, which is how a drawing request stays a
+      // drawing request.
+      const elements = board.elements?.() ?? [];
+      const candidates = editCandidates(elements, input.selection ?? []);
+      const boardInventory =
+        candidates.length > 0 ? inventoryText(candidates) : undefined;
+
+      const raw = await planner.partition({ prompt, signal, boardInventory });
       if (signal.aborted) return finish("cancelled", "The request was cancelled.");
 
-      const parsed = parsePartition(raw);
+      const parsed = parseAgentPlan(raw);
       if (!parsed.ok) return finish("failed", parsed.error);
 
-      const { regions } = parsed.partition;
+      if (parsed.plan.kind === "edit") {
+        regionsPlanned = 1;
+
+        const edited = await this.drawEdits({
+          board,
+          actions: parsed.plan.edits,
+          candidates,
+          elements,
+          requestId,
+          by,
+          origin,
+          viewport: input.viewport,
+          signal,
+          publish,
+          supervisor,
+          nodes,
+          seated,
+          onElements: (count) => {
+            elementsDrawn += count;
+          },
+        });
+
+        if (signal.aborted) {
+          return finish("cancelled", "The request was cancelled.");
+        }
+
+        return finish(
+          edited.applied > 0 ? "done" : "failed",
+          edited.reason ?? (edited.applied > 0 ? null : "Nothing on the board matched that."),
+        );
+      }
+
+      if (parsed.plan.kind === "sketch") {
+        regionsPlanned = 1;
+
+        const drawn = await this.drawSketch({
+          board,
+          sketch: parsed.plan.sketch,
+          requestId,
+          by,
+          origin,
+          viewport: input.viewport,
+          signal,
+          publish,
+          supervisor,
+          nodes,
+          seated,
+          onElements: (count) => {
+            elementsDrawn += count;
+          },
+        });
+
+        if (signal.aborted) {
+          return finish("cancelled", "The request was cancelled.");
+        }
+
+        return finish(
+          drawn ? "done" : "failed",
+          drawn ? null : "Nothing could be drawn from that.",
+        );
+      }
+
+      const { regions } = parsed.plan;
       regionsPlanned = regions.length;
 
       const layouts = regions.map((region) => layoutPlan(region.plan));
@@ -399,6 +517,276 @@ export class LocalOrchestrator implements Orchestrator {
     } catch (error) {
       return finish("failed", error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /**
+   * Draws a sketch: one worker, one primitive at a time.
+   *
+   * A diagram is handed over as a region's worth of elements; a drawing is not,
+   * because the point of a drawing is that you watch it being made. So the
+   * cursor travels to each action and that action's elements land there, in
+   * order, at the pace a hand would move — the same wave a diagram gets, applied
+   * to a picture instead of a graph.
+   */
+  private async drawSketch(args: {
+    board: AgentBoard;
+    sketch: Sketch;
+    requestId: string;
+    by: string;
+    origin: Point;
+    viewport?: SketchViewport | null;
+    signal: AbortSignal;
+    publish: (state: AgentTurnState) => void;
+    supervisor: AgentNode;
+    nodes: AgentNode[];
+    seated: Set<string>;
+    onElements: (count: number) => void;
+  }): Promise<boolean> {
+    const {
+      board,
+      sketch,
+      requestId,
+      by,
+      origin,
+      viewport,
+      signal,
+      publish,
+      supervisor,
+      nodes,
+      seated,
+      onElements,
+    } = args;
+
+    const resolved = resolveSketch(sketch, {
+      requestId,
+      by,
+      origin,
+      viewport: viewport ?? null,
+      now: this.now(),
+    });
+
+    if (resolved.stops.length === 0) return false;
+
+    const total = resolved.stops.length;
+    supervisor.progress = { done: 0, total };
+
+    // `sketch` is the worker's id and provenance key; `drawing` is what the
+    // cursor is called, because a label should say what the agent is doing.
+    const worker: AgentNode = {
+      id: agentUserId(requestId, "sketch"),
+      parentId: supervisor.id,
+      role: "sketch",
+      state: "drawing",
+      progress: { done: 0, total },
+    };
+    nodes.push(worker);
+
+    const centre = {
+      x: resolved.bounds.x + resolved.bounds.width / 2,
+      y: resolved.bounds.y + resolved.bounds.height / 2,
+    };
+
+    // The supervisor holds the frame's corner, never its middle. Parked on the
+    // centre it sits exactly where the worker starts — and on top of a table's
+    // middle rows — so the two cursors read as one cursor that is not moving.
+    const corner = {
+      x: resolved.bounds.x - 16,
+      y: resolved.bounds.y - 16,
+    };
+
+    const lead = agentUserId(requestId, LEAD_ROLE);
+    board.seat({
+      id: lead,
+      userId: lead,
+      name: LEAD_ROLE,
+      at: corner,
+      tool: "frame",
+    });
+    seated.add(lead);
+
+    board.add(
+      [
+        sketchFrame(resolved.bounds, {
+          requestId,
+          by,
+          title: sketch.title,
+          now: this.now(),
+        }),
+      ],
+      lead,
+    );
+    publish("drawing");
+
+    board.seat({
+      id: worker.id,
+      userId: worker.id,
+      name: "drawing",
+      at: centre,
+      tool: "rectangle",
+    });
+    seated.add(worker.id);
+
+    let cursor = centre;
+
+    // The beat between actions is what stops a drawing landing as one blob — and
+    // it is never shorter than the batch takes to appear. The browser spreads a
+    // batch over a shared window, so a cursor that leaves sooner is a cursor
+    // that outran its own drawing.
+    const beatFor = (count: number): number =>
+      Math.max(
+        revealDurationMs(count),
+        Math.min(this.timings.settleMs / 2, Math.round(2_000 / total)),
+      );
+
+    for (const [index, stop] of resolved.stops.entries()) {
+      if (signal.aborted) break;
+
+      await this.travel(board, worker.id, cursor, stop.at, signal);
+      if (signal.aborted) break;
+      cursor = stop.at;
+
+      board.add(stop.elements, worker.id);
+      onElements(stop.elements.length);
+
+      worker.progress = { done: index + 1, total };
+      supervisor.progress = { done: index + 1, total };
+      publish("drawing");
+
+      // A beat between actions, so a drawing does not land as one blob.
+      await this.sleep(beatFor(stop.elements.length));
+    }
+
+    await this.sleep(this.timings.settleMs);
+    board.unseat(worker.id);
+    seated.delete(worker.id);
+    worker.state = signal.aborted ? "failed" : "done";
+
+    return true;
+  }
+
+  /**
+   * Changes what is already on the board: one worker, one target at a time.
+   *
+   * An edit reserves nothing, so the supervisor never appears — there is no frame
+   * for it to hold. A single cursor travels to each target and the newer version
+   * of that element lands under it, which is what makes a revision readable as a
+   * revision rather than as a new drawing appearing on top of the old one.
+   */
+  private async drawEdits(args: {
+    board: AgentBoard;
+    actions: readonly EditAction[];
+    candidates: readonly EditCandidate[];
+    elements: readonly SceneElement[];
+    requestId: string;
+    by: string;
+    origin: Point;
+    viewport?: SketchViewport | null;
+    signal: AbortSignal;
+    publish: (state: AgentTurnState) => void;
+    supervisor: AgentNode;
+    nodes: AgentNode[];
+    seated: Set<string>;
+    onElements: (count: number) => void;
+  }): Promise<{ applied: number; reason: string | null }> {
+    const {
+      board,
+      actions,
+      candidates,
+      elements,
+      requestId,
+      by,
+      origin,
+      viewport,
+      signal,
+      publish,
+      supervisor,
+      nodes,
+      seated,
+      onElements,
+    } = args;
+
+    const resolved = resolveEdits(actions, {
+      candidates,
+      elements,
+      requestId,
+      by,
+      origin,
+      viewport: viewport ?? null,
+      now: this.now(),
+    });
+
+    // Nothing could be found to change. Say which handles failed: "e7: no such
+    // element" tells the person the model misread the board, which is a
+    // different problem from the agent being broken.
+    if (resolved.stops.length === 0) {
+      return {
+        applied: 0,
+        reason:
+          resolved.skipped.length > 0
+            ? resolved.skipped.join("; ")
+            : "Nothing on the board matched that.",
+      };
+    }
+
+    const total = resolved.stops.length;
+    supervisor.progress = { done: 0, total };
+
+    const worker: AgentNode = {
+      id: agentUserId(requestId, "editing"),
+      parentId: supervisor.id,
+      role: "editing",
+      state: "drawing",
+      progress: { done: 0, total },
+    };
+    nodes.push(worker);
+
+    const first = resolved.stops[0]!.at;
+
+    // Plain pointer, not a shape tool: an edit is a hand reaching for something
+    // that is already there, not a hand about to draw something new.
+    board.seat({
+      id: worker.id,
+      userId: worker.id,
+      name: "editing",
+      at: first,
+      tool: "selection",
+    });
+    seated.add(worker.id);
+    publish("drawing");
+
+    let cursor = first;
+    let applied = 0;
+
+    for (const [index, stop] of resolved.stops.entries()) {
+      if (signal.aborted) break;
+
+      await this.travel(board, worker.id, cursor, stop.at, signal);
+      if (signal.aborted) break;
+      cursor = stop.at;
+
+      board.add(stop.elements, worker.id);
+      applied += stop.elements.length;
+      onElements(stop.elements.length);
+
+      worker.progress = { done: index + 1, total };
+      supervisor.progress = { done: index + 1, total };
+      publish("drawing");
+
+      await this.sleep(Math.max(90, this.timings.settleMs / 2));
+    }
+
+    await this.sleep(this.timings.settleMs);
+    board.unseat(worker.id);
+    seated.delete(worker.id);
+    worker.state = signal.aborted ? "failed" : "done";
+
+    return {
+      applied,
+      // A partial edit is still a success, but the person should know that not
+      // everything they asked for landed.
+      reason:
+        resolved.skipped.length > 0 ? resolved.skipped.join("; ") : null,
+    };
   }
 
   /**
@@ -641,6 +1029,12 @@ export function roomBoard(room: Room): AgentBoard {
 
     publish(turn) {
       room.setAgentTurn(turn);
+    },
+
+    elements() {
+      // Live, not a snapshot: an edit turn must see what the people in the room
+      // have drawn since it was asked, not what was there when the room loaded.
+      return room.elementList;
     },
   };
 }

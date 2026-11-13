@@ -172,6 +172,14 @@ export class CollabConnection {
   }
 
   /**
+   * Takes back one turn. The room already knows which elements that turn drew,
+   * so this names the request and nothing else.
+   */
+  sendRevert(requestId: string): void {
+    this.send({ t: "revert", requestId });
+  }
+
+  /**
    * Pointer moves arrive at input rate; coalesce to ~25fps.
    */
   sendPresence(presence: PresenceState): void {
