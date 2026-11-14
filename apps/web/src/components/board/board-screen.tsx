@@ -24,6 +24,12 @@ import type { WelcomeMessage } from "@/lib/collab/connection";
 import { useCollab, type CollabSceneHandlers } from "@/lib/collab/use-collab";
 import { ElementReveal } from "@/lib/collab/reveal";
 import { useIdentity } from "@/lib/identity";
+import {
+  clearLocalBoard,
+  readLocalElements,
+  readLocalFiles,
+  takeClaim,
+} from "@/lib/local-scene";
 import { useStoredFlag } from "@/lib/preferences";
 import { BoardCanvas } from "./board-canvas";
 import { BoardChatPanel, CHAT_PANEL_WIDTH } from "./board-chat-panel";
@@ -172,6 +178,8 @@ export function BoardScreen({
   /** Whether a welcome has arrived, so a late-mounting canvas knows to reveal. */
   const welcomedRef = useRef(false);
   const queuedRef = useRef<SceneMessage[]>([]);
+  /** Whether this tab has already taken the local board's hand-over marker. */
+  const claimRef = useRef(false);
   /** socketId → presence. Keyed by connection so two tabs are two cursors. */
   const presenceRef = useRef(new Map<string, PresenceRecord>());
   const peersRef = useRef<Peer[]>([]);
@@ -489,6 +497,36 @@ export function BoardScreen({
     },
     [pushCollaborators],
   );
+
+  /**
+   * A drawing made in this browser before there was an account.
+   *
+   * `/local` names the board that should receive it, and this screen takes that
+   * name once — on the first frame that can carry it. That is after the welcome,
+   * which is the earliest point the room accepts elements, and with the canvas
+   * mounted, so the work lands where it can be seen instead of waiting behind a
+   * loading chunk.
+   */
+  useEffect(() => {
+    if (!sceneReady || !stage || claimRef.current) return;
+    if (!takeClaim(board.id)) return;
+    claimRef.current = true;
+
+    const elements = readLocalElements();
+    void readLocalFiles().then((files) => {
+      // Files go in first: adding the elements is what diffs the scene, and that
+      // same diff is when an image's bytes are sent.
+      if (files.length > 0) stage.applyRemoteFiles(files);
+      if (elements.length === 0) return;
+
+      stage.addElements(elements);
+      stage.frameContent(elements);
+
+      // The cloud board is the board now. Keeping the local copy would make the
+      // next visit to `/local` look like nothing had been kept.
+      void clearLocalBoard();
+    });
+  }, [board.id, sceneReady, stage]);
 
   /**
    * Opens a blank template where the asker is looking.

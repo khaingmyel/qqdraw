@@ -175,7 +175,7 @@ export default function LandingPage() {
 
         <main id="main">
           {/* Hero ------------------------------------------------------------ */}
-          <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-5 pt-14 pb-20 lg:grid-cols-12 lg:gap-10 lg:pt-20 lg:pb-28">
+          <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-5 pt-14 pb-20 lg:grid-cols-12 lg:gap-10 lg:pt-20 lg:pb-24">
             <Stagger
               trigger="mount"
               gap={0.08}
@@ -217,6 +217,18 @@ export default function LandingPage() {
                 >
                   See how it works
                 </a>
+              </RevealItem>
+
+              {/* A third button wrapped onto its own row at 1024 and pushed the
+                  hero past the fold, so the path that skips accounts is a link:
+                  it is the least common of the three, not a third destination. */}
+              <RevealItem className="mt-3.5">
+                <Link
+                  href="/local"
+                  className="text-[12px] text-secondary underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
+                >
+                  or draw without an account
+                </Link>
               </RevealItem>
 
               <RevealItem>

@@ -144,6 +144,14 @@ export type StageHandle = {
    */
   addElements(elements: SceneElement[], options?: { select?: boolean }): void;
   /**
+   * Fits the viewport to a set of elements.
+   *
+   * For content that arrives outside the welcome: the one-time framing only
+   * happens for the first snapshot, so a board that is filled afterwards would
+   * otherwise keep the viewport it framed on an empty scene.
+   */
+  frameContent(elements: SceneElement[]): void;
+  /**
    * Renders the board for download.
    *
    * Client-side by nature: the bytes come from this tab's renderer and never
@@ -686,6 +694,22 @@ export function ExcalidrawStage({
     },
     [scanLocalChanges, scheduleOverview],
   );
+
+  /** Frames the viewport on content that the welcome did not carry. */
+  const frameContent = useCallback((incoming: SceneElement[]) => {
+    const api = apiRef.current;
+    if (!api) return;
+
+    const content = incoming.filter((element) => element.isDeleted !== true);
+    if (content.length === 0) return;
+
+    api.scrollToContent(
+      content as unknown as OrderedExcalidrawElement[],
+      { fitToContent: true, animate: false },
+    );
+    // The first framing has now happened, so a later snapshot must not repeat it.
+    landedRef.current = true;
+  }, []);
 
   /**
    * Renders the board for download.
@@ -1262,6 +1286,7 @@ export function ExcalidrawStage({
       },
       applyRemoteViewport,
       addElements,
+      frameContent,
       exportScene,
     }),
     [
@@ -1270,6 +1295,7 @@ export function ExcalidrawStage({
       applyRemoteViewport,
       addElements,
       exportScene,
+      frameContent,
       publishViewport,
       readOverview,
       scanLocalChanges,

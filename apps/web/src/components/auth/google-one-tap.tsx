@@ -81,7 +81,14 @@ function loadGoogleScript(): Promise<void> {
   return waitForScript(script);
 }
 
-export function GoogleOneTap({ clientId }: { clientId: string }) {
+export function GoogleOneTap({
+  clientId,
+  next,
+}: {
+  clientId: string;
+  /** Page to land on after signing in, if the caller named one. */
+  next?: string | null;
+}) {
   const router = useRouter();
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,9 +119,11 @@ export function GoogleOneTap({ clientId }: { clientId: string }) {
             void (async () => {
               try {
                 await clientApi.googleOneTap(credential);
-                // The cookie is set by the API response; refresh re-renders the
-                // server components, and the wall is replaced by the gallery.
-                router.refresh();
+                // A caller that named a page wants to be taken there; otherwise
+                // the cookie is set by the API response and a refresh re-renders
+                // the server components, replacing the wall with the gallery.
+                if (next) window.location.assign(next);
+                else router.refresh();
               } catch (cause) {
                 if (!active) return;
                 setError(
@@ -140,7 +149,7 @@ export function GoogleOneTap({ clientId }: { clientId: string }) {
     return () => {
       active = false;
     };
-  }, [clientId, router]);
+  }, [clientId, next, router]);
 
   if (error) {
     return (

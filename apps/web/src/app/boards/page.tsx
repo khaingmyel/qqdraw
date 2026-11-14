@@ -33,9 +33,15 @@ async function Workspace({
   if (!user) {
     // The whole page is the wall: one door, and the reasoning beside it. A
     // failed sign-in arrives as `?auth=<reason>` and is rendered, not stored.
-    const { auth } = await searchParams;
+    // `?next=` names the page to land on afterwards, so a caller that needs an
+    // account (keeping a local board) comes back to where it was.
+    const { auth, next } = await searchParams;
     return (
-      <AuthWall methods={methods} reason={typeof auth === "string" ? auth : null} />
+      <AuthWall
+        methods={methods}
+        reason={typeof auth === "string" ? auth : null}
+        next={next}
+      />
     );
   }
 

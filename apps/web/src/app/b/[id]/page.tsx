@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import "@excalidraw/excalidraw/index.css";
-// Scoped to this route: the canvas stylesheet and its overrides are the largest
-// CSS in the app and nothing outside a board uses them.
-import "./canvas.css";
+// Every board surface imports this: the canvas stylesheet and its overrides are
+// the largest CSS in the app, and nothing but a board uses them.
+import "@/styles/canvas.css";
 import { BoardScreen } from "@/components/board/board-screen";
 import { serverApi } from "@/lib/server-api";
 import { currentSession } from "@/lib/session";

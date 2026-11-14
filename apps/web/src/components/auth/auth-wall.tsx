@@ -41,6 +41,19 @@ const ACCOUNT_GIVES = [
   },
 ];
 
+/**
+ * Only a path on this origin may be a return path.
+ *
+ * The same rule the API applies to its own `next`: a bare host, a scheme, or a
+ * scheme-relative `//elsewhere` is not a page here and is dropped.
+ */
+function returnPath(raw: string | string[] | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  if (!raw.startsWith("/") || raw.startsWith("//")) return null;
+  if (raw.length > 512) return null;
+  return raw;
+}
+
 /** Google's own mark, unchanged: it is the one thing on this page in colour. */
 function GoogleMark() {
   return (
@@ -65,7 +78,13 @@ function GoogleMark() {
   );
 }
 
-function DevForm({ className = "" }: { className?: string }) {
+function DevForm({
+  className = "",
+  next,
+}: {
+  className?: string;
+  next?: string | null;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,9 +98,11 @@ function DevForm({ className = "" }: { className?: string }) {
         email: String(formData.get("email") ?? ""),
         name: String(formData.get("name") ?? ""),
       });
-      // The cookie is set by the API response; refresh re-renders the server
-      // components with it. `pending` stays on until that lands.
-      router.refresh();
+      // The cookie is set by the API response. A caller that named a page wants
+      // to be taken there; otherwise refresh re-renders the server components
+      // with it, and `pending` stays on until that lands.
+      if (next) window.location.assign(next);
+      else router.refresh();
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not sign in");
       setPending(false);
@@ -133,11 +154,15 @@ function DevForm({ className = "" }: { className?: string }) {
 export function AuthWall({
   methods,
   reason,
+  next,
 }: {
   methods: AuthMethods;
   /** `?auth=` from a failed sign-in, forwarded from the server render. */
   reason?: string | null;
+  /** `?next=`, where to land once signed in. */
+  next?: string | string[] | undefined;
 }) {
+  const path = returnPath(next);
   useEffect(() => {
     // Take the reason out of the URL after the server has rendered it, so a
     // reload or a share does not replay a stale failure. No state: the message
@@ -202,12 +227,12 @@ export function AuthWall({
             </p>
 
             {methods.google && methods.googleClientId ? (
-              <GoogleOneTap clientId={methods.googleClientId} />
+              <GoogleOneTap clientId={methods.googleClientId} next={path} />
             ) : null}
 
             {methods.google ? (
               <a
-                href={googleSignInUrl()}
+                href={googleSignInUrl(undefined, path ?? undefined)}
                 className="mt-3 flex h-10 w-full items-center justify-center gap-2.5 rounded-control border border-line bg-surface text-[13px] font-medium transition-colors hover:border-line-strong hover:bg-surface-subtle"
               >
                 <GoogleMark />
@@ -229,7 +254,7 @@ export function AuthWall({
                   <summary className="cursor-pointer list-none text-[11px] text-secondary underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
                     Use the development sign-in
                   </summary>
-                  <DevForm className="mt-3" />
+                  <DevForm className="mt-3" next={path} />
                 </details>
               ) : (
                 <div>
@@ -237,7 +262,7 @@ export function AuthWall({
                     Google sign-in is not configured on this server. Use the
                     development form.
                   </p>
-                  <DevForm className="mt-3" />
+                  <DevForm className="mt-3" next={path} />
                 </div>
               )
             ) : null}
