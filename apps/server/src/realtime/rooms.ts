@@ -1,6 +1,7 @@
 import {
   MAX_CHAT_HISTORY,
   MAX_COMMENTS_PER_BOARD,
+  isTurnInFlight,
   mergeElements,
   sortByFractionalIndex,
   type AgentTurn,
@@ -69,6 +70,24 @@ function elementByteLength(element: SceneElement): number {
 export type FileIntake = { accepted: SceneFile[]; refused: SceneFile[] };
 
 /**
+ * How long a room tolerates a turn that has not finished.
+ *
+ * Sized from the slowest legitimate turn rather than from how long a good one
+ * takes, because the cost of being wrong is asymmetric: too short and a working
+ * turn is guillotined mid-draw, too long and a lost turn keeps the board's one
+ * agent slot a little longer than it should.
+ *
+ * The arithmetic, from the parts that are bounded: a judgement (15s, its own
+ * timeout), two planner attempts at `REQUEST_TIMEOUT_MS` (60s each), and the
+ * drawing budget plus settle (~5s). That is ~140s; this rounds it up and leaves
+ * the margin to the parts that are not bounded at all.
+ *
+ * This is the backstop, not the plan. A person who is tired of waiting presses
+ * stop; this is what happens when nobody is watching.
+ */
+export const TURN_DEADLINE_MS = 180_000;
+
+/**
  *
  * Elements are merged with Excalidraw's own last-write-wins rule
  * (`version`, then lowest `versionNonce`), so the server and every client
@@ -126,6 +145,15 @@ export class Room {
    * server has no cursor to show, and claiming otherwise would be a lie.
    */
   private turn: AgentTurn | null = null;
+  /**
+   * When the turn in flight started, for the staleness rule below.
+   *
+   * Reset on a terminal state, so the question "how long has this been running"
+   * is asked of a live turn only.
+   */
+  private turnStartedAt: number | null = null;
+  private readonly turnDeadlineMs: number;
+  private readonly now: () => number;
 
   constructor(
     boardId: string,
@@ -143,10 +171,15 @@ export class Room {
       fileGraceMs?: number;
       maxElements?: number;
       maxSceneBytes?: number;
+      /** Injected so a test can age a turn without waiting two minutes. */
+      turnDeadlineMs?: number;
+      now?: () => number;
     } = {},
   ) {
     this.boardId = boardId;
     this.currentTitle = title;
+    this.turnDeadlineMs = options.turnDeadlineMs ?? TURN_DEADLINE_MS;
+    this.now = options.now ?? Date.now;
     this.maxFileBytes = options.maxFileBytes ?? env.maxBoardFileBytes;
     this.fileGraceMs = options.fileGraceMs ?? FILE_GRACE_MS;
     this.maxElements = options.maxElements ?? env.maxBoardElements;
@@ -246,10 +279,18 @@ export class Room {
    *
    * A finished turn is kept in the room so a late arrival can see what just
    * happened, so its presence is not the same question as "is anyone busy".
+   *
+   * A turn older than the deadline is not busy either. That is the self-healing
+   * half of the turn deadline: the watchdog stops the run, and this makes the
+   * room unblock even if the watchdog was somehow lost — a promise nobody can
+   * settle, a process that slept through its timer. Being wrong in this direction
+   * costs a second turn running beside a phantom one; being wrong the other way
+   * costs the board its agent until it restarts.
    */
   get turnInFlight(): boolean {
-    const state = this.turn?.state;
-    return state === "thinking" || state === "partitioning" || state === "drawing";
+    if (!isTurnInFlight(this.turn)) return false;
+    if (this.turnStartedAt === null) return true;
+    return this.now() - this.turnStartedAt < this.turnDeadlineMs;
   }
 
   /**
@@ -261,6 +302,11 @@ export class Room {
    */
   setAgentTurn(turn: AgentTurn | null): void {
     this.turn = turn;
+    // "In flight since" is set once, by the first publish of a turn, so a
+    // progress snapshot cannot restart the clock. A terminal snapshot clears it.
+    this.turnStartedAt = isTurnInFlight(turn)
+      ? (this.turnStartedAt ?? this.now())
+      : null;
     if (turn) {
       this.broadcast({ t: "agent", ...turn });
     }
