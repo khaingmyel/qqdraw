@@ -24,6 +24,15 @@ export const SITE_DESCRIPTION =
   "A multiplayer mood board for collecting references, screenshots and scribbles together, in realtime.";
 
 /**
+ * Where legal and data requests go.
+ *
+ * One address for the whole site: a policy that names nobody to write to is a
+ * policy you cannot use. Deployments override `NEXT_PUBLIC_CONTACT_EMAIL`.
+ */
+export const CONTACT_EMAIL =
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "privacy@yantaz.com";
+
+/**
  * A screenshot of the home page, not a drawn card: what a shared link shows
  * should be the thing the link opens.
  */
