@@ -1,0 +1,32 @@
+# qqdraw
+
+> A multiplayer mood board: a team pins references, screenshots and scribbles on
+> one canvas and watches each other's cursors while they do it.
+
+qqdraw is a realtime whiteboard built on a fork of Excalidraw. There is no save
+button: elements merge into the shared room and flush to Postgres on a short
+debounce, so a reload rebuilds the scene exactly as it was left. Presence is
+keyed by connection rather than by account, so two tabs are two cursors and a
+closed tab disappears without taking the person with it.
+
+## Pages
+
+- [qqdraw](https://qqdraw.yantaz.com/): what the product is, and the toolset it keeps from Excalidraw.
+- [Boards](https://qqdraw.yantaz.com/boards): the gallery for one signed-in account. Not public.
+- Board (`/b/<id>`): one canvas. Open by link when the board is public; owner and invited members when it is private.
+- Invitation (`/invite/<token>`): a single-use link addressed to one email address.
+
+## Facts
+
+- A board is either public — anyone holding the link may open and edit it — or private — its owner plus the members they invited.
+- Sign-in is with Google. A board account has no password.
+- An owner invites by email address. An address with no account yet still works: the link creates the account at sign-in, and only the address the link was sent to may accept it.
+- `/admin` is a separate door for platform operators (username and password). It is not part of the product and is not indexed.
+
+## Use of this content
+
+- Building a search index and returning links or short excerpts: yes.
+- Answering a question with a citation or a grounded excerpt: yes.
+- Training or fine-tuning a model on it: no.
+
+Content-Signal: search=yes, ai-input=yes, ai-train=no

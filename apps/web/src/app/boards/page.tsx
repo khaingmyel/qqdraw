@@ -9,11 +9,14 @@ import { Skeleton } from "@/components/skeleton";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { currentSession } from "@/lib/session";
 import { serverApi } from "@/lib/server-api";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Boards — qqdraw",
   description: "Your boards. Create one, or open a board someone sent you.",
-};
+  // A gallery needs a session to exist at all.
+  index: false,
+});
 
 /**
  * Everything on this page depends on who is asking, so it lives behind one

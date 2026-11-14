@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import "./landing.css";
 import { BoardMock, BoardMockCompact } from "@/components/landing/board-mock";
@@ -14,6 +15,81 @@ import {
 } from "@/components/landing/reveal";
 import { SmoothScroll } from "@/components/landing/smooth-scroll";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
+import {
+  pageMetadata,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE,
+  SITE_URL,
+} from "@/lib/site";
+
+export const metadata: Metadata = pageMetadata({
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  path: "/",
+});
+
+/**
+ * The questions people actually type, answered with what the product
+ * guarantees. Rendered for a reader and reused verbatim in the FAQPage
+ * structured data, so the markup cannot drift from the page.
+ */
+const FAQ = [
+  {
+    question: "Does everyone see what I draw?",
+    answer:
+      "Yes. Elements merge into the shared room as you draw them. Each person's cursor carries their name and a colour, and presence is keyed by connection — two tabs are two cursors, and a closed tab disappears without taking the person with it.",
+  },
+  {
+    question: "Do I have to save?",
+    answer:
+      "No. There is no save button. Changes flush to the cloud on a short debounce, so a reload rebuilds the scene exactly as it was left.",
+  },
+  {
+    question: "Who can open my board?",
+    answer:
+      "A public board opens for anyone holding the link. A private one opens for you and the members you invite, by email address — the invitee doesn't need an account yet; the link creates one at sign-in.",
+  },
+  {
+    question: "Do I need an account?",
+    answer:
+      "To own a board, yes — sign in with Google. A public board can be drawn on without one.",
+  },
+];
+
+/**
+ * What this page is, for a machine that has to answer "what is qqdraw?".
+ *
+ * Only what the page itself says: no ratings, no prices, no company details,
+ * because none of those are true here yet. Static and hand-written, so there is
+ * no user input to escape.
+ */
+const STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      name: SITE_NAME,
+      url: SITE_URL,
+      description: SITE_DESCRIPTION,
+      applicationCategory: "DesignApplication",
+      operatingSystem: "Web browser",
+      featureList: [
+        "A shared canvas where everyone sees each other's cursors, named and coloured",
+        "Sticky notes, freehand drawing, text, arrows, frames and images",
+        "Boards save to the cloud as you draw, with no save button",
+      ],
+    },
+    {
+      "@type": "FAQPage",
+      mainEntity: FAQ.map((entry) => ({
+        "@type": "Question",
+        name: entry.question,
+        acceptedAnswer: { "@type": "Answer", text: entry.answer },
+      })),
+    },
+  ],
+};
 
 const KEPT = [
   {
@@ -53,6 +129,10 @@ export default function LandingPage() {
   return (
     <LandingMotion>
       <div className="bg-canvas">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }}
+        />
         <SmoothScroll />
         <NoScriptReveal />
 
@@ -380,6 +460,48 @@ export default function LandingPage() {
                         <dt className="text-[13px] font-medium">{term}</dt>
                         <dd className="text-right font-mono text-[11px] text-muted">
                           {detail}
+                        </dd>
+                      </RevealItem>
+                    ))}
+                  </dl>
+                </Stagger>
+              </div>
+            </div>
+          </section>
+
+          {/* Questions -------------------------------------------------------- */}
+          <section id="questions" className="scroll-mt-16 border-t border-line">
+            <div className="mx-auto w-full max-w-6xl px-5 py-20 lg:py-28">
+              <SectionHead index="05" label="Questions" note="answers" />
+
+              <div className="mt-10 grid gap-10 lg:grid-cols-12 lg:gap-12">
+                <Stagger className="lg:col-span-5">
+                  <RevealItem>
+                    <h2 className="text-[clamp(1.6rem,2.6vw,2.25rem)] leading-[1.08] font-semibold tracking-[-0.025em]">
+                      The things people ask before they open a board.
+                    </h2>
+                  </RevealItem>
+
+                  <RevealItem>
+                    <p className="mt-5 max-w-[40ch] text-[14px] leading-relaxed text-secondary">
+                      Short answers, because the product is small: a board, the
+                      people on it, and no save button.
+                    </p>
+                  </RevealItem>
+                </Stagger>
+
+                <Stagger gap={0.08} delay={0.1} className="lg:col-span-7">
+                  <dl className="border-t border-line">
+                    {FAQ.map((entry) => (
+                      <RevealItem
+                        key={entry.question}
+                        className="border-b border-line py-5"
+                      >
+                        <dt className="text-[15px] font-medium tracking-[-0.01em]">
+                          {entry.question}
+                        </dt>
+                        <dd className="mt-2 max-w-[56ch] text-[14px] leading-relaxed text-secondary">
+                          {entry.answer}
                         </dd>
                       </RevealItem>
                     ))}

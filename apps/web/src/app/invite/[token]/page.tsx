@@ -1,9 +1,21 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { acceptInviteAction } from "@/app/actions";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { googleSignInUrl } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { currentSession } from "@/lib/session";
+import { pageMetadata } from "@/lib/site";
+
+/**
+ * Addressed to one mailbox, and the token in the URL is the grant: no snippet,
+ * no archive, no index.
+ */
+export const metadata: Metadata = pageMetadata({
+  title: "Invitation — qqdraw",
+  description: "An invitation to join a board on qqdraw.",
+  index: false,
+});
 
 /**
  * An invitation link is the one page in the product that is genuinely for one
