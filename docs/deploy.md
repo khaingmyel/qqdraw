@@ -36,8 +36,23 @@ it is why `NEXT_PUBLIC_API_URL` is an origin rather than an `api.` subdomain.
 | Value                                        | When it is read                                 | Consequence                                                                                                                                                                                             |
 | -------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`  | **build time**, inlined into the browser bundle | changing either needs a rebuild _and_ a redeploy. `scripts/deployment.sh` refuses to build with an empty or loopback value, because such an image ships a browser that calls the visitor's own machine. |
+| `NEXT_PUBLIC_GA_MEASUREMENT_ID`              | **build time**, inlined into the browser bundle | optional. Empty means the site ships no analytics whatsoever; setting it needs a rebuild _and_ a redeploy.                                                                                              |
 | everything else in `.env.production.example` | runtime, when the API boots                     | change it on the server and restart the container                                                                                                                                                       |
 | `APP_IMAGE_TAG`                              | runtime, compose                                | rewritten by the rollout script; never edited by hand                                                                                                                                                   |
+
+### Analytics
+
+The measurement id is the `G-…` value from a GA4 web data stream. With it
+compiled in, the site asks once, and until the answer is yes it loads nothing
+from Google: no tag, no cookie, no banner for people who already answered. A yes
+sends page views with the route only — a board is `/b/:id`, an invitation is
+`/invite/:token`, and `/admin` is not measured at all. The answer lives in the
+visitor's local storage and can be reversed from `/privacy`.
+
+To check a release, open the site in a fresh profile, accept the banner, and
+look for the page view in GA4's Realtime report. Declining and reloading should
+leave the Network panel free of `googletagmanager.com` and `document.cookie`
+free of `_ga`.
 
 `apps/server/src/env.ts` validates the runtime half and refuses to start on a
 value that cannot mean what it says — a missing `DATABASE_URL`, a bad

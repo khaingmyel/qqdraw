@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { ConsentControl } from "@/components/analytics/consent-control";
 import { LegalPage } from "@/components/legal-page";
 import { CONTACT_EMAIL, pageMetadata } from "@/lib/site";
 
 export const metadata: Metadata = pageMetadata({
   title: "Privacy policy — qqdraw",
   description:
-    "What qqdraw stores, why, who else sees it, and how to get it deleted. No analytics, no advertising, no third-party cookies.",
+    "What qqdraw stores, why, who else sees it, and how to get it deleted. Analytics only if you allow it, no advertising, no tracking pixels.",
   path: "/privacy",
 });
 
@@ -75,9 +76,10 @@ export default function PrivacyPage() {
           application does not link them to an account.
         </li>
         <li>
-          No analytics, no advertising, no tracking pixels, no third-party
-          cookies. The only scripts loaded from outside this site are
-          Google&rsquo;s, and only on the sign-in surface.
+          No advertising, no tracking pixels, no cross-site identifiers. Nothing
+          is measured until you allow it, and until you answer no analytics
+          script is requested at all. Before that, the only scripts loaded from
+          outside this site are Google&rsquo;s, and only on the sign-in surface.
         </li>
         <li>
           Cursors, selections and the viewport are live only: they are passed
@@ -88,8 +90,8 @@ export default function PrivacyPage() {
 
       <h2>Cookies</h2>
       <p>
-        Three, all of them for signing in and staying signed in. There is no
-        consent banner because there is nothing to measure, sell or opt out of.
+        Three for signing in and staying signed in, and a fourth pair only if
+        you allow analytics.
       </p>
       <ul>
         <li>
@@ -106,7 +108,58 @@ export default function PrivacyPage() {
           <code>qqdraw_admin_session</code> — platform administrators only. It
           is a separate identity from a board account.
         </li>
+        <li>
+          <code>_ga</code> and <code>_ga_&lt;id&gt;</code> — set by Google
+          Analytics, and only if you allowed it. They tell one browser from
+          another and expire after two years. Declining never sets them, and
+          turning analytics off deletes them.
+        </li>
       </ul>
+
+      <h2>Analytics</h2>
+      <p>
+        If this deployment has a Google Analytics measurement id configured,
+        qqdraw can measure which pages are used — so the work goes where people
+        actually are. It is off until you allow it, and nothing about analytics
+        is loaded before that: no request to <code>googletagmanager.com</code>,
+        no cookie, nothing to opt out of.
+      </p>
+      <p>When it is on, Google Analytics 4 receives:</p>
+      <ul>
+        <li>
+          <strong>The page you are on</strong>, as a route rather than an
+          address. A board is recorded as <code>/b/:id</code> and an invitation
+          as <code>/invite/:token</code> — the id and the token are dropped
+          before anything is sent, because those are the secrets that make a
+          board reachable.
+        </li>
+        <li>
+          <strong>The browser and device</strong>, read from the user-agent
+          string the browser already sends, and an approximate location worked
+          out from your IP address. Google does not keep the address itself in
+          Analytics.
+        </li>
+        <li>
+          <strong>What you clicked</strong>, in the aggregate sense every
+          analytics tool means: a page view, not a recording of the canvas.
+        </li>
+      </ul>
+      <p>
+        Not sent: your account id, your email address, your display name, the
+        contents of any board, or any board id or invitation token. qqdraw never
+        sets a user id on the tag, never enables Google Signals and never turns
+        on advertising features. The admin console is not measured at all.
+      </p>
+      <p>
+        Your answer is kept in this browser&rsquo;s local storage, under
+        <code> qqdraw.analytics.consent.v1</code>. It is not a cookie and it is
+        never sent to the server, so clearing site data asks you again.
+      </p>
+      <p>
+        You can change your mind here at any time — turning analytics off also
+        deletes the <code>_ga</code> cookies:
+      </p>
+      <ConsentControl />
 
       <h2>Public boards are public</h2>
       <p>
@@ -167,10 +220,16 @@ export default function PrivacyPage() {
           <strong>The model provider</strong>, and only when you use the agent,
           as described above.
         </li>
+        <li>
+          <strong>Google</strong>, and only if you allowed analytics, as
+          described above — page routes and the browser, never a board or an
+          account.
+        </li>
       </ul>
       <p>
-        Nobody else. Nothing is sold, rented or shared for advertising, and
-        there is no profile of your activity kept anywhere.
+        Nobody else. Nothing is sold, rented or shared for advertising, and this
+        service keeps no profile of what you do — the only measurement it can
+        make is the page-view one described above, and only while you allow it.
       </p>
 
       <h2>Keeping and deleting</h2>
@@ -203,6 +262,10 @@ export default function PrivacyPage() {
           only the people you mean to.
         </li>
         <li>Sign out whenever you like; the session cookie goes with it.</li>
+        <li>
+          Allow or refuse analytics on this browser, and take it back later, in
+          the Analytics section above.
+        </li>
         <li>
           Ask for a copy of what is stored about you, or for it to be deleted.
         </li>
