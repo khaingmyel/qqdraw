@@ -207,6 +207,144 @@ export function askOrigin(input: {
   return { x: Math.round(rightEdgeOf(input.elements ?? []) + margin), y: 0 };
 }
 
+/**
+ * Breathing room between a new drawing and anything already on the board.
+ *
+ * The agent works inside a frame, so the distance people see is this plus the
+ * frame's own inset.
+ */
+export const PLACEMENT_GAP = 60;
+
+/** A box on the board, in scene coordinates. */
+type Box = { x: number; y: number; width: number; height: number };
+
+/**
+ * Every live element's box.
+ *
+ * A tombstone holds no space: an undone turn gave that ground back, and the next
+ * ask should be free to use it. An element without a real box is skipped rather
+ * than treated as a point at the origin, which would push every drawing away
+ * from (0, 0) for no visible reason — but an extent is never less than one unit,
+ * because a vertical arrow is a thing in the way with a zero-width box.
+ */
+function occupiedBoxes(elements: readonly SceneElement[]): Box[] {
+  const boxes: Box[] = [];
+
+  for (const element of elements) {
+    if (element.isDeleted === true) continue;
+
+    const { x, y, width, height } = element;
+    if (
+      typeof x !== "number" ||
+      typeof y !== "number" ||
+      typeof width !== "number" ||
+      typeof height !== "number" ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height)
+    ) {
+      continue;
+    }
+
+    const w = Math.abs(width);
+    const h = Math.abs(height);
+    if (w <= 0 && h <= 0) continue;
+
+    boxes.push({
+      x: Math.min(x, x + width),
+      y: Math.min(y, y + height),
+      width: Math.max(1, w),
+      height: Math.max(1, h),
+    });
+  }
+
+  return boxes;
+}
+
+/** Whether a drawing of `size` at `at` comes closer than `gap` to `box`. */
+function crowds(
+  at: Point,
+  size: { width: number; height: number },
+  box: Box,
+  gap: number,
+): boolean {
+  return !(
+    at.x + size.width + gap <= box.x ||
+    box.x + box.width + gap <= at.x ||
+    at.y + size.height + gap <= box.y ||
+    box.y + box.height + gap <= at.y
+  );
+}
+
+/**
+ * Where to put a drawing, clear of everything already there.
+ *
+ * The asker's view is where a turn wants to land, but not at the cost of drawing
+ * over work that is already on the board: an agent that covers someone's
+ * diagram with its own is worse than one that puts theirs beside it. So the
+ * preferred position is kept when it is free, and otherwise the drawing steps
+ * past the nearest thing in the way — the smallest move that clears what it
+ * touches — and tries again.
+ *
+ * That walk is enough for the board this draws on: each step puts the drawing
+ * entirely past one edge of everything it was covering, so it cannot settle on
+ * the same ground twice. If it ever fails to settle, it goes to the right of
+ * everything, which is where a second ask went before frames were placed at all.
+ */
+export function clearPlacement(input: {
+  at: Point;
+  size: { width: number; height: number };
+  elements: readonly SceneElement[];
+  gap?: number;
+}): Point {
+  const gap = input.gap ?? PLACEMENT_GAP;
+  const size = input.size;
+  const boxes = occupiedBoxes(input.elements);
+
+  let at = { x: Math.round(input.at.x), y: Math.round(input.at.y) };
+  if (boxes.length === 0) return at;
+
+  const seen = new Set<string>();
+
+  for (let step = 0; step < 64; step++) {
+    const key = `${at.x}:${at.y}`;
+    // Two positions repeating means the cheapest way out led back: take the long
+    // way rather than spending the rest of the loop between them.
+    if (seen.has(key)) break;
+    seen.add(key);
+
+    const hits = boxes.filter((box) => crowds(at, size, box, gap));
+    if (hits.length === 0) return at;
+
+    const right = Math.max(...hits.map((box) => box.x + box.width)) + gap;
+    const below = Math.max(...hits.map((box) => box.y + box.height)) + gap;
+    const left = Math.min(...hits.map((box) => box.x)) - gap - size.width;
+    const above = Math.min(...hits.map((box) => box.y)) - gap - size.height;
+
+    // The smallest way out, so one small element in the way does not send the
+    // drawing to the far side of the board.
+    const next = [
+      { x: right, y: at.y },
+      { x: at.x, y: below },
+      { x: left, y: at.y },
+      { x: at.x, y: above },
+    ].reduce((best, option) =>
+      Math.hypot(option.x - at.x, option.y - at.y) <
+      Math.hypot(best.x - at.x, best.y - at.y)
+        ? option
+        : best,
+    );
+
+    at = { x: Math.round(next.x), y: Math.round(next.y) };
+  }
+
+  return {
+    x: Math.round(Math.max(...boxes.map((box) => box.x + box.width)) + gap),
+    y: Math.round(input.at.y),
+  };
+}
+
 export type Timings = {
   /** Gap between two workers starting, so a wave reads as a wave. */
   staggerMs: number;
@@ -734,6 +872,16 @@ export class LocalOrchestrator implements Orchestrator {
         { maxWidth: this.timings.packWidth },
       );
 
+      // The frames go where the asker is looking unless something is already
+      // there. Read the board again rather than the inventory above: people keep
+      // drawing while a model thinks, and the reservation must clear what is on
+      // the board now.
+      const placement = clearPlacement({
+        at: origin,
+        size: { width: packed.width, height: packed.height },
+        elements: board.elements?.() ?? elements,
+      });
+
       for (const [index, region] of regions.entries()) {
         nodes.push({
           id: agentUserId(requestId, region.role),
@@ -747,8 +895,8 @@ export class LocalOrchestrator implements Orchestrator {
       publish("partitioning");
 
       const centre = {
-        x: origin.x + packed.width / 2,
-        y: origin.y + packed.height / 2,
+        x: placement.x + packed.width / 2,
+        y: placement.y + packed.height / 2,
       };
 
       const lead = agentUserId(requestId, LEAD_ROLE);
@@ -773,8 +921,8 @@ export class LocalOrchestrator implements Orchestrator {
             workerId: region.role,
             regionId: region.role,
             by,
-            originX: origin.x + placed.x,
-            originY: origin.y + placed.y,
+            originX: placement.x + placed.x,
+            originY: placement.y + placed.y,
             part: "frame",
             now: this.now(),
           }),
@@ -796,7 +944,7 @@ export class LocalOrchestrator implements Orchestrator {
             index,
             requestId,
             by,
-            origin,
+            origin: placement,
             centre,
             signal,
             seated,
@@ -864,13 +1012,40 @@ export class LocalOrchestrator implements Orchestrator {
       onElements,
     } = args;
 
-    const resolved = resolveSketch(sketch, {
+    const now = this.now();
+    const asked = resolveSketch(sketch, {
       requestId,
       by,
       origin,
       viewport: viewport ?? null,
-      now: this.now(),
+      now,
     });
+
+    // A sketch is anchored to the asker's view, not to the origin: "centre" and
+    // "large" are fractions of what they can see. So it is placed by moving the
+    // view as much as the drawing — shifting only the origin would leave every
+    // anchor where it was. Re-resolving at the moved view keeps the drawing
+    // identical, just somewhere it does not cover anything.
+    const spot = clearPlacement({
+      at: asked.bounds,
+      size: asked.bounds,
+      elements: board.elements?.() ?? [],
+    });
+    const dx = spot.x - asked.bounds.x;
+    const dy = spot.y - asked.bounds.y;
+
+    const resolved =
+      dx === 0 && dy === 0
+        ? asked
+        : resolveSketch(sketch, {
+            requestId,
+            by,
+            origin: { x: origin.x + dx, y: origin.y + dy },
+            viewport: viewport
+              ? { ...viewport, x: viewport.x + dx, y: viewport.y + dy }
+              : null,
+            now,
+          });
 
     if (resolved.stops.length === 0) return false;
 
