@@ -20,9 +20,9 @@ is told the agent is still drawing rather than queueing behind someone else.
 
 If the asker disconnects, the turn stops. What was already drawn stays.
 
-## Three kinds of answer
+## Four kinds of answer
 
-The planner answers in one of three modes, and the choice is the interesting part.
+The planner answers in one of four modes, and the choice is the interesting part.
 
 A **diagram** is a system, a process or an outline: parts and the relationships
 between them. It comes back as regions of nodes and edges, and code lays it out.
@@ -69,6 +69,15 @@ not a flow of boxes. "Draw a cat" is a head, two ears, a body, eyes and a nose.
 Asking for a circle must never produce a grid, and asking for an architecture
 must never produce a scatter of shapes. The prompt states both rules, and the
 schema makes the difference explicit rather than leaving it to chance.
+
+A **scaffold** is a place to think rather than a picture of a result: a retro's
+three columns, a board of ideas, a 2×2 to sort a backlog into, a mind map, a
+roadmap, a fishbone. It comes back as a template and, optionally, the content to
+fill it with; code owns the headings and the geometry. That split is what makes
+an empty template instant and a filled one cheap — and it is what stops a
+retrospective's columns landing at coordinates a model invented.
+[When the request is a plan, not a diagram](#when-the-request-is-a-plan-not-a-diagram)
+has the catalogue and the rules.
 
 An **edit** is a change to what is already there: bigger, moved, blue, renamed,
 deleted. See [Editing](#editing) below.
@@ -336,51 +345,64 @@ produces sit in the middle where the eye goes.
 
 ### Which kind a request gets
 
-Four diagrams, one decision, made before the planner is asked. A calculation is
-not one of the four: there is no dialect to pick between, so a working is left to
-the planner, which answers it in `math` when the request is an equation rather
-than a system.
+Four diagrams and four tools, one judgement, made before the planner is asked.
 
-`apps/server/src/agent/dialect.ts` asks Jev one Choice — which of the dialects
-the request describes — plus a companion Noul, "does this describe a system, a
-process or a set of steps rather than a picture of a single thing?". Code turns
-the pair into a hint or into silence:
+`apps/server/src/agent/brief.ts` sends Jev one question set and reads every
+answer it gets back:
 
-| `is_diagram` | choice probability | what the planner is told                           |
-| ------------ | ------------------ | -------------------------------------------------- |
-| below 0.7    | anything           | nothing: probably a picture, so a dialect is noise |
-| 0.7 or above | below 0.65         | nothing: the choice was not settled                |
-| 0.7 or above | 0.65 or above      | "this reads as a sequence diagram", as a hint      |
+| question   | kind   | what it settles                                                              |
+| ---------- | ------ | ---------------------------------------------------------------------------- |
+| `tool`     | Choice | which of the five drawable tools this is                                     |
+| `strategy` | Choice | what the answer is _for_ — generate, choose, sort, order, criticise, explain |
+| `template` | Choice | which scaffold, when the tool turns out to be one                            |
+| `dialect`  | Choice | which diagram, when the tool turns out to be one                             |
+| `cloud`    | Noul   | whether the request is about deployed infrastructure                         |
 
-The hint is a sentence in the request, not a field in the answer: the planner
-still writes the Mermaid, and is told to ignore the hint if the request plainly
-says otherwise or if the request is a sketch or an edit. A request that names its
-own dialect — "a sequence diagram of signing in" — is settled in code with no
-call at all, and a request that names both is left to the planner rather than
-resolved by guessing.
+All five are asked every turn, in one request. That used to be two requests — a
+dialect and a domain — and they were merged for three reasons. The answer is one
+act of reading a sentence, and splitting it let a request be judged a sequence by
+one call and a deployment by another that had never seen the first. The tools a
+turn can reach for are a set, not a flag. And it is one round trip on the
+critical path of a drawing that promises to land inside five seconds, which is
+the only part of that budget a model sits on.
 
-The vocabulary is only what the builders can draw, so it grows with them: a
-dialect nobody can draw is a flowchart wearing the wrong name. Entity-relationship
-diagrams were the first added this way, and they cost a reader: an ERD is a
-graph, so it reuses the flowchart's layout and builder with its own node style
-and multi-line labels. State diagrams followed on exactly those terms — states
-and transitions are a graph too — and needed a reader but no new layout. What is
-still absent from Mermaid's state vocabulary is deliberate: nested machines,
-notes, and the fork and join bars, each of which is refused by name rather than
-approximated by a shape it is not.
+The answers become text, and each is gated on its own confidence because they
+fail differently:
+
+| answer     | threshold | what a doubtful answer loses                         |
+| ---------- | --------- | ---------------------------------------------------- |
+| `tool`     | 0.50      | everything: no brief at all, and the planner chooses |
+| `strategy` | 0.50      | the paragraph about how to fill the answer           |
+| `template` | 0.45      | the named template, so the planner picks one         |
+| `dialect`  | 0.65      | the diagram hint                                     |
+| `cloud`    | 0.70      | the cloud section                                    |
+
+A wrong tool bends the entire answer, so it is the one with no fallback: below
+its threshold there is no brief and the planner behaves exactly as it did without
+a judge. A wrong strategy paragraph bends only the content, a wrong domain section
+bends only the vocabulary, so those degrade to silence one layer at a time.
+
+Only the answers the chosen tool can use are carried: a scaffold has no dialect,
+a diagram has no template, and a sketch has neither. That is decided in code, not
+by asking the model to leave a field blank.
+
+The vocabulary is only what the builders can draw, so it grows with them: a tool
+nobody can draw is an answer the server would have to refuse. Entity-relationship
+diagrams were the first dialect added this way, and they cost a reader; state
+diagrams followed on exactly those terms. What is still absent from Mermaid's
+state vocabulary is deliberate — nested machines, notes, and the fork and join
+bars are refused by name rather than approximated by a shape they are not.
+
+A request that names its own answer — "an ERD for the shop", "a retro for sprint
+12" — is settled in code with no weight given to the Choice, and code takes it
+over the model's answer. A request that names two — "a flowchart for the retro" —
+is left to the judgement rather than resolved by precedence, because two names is
+a request that means both.
 
 A failed judgement is not a failure to draw: the planner is asked anyway, and
-`AGENT_DEBUG` prints why the hint was lost, because a bad key would otherwise be
-indistinguishable from a request with no hint. Without `TYPESAFE_API_KEY` there
-is no router at all and the planner chooses exactly as it did before.
-
-Every turn costs a judgement when the key is set, whichever mode the answer turns
-out to be — two of them, in fact, asked together: the dialect, and the domain
-below. That is deliberate: they are asked before the planner, and asking
-afterwards would cost a second round trip plus a chance for the answer to
-disagree with itself. The call is the cheap half of the pipeline — one question
-set, no document — and the mistake it prevents is a picture of the wrong kind,
-which nothing downstream can repair.
+`AGENT_DEBUG` prints why the brief was lost, because a bad key would otherwise be
+indistinguishable from a request with no judgement. Without `TYPESAFE_API_KEY`
+there is no brief at all and the planner chooses exactly as it did before.
 
 ### When the request is a cloud architecture
 
@@ -431,6 +453,66 @@ parent encloses its children by construction; padding shrinks with depth, so two
 lines never sit on top of each other. Two boundaries inside one region are drawn
 with a wider gap than two boxes, because each rectangle pushes out past what it
 holds.
+
+### When the request is a plan, not a diagram
+
+"Draw a retro", "a board of ideas", "a 2×2 for these features", "a mind map of the
+launch" are not requests for a picture of an answer. They are requests for
+somewhere to put the thinking. A diagram of a retrospective is a flowchart
+wearing the wrong name, which is why this is a mode of its own rather than a
+dialect.
+
+`apps/server/src/agent/scaffold.ts` holds the catalogue. A template says three
+things: what the request describes, which family of geometry draws it, and what
+headings a blank one opens with.
+
+| template     | family  | blank headings                              |
+| ------------ | ------- | ------------------------------------------- |
+| `brainstorm` | columns | Ideas, Build on, Park                       |
+| `retro`      | columns | Went well, Didn't work, Try next            |
+| `kanban`     | columns | Backlog, Doing, Done                        |
+| `roadmap`    | columns | Now, Next, Later                            |
+| `journey`    | columns | Discover, Decide, Use, Return               |
+| `review`     | columns | Keep, Problems, Fix                         |
+| `themes`     | columns | Theme, Evidence, Next step                  |
+| `why`        | columns | Problem, Why, Why, Root cause               |
+| `compare`    | columns | Criterion, Option A, Option B               |
+| `sprint`     | columns | Understand, Sketch, Decide, Prototype, Test |
+| `matrix`     | axes    | — the four corners are named by the axes    |
+| `mindmap`    | radial  | Branch, Branch, Branch                      |
+| `fishbone`   | spine   | People, Process, Tooling, Environment       |
+
+Four families rather than thirteen layouts, because people recognise the family
+and not the instance: a retro and a kanban are the same columns with different
+headings, and adding a third is one line in the catalogue.
+
+**Columns** is a board of lists. Every column is the same height, which is the one
+thing that makes three lists read as one board rather than as a ragged set.
+**Axes** is the 2×2: two lines crossing, four end labels in a gutter, and notes
+in the corner they were given. **Radial** is the mind map: a centre, branches on a
+ring, and the ring's radius chosen from the fullest branch so a branch with four
+points does not run into its neighbour. **Spine** is the fishbone: a head holding
+the effect, a spine, and categories hung off alternating bones, each with its
+causes in one card — a bone long enough to hold four legible causes is a bone
+nobody can follow.
+
+The rule that holds all four together is the same one that holds the diagrams:
+**the model gives meaning, code gives geometry**. A scaffold answer carries a
+template, a title, and sections of short notes. It carries no coordinates, no
+sizes and no colours. A 2×2 answer says which corner a thing belongs in, never
+where that corner is.
+
+What makes a template usable is that the content is optional. `{"template":
+"retro"}` is a complete answer, and the server draws three empty columns with
+their headings in a few hundred milliseconds, with no tokens spent. Someone who
+wants a board to start writing on should not have to wait for a model to invent
+notes for it. When there is content, the worker draws it a note at a time — a
+column lands, then the notes in it arrive one by one.
+
+A blank template is also the reason `matrix` has no headings of its own. A 2×2
+that shipped with "Quick wins" built in would contradict the first person to ask
+for a different pair of measures; its corners are derived from the axes instead,
+and an answer that names them wins.
 
 ### What a sketch may say
 
@@ -610,7 +692,8 @@ exists is not.
 ## What happens in one turn
 
 1. **Think.** The request goes to a planner, which also decides whether this is
-   a sketch, a diagram or an edit. Nothing appears on the board yet.
+   a sketch, a scaffold, a diagram, a calculation or an edit. Nothing appears on
+   the board yet.
 2. **Partition.** The planner answers with up to five _regions_ — independent
    parts of one diagram, each with a short role such as `checkout` or `data`.
 3. **Reserve.** The supervisor draws one frame per region. The frame is the
@@ -751,20 +834,23 @@ finishes appearing inside one 200 ms window (see
 has to outlast the spreading — but only far enough that the thing being drawn has
 started to appear:
 
-| Mode    | Rest between stops                                          | Batch                 |
-| ------- | ----------------------------------------------------------- | --------------------- |
-| diagram | `clamp(revealDurationMs(n), 90, 120)`                       | one action            |
-| sketch  | `max(revealDurationMs(n), min(settleMs / 2, 2000 / total))` | one action's elements |
-| edit    | `max(90, settleMs / 2)`                                     | one target's change   |
+| Mode     | Rest between stops                                          | Batch                 |
+| -------- | ----------------------------------------------------------- | --------------------- |
+| diagram  | `clamp(revealDurationMs(n), 90, 120)`                       | one action            |
+| sketch   | `max(revealDurationMs(n), min(settleMs / 2, 2000 / total))` | one action's elements |
+| scaffold | `max(revealDurationMs(n), min(settleMs / 2, 2000 / total))` | one panel or one note |
+| edit     | `max(90, settleMs / 2)`                                     | one target's change   |
 
 Those are what each wave asks for, not what it always gets: every rest is
 shortened together when the wave would otherwise run past the ceiling below, and
 never below one reveal tick.
 
 A sketch rests longer on a heavy action — a grid row is many elements — and is
-never spread so thin that the cursor looks stuck. An edit is quicker throughout: it
-changes something that already exists, and a hand reaching for a box does not linger
-over it.
+never spread so thin that the cursor looks stuck. A scaffold paces exactly like a
+sketch: a panel is one action and a note is another, so a wall of notes arrives
+one at a time instead of in a paste. An edit is quicker throughout: it changes
+something that already exists, and a hand reaching for a box does not linger over
+it.
 
 A diagram rests about two reveal ticks at each action, because it has forty of
 them and a resting cursor is not drawing. When even that does not fit the ceiling
@@ -778,8 +864,9 @@ A person watching an agent draw is deciding, the whole time, whether it understo
 them — and that decision does not survive a long wait. So no wave is paced by a
 fixed speed; each is paced against `DRAW_BUDGET_MS` (5 000 ms), which covers its
 stagger, every hop, every rest, and the `settleMs` park before the cursor leaves.
-That is true of a region, a sketch, a table and an edit alike: a table is fourteen
-long hops across the view, and an edit turn may change thirty things.
+That is true of a region, a sketch, a scaffold, a table and an edit alike: a table
+is fourteen long hops across the view, and a scaffold at the caps is ninety-six
+notes, and an edit turn may change thirty things.
 
 The concessions are made in order of what they cost the viewer:
 
@@ -879,11 +966,13 @@ of everything, which is where a second ask went before placement existed.
 The planner is asked for meaning only. In diagram mode that means what the boxes
 are and how they connect, written as Mermaid — or, when the request is a working
 rather than a picture, the lines of TeX themselves; in sketch mode it means
-what to draw and roughly where, in words; in edit mode it means which handle to
-change and in what way. It never sees or produces a coordinate, a size in pixels,
-a colour value or a z-order. Geometry is computed in code, which
-is why boxes do not overlap and arrows leave a border instead of disappearing
-under a shape — and why a sketch cannot be scattered off-screen.
+what to draw and roughly where, in words; in scaffold mode it means which
+template and what goes in each heading, never where a heading sits; in edit mode
+it means which handle to change and in what way. It never sees or produces a
+coordinate, a size in pixels, a colour value or a z-order. Geometry is computed
+in code, which is why boxes do not overlap and arrows leave a border instead of
+disappearing under a shape — and why neither a sketch nor a scaffold can be
+scattered off-screen.
 
 The vocabulary is deliberately plain, because the same planner serves a software
 architecture, a study plan, an essay outline and a recipe. Mermaid's brackets say
@@ -924,16 +1013,16 @@ a late joiner should see them where they are. They are still not people:
 
 Two different models do two different jobs, and their settings are separate:
 
-| Variable                  | Job                                                    | Default                                                  |
-| ------------------------- | ------------------------------------------------------ | -------------------------------------------------------- |
-| `TYPESAFE_API_KEY`        | What a label means, and which diagram a request is     | none; labels resolve in code, type by the planner        |
-| `TYPESAFE_MODEL`          | The judgement model, pinned                            | `jev-latest`                                             |
-| `TYPESAFE_SYSTEM_ONE_URL` | The judgement endpoint (a full path)                   | `https://api.typesafe.ai/v1/systemone`                   |
-| `AGENT_LLM_API_KEY`       | The planner (an OpenAI-compatible chat model)          | none                                                     |
-| `AGENT_LLM_BASE_URL`      | The planner host root; `/chat/completions` is appended | `https://api.openai.com/v1`                              |
-| `AGENT_LLM_MODEL`         | The planner model                                      | `gpt-4o-mini`                                            |
-| `AGENT_PLANNER`           | `stub` or `llm`                                        | follows the key: `llm` when one is set, `stub` otherwise |
-| `AGENT_DEBUG`             | Log the planner's raw answer to stderr                 | off                                                      |
+| Variable                  | Job                                                                                  | Default                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `TYPESAFE_API_KEY`        | What a request is for: the tool, its strategy, the template, the dialect, the domain | none; the planner chooses every one itself               |
+| `TYPESAFE_MODEL`          | The judgement model, pinned                                                          | `jev-latest`                                             |
+| `TYPESAFE_SYSTEM_ONE_URL` | The judgement endpoint (a full path)                                                 | `https://api.typesafe.ai/v1/systemone`                   |
+| `AGENT_LLM_API_KEY`       | The planner (an OpenAI-compatible chat model)                                        | none                                                     |
+| `AGENT_LLM_BASE_URL`      | The planner host root; `/chat/completions` is appended                               | `https://api.openai.com/v1`                              |
+| `AGENT_LLM_MODEL`         | The planner model                                                                    | `gpt-4o-mini`                                            |
+| `AGENT_PLANNER`           | `stub` or `llm`                                                                      | follows the key: `llm` when one is set, `stub` otherwise |
+| `AGENT_DEBUG`             | Log the planner's raw answer to stderr                                               | off                                                      |
 
 `AGENT_PLANNER=stub` draws a fixed three-region diagram and never calls a model,
 which is the fastest way to watch the wave and to tell a drawing bug apart from a
