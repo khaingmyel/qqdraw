@@ -50,7 +50,12 @@ describe("parsePartition", () => {
       "frontend",
       "checkout",
     ]);
-    expect(result.partition.regions[1]!.plan.nodes[0]!.label).toBe("b");
+
+    const second = result.partition.regions[1]!;
+    expect(second.kind).toBe("diagram");
+    if (second.kind === "diagram") {
+      expect(second.plan.nodes[0]!.label).toBe("b");
+    }
   });
 
   test("normalises a role rather than refusing the region", () => {
@@ -79,6 +84,264 @@ describe("parsePartition", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("regions[1].plan");
+  });
+
+  test("compiles a region answered as a Mermaid flowchart", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "checkout",
+          title: "Checkout, end to end",
+          mermaid:
+            "flowchart TD\n  web[Storefront] --> api[Checkout API]\n  api -->|writes| db[(Orders)]",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    expect(region.kind).toBe("diagram");
+    if (region.kind !== "diagram") return;
+
+    const plan = region.plan;
+    expect(plan.title).toBe("Checkout, end to end");
+    expect(plan.nodes.map((node) => node.label)).toEqual([
+      "Storefront",
+      "Checkout API",
+      "Orders",
+    ]);
+    expect(plan.edges).toEqual([
+      { from: "web", to: "api" },
+      { from: "api", to: "db", label: "writes" },
+    ]);
+  });
+
+  test("compiles a region answered as a Mermaid sequence diagram", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "handshake",
+          title: "Login handshake",
+          mermaid:
+            "sequenceDiagram\n  autonumber\n  actor User\n  participant API\n  User->>+API: POST /login\n  API-->>-User: 200 OK",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    expect(region.kind).toBe("sequence");
+    if (region.kind !== "sequence") return;
+
+    expect(region.plan.title).toBe("Login handshake");
+    expect(region.plan.participants.map((entry) => entry.label)).toEqual([
+      "User",
+      "API",
+    ]);
+    expect(region.plan.items).toHaveLength(2);
+  });
+
+  test("accepts a flowchart and a sequence in one partition", () => {
+    const result = parsePartition({
+      regions: [
+        { role: "flow", title: "Checkout", mermaid: "flowchart TD\n  a --> b" },
+        {
+          role: "handshake",
+          title: "Login",
+          mermaid: "sequenceDiagram\n  a->>b: hi",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.partition.regions.map((entry) => entry.kind)).toEqual([
+      "diagram",
+      "sequence",
+    ]);
+  });
+
+  test("names the region and the line when a sequence will not read", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "handshake",
+          title: "Login",
+          mermaid: "sequenceDiagram\n  alt Maybe\n    a->>b: hi",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("regions[0].mermaid");
+      expect(result.error).toContain("line 2");
+    }
+  });
+
+  test("compiles a region answered as a Mermaid entity-relationship diagram", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "schema",
+          title: "Shop, in tables",
+          mermaid:
+            "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string id PK\n  }",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    // An ERD is a graph, so it arrives as a diagram and needs no builder of its own.
+    expect(region.kind).toBe("diagram");
+    if (region.kind !== "diagram") return;
+
+    expect(region.plan.nodes.map((node) => node.kind)).toEqual([
+      "entity",
+      "entity",
+    ]);
+    expect(region.plan.edges[0]).toMatchObject({
+      label: "places",
+      toCardinality: "0..*",
+    });
+  });
+
+  test("names the region and the line when an ER diagram will not read", () => {
+    const result = parsePartition({
+      regions: [
+        { role: "schema", title: "Shop", mermaid: "erDiagram\n  CUSTOMER {" },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("regions[0].mermaid");
+      expect(result.error).toContain("line 2");
+    }
+  });
+
+  test("compiles a region answered as a Mermaid state diagram", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "lifecycle",
+          title: "An order, from cart to door",
+          mermaid:
+            "stateDiagram-v2\n  [*] --> Cart\n  Cart --> Paid: pays\n  Paid --> [*]",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const region = result.partition.regions[0]!;
+    // A state machine is a graph, so it arrives as a diagram.
+    expect(region.kind).toBe("diagram");
+    if (region.kind !== "diagram") return;
+
+    expect(region.plan.nodes.map((node) => node.kind)).toEqual([
+      "start",
+      "state",
+      "state",
+      "end",
+    ]);
+    expect(region.plan.edges[0]).toEqual({ from: "start-1", to: "Cart" });
+    expect(region.plan.edges[1]).toEqual({
+      from: "Cart",
+      to: "Paid",
+      label: "pays",
+    });
+  });
+
+  test("names the region and the line when a state diagram will not read", () => {
+    const result = parsePartition({
+      regions: [
+        {
+          role: "lifecycle",
+          title: "Order",
+          mermaid: "stateDiagram-v2\n  state Moving {",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("regions[0].mermaid");
+      expect(result.error).toContain("line 2");
+    }
+  });
+
+  test("accepts both answers in one partition", () => {
+    const result = parsePartition({
+      regions: [
+        region("frontend"),
+        {
+          role: "checkout",
+          title: "Checkout",
+          mermaid: "flowchart TD\n  a --> b",
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.partition.regions.map((entry) => entry.role)).toEqual([
+        "frontend",
+        "checkout",
+      ]);
+    }
+  });
+
+  test("takes a region's title from the flowchart when the answer omits one", () => {
+    const result = parsePartition({
+      regions: [
+        { role: "checkout", mermaid: "flowchart TD\n  accTitle: Refunds\n  a --> b" },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.partition.regions[0]!.plan.title).toBe("Refunds");
+    }
+  });
+
+  test("names the region and the line when a flowchart will not read", () => {
+    const result = parsePartition({
+      regions: [
+        region("frontend"),
+        { role: "checkout", title: "Checkout", mermaid: "flowchart TD\n  a -->" },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("regions[1].mermaid");
+      expect(result.error).toContain("line 2");
+    }
+  });
+
+  test("refuses a region with neither a flowchart nor a plan", () => {
+    const result = parsePartition({ regions: [{ role: "checkout" }] });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("regions[0]");
+  });
+
+  test("refuses a flowchart that is not a string", () => {
+    const result = parsePartition({
+      regions: [{ role: "checkout", mermaid: 7 }],
+    });
+
+    expect(result.ok).toBe(false);
   });
 
   test("refuses an empty partition", () => {

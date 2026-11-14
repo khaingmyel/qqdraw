@@ -1,7 +1,15 @@
 import { MAX_AGENT_NODES, MAX_AGENT_ROLE_LENGTH } from "@qqdraw/shared";
 import { parseEdits, type EditAction } from "./edit.ts";
+import { compileEr, looksLikeEr } from "./er.ts";
+import { compileMermaid } from "./mermaid.ts";
 import { parsePlan, type DiagramPlan } from "./plan.ts";
+import {
+  compileSequence,
+  looksLikeSequence,
+  type SequencePlan,
+} from "./sequence.ts";
 import { parseSketch, type Sketch } from "./sketch.ts";
+import { compileState, looksLikeState } from "./state.ts";
 
 /**
  * How a supervisor splits one request into regions it can hand to workers.
@@ -12,9 +20,18 @@ import { parseSketch, type Sketch } from "./sketch.ts";
  * without drawing over each other.
  *
  * Like a plan, this comes off the wire and is untrusted.
+ *
+ * A region is answered one of four ways (flowchart, sequence, ERD, state
+ * machine) and comes back as one of two shapes. A model writes Mermaid, because
+ * that is the diagram language it is fluent in; a script or a stored answer
+ * carries the plan a flowchart compiles to. A graph — parts ranked by connection
+ * — and a sequence — messages ordered by time — are not the same shape and
+ * cannot share one IR, so a region says which kind it holds and the builder
+ * dispatches on it. Every dialect is read by code rather than rendered by
+ * Mermaid, so no answer has to reach a browser to be validated.
  */
 
-export type RegionPlan = {
+type RegionRole = {
   /**
    * A short slug, shown on the cursor and used to name ids: "checkout".
    *
@@ -23,8 +40,21 @@ export type RegionPlan = {
    * refusing the whole partition for that would be needlessly brittle.
    */
   role: string;
-  plan: DiagramPlan;
 };
+
+export type RegionPlan = RegionRole &
+  (
+    | {
+        /** A graph of nodes and edges, laid out by rank. */
+        kind: "diagram";
+        plan: DiagramPlan;
+      }
+    | {
+        /** Messages between participants, laid out by time. */
+        kind: "sequence";
+        plan: SequencePlan;
+      }
+  );
 
 export type Partition = { regions: RegionPlan[] };
 
@@ -154,15 +184,99 @@ export function parsePartition(value: unknown): PartitionParse {
     }
     seen.add(role);
 
-    const plan = parsePlan(raw.plan);
-    if (!plan.ok) {
-      return { ok: false, error: `regions[${index}].plan: ${plan.error}` };
-    }
+    const compiled = readRegion(raw, index);
+    if (!compiled.ok) return compiled;
 
-    regions.push({ role, plan: plan.plan });
+    regions.push(
+      compiled.kind === "sequence"
+        ? { role, kind: "sequence", plan: compiled.plan }
+        : { role, kind: "diagram", plan: compiled.plan },
+    );
   }
 
   return { ok: true, partition: { regions } };
+}
+
+/**
+ * Reads whatever a region was answered with.
+ *
+ * Mermaid wins when both are present. The prompt asks for Mermaid, so an answer
+ * carrying a plan as well is a model hedging rather than a contradiction, and
+ * refusing it would cost a repair turn for an answer that is already right.
+ *
+ * Which reader to use is decided by the text's first statement, not by a field:
+ * `sequenceDiagram`, `erDiagram` and `stateDiagram-v2` are unambiguous, and
+ * anything else is handed to the flowchart reader, which names its own
+ * expectations when it refuses.
+ */
+type RegionRead =
+  | { ok: true; kind: "diagram"; plan: DiagramPlan }
+  | { ok: true; kind: "sequence"; plan: SequencePlan }
+  | { ok: false; error: string };
+
+function readRegion(
+  raw: Record<string, unknown>,
+  index: number,
+): RegionRead {
+  if (raw.mermaid !== undefined) {
+    if (typeof raw.mermaid !== "string") {
+      return { ok: false, error: `regions[${index}].mermaid must be a string` };
+    }
+    if (raw.title !== undefined && typeof raw.title !== "string") {
+      return { ok: false, error: `regions[${index}].title must be a string` };
+    }
+
+    // The region's title is only a preference: a diagram that names itself
+    // (`accTitle`, or a `title:` header) means the answer does not have to say
+    // it twice, and one that does neither is refused rather than heading a frame
+    // with the role's slug.
+    const options =
+      typeof raw.title === "string" && raw.title.trim().length > 0
+        ? { title: raw.title }
+        : {};
+
+    if (looksLikeSequence(raw.mermaid)) {
+      const compiled = compileSequence(raw.mermaid, options);
+      return compiled.ok
+        ? { ok: true, kind: "sequence", plan: compiled.plan }
+        : { ok: false, error: `regions[${index}].mermaid: ${compiled.error}` };
+    }
+
+    // An ERD is a graph, so it comes back as the same kind of plan a flowchart
+    // does: a third reader upstream of one layout.
+    if (looksLikeEr(raw.mermaid)) {
+      const compiled = compileEr(raw.mermaid, options);
+      return compiled.ok
+        ? { ok: true, kind: "diagram", plan: compiled.plan }
+        : { ok: false, error: `regions[${index}].mermaid: ${compiled.error}` };
+    }
+
+    // A state machine is a graph too — conditions and the events between them —
+    // so it needs only a reader, and its `[*]` marks become nodes of their own.
+    if (looksLikeState(raw.mermaid)) {
+      const compiled = compileState(raw.mermaid, options);
+      return compiled.ok
+        ? { ok: true, kind: "diagram", plan: compiled.plan }
+        : { ok: false, error: `regions[${index}].mermaid: ${compiled.error}` };
+    }
+
+    const compiled = compileMermaid(raw.mermaid, options);
+    return compiled.ok
+      ? { ok: true, kind: "diagram", plan: compiled.plan }
+      : { ok: false, error: `regions[${index}].mermaid: ${compiled.error}` };
+  }
+
+  if (raw.plan === undefined) {
+    return {
+      ok: false,
+      error: `regions[${index}] needs a Mermaid diagram or a plan`,
+    };
+  }
+
+  const plan = parsePlan(raw.plan);
+  return plan.ok
+    ? { ok: true, kind: "diagram", plan: plan.plan }
+    : { ok: false, error: `regions[${index}].plan: ${plan.error}` };
 }
 
 /**
@@ -180,6 +294,7 @@ export function stubPartition(prompt: string): Partition {
     regions: [
       {
         role: "frontend",
+        kind: "diagram",
         plan: {
           title: `${headline} — frontend`,
           nodes: [
@@ -195,6 +310,7 @@ export function stubPartition(prompt: string): Partition {
       },
       {
         role: "checkout",
+        kind: "diagram",
         plan: {
           title: `${headline} — checkout`,
           nodes: [
@@ -210,6 +326,7 @@ export function stubPartition(prompt: string): Partition {
       },
       {
         role: "data",
+        kind: "diagram",
         plan: {
           title: `${headline} — data`,
           nodes: [

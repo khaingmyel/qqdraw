@@ -3,10 +3,11 @@ import {
   type AgentNode,
   type AgentTurn,
   type AgentTurnState,
+  type PointerPosition,
   type PointerTool,
   type SceneElement,
 } from "@qqdraw/shared";
-import { buildDiagram } from "./build.ts";
+import { buildArtifact, type ArtifactLayout } from "./build.ts";
 import {
   editCandidates,
   inventoryText,
@@ -17,9 +18,9 @@ import {
 import {
   layoutPlan,
   packArtifacts,
-  type PlacedArtifact,
 } from "./layout.ts";
 import { parseAgentPlan, type RegionPlan } from "./partition.ts";
+import { layoutSequence } from "./sequence.ts";
 import {
   resolveSketch,
   sketchFrame,
@@ -57,8 +58,13 @@ export type AgentBoard = {
     name: string;
     at: Point;
     /**
-     * The tool the cursor wears, which is how a viewer tells a supervisor
-     * holding a frame apart from a worker holding a rectangle without colour.
+     * What the agent is working with: a frame for the supervisor, a rectangle for
+     * a worker.
+     *
+     * It travels with presence like a person's armed tool, but the canvas does not
+     * draw a glyph for an agent — at cursor size a glyph is a smudge, and the name
+     * on the cursor is the task. So this describes the agent rather than
+     * decorating it.
      */
     tool?: PointerTool;
   }): void;
@@ -240,8 +246,15 @@ export function agentUserId(requestId: string, role: string): string {
   return `agent:${requestId}:${role}`;
 }
 
-function countDrawable(region: RegionPlan): number {
-  return region.plan.nodes.length + region.plan.edges.length;
+function countDrawable(artifact: ArtifactLayout): number {
+  // Counted from the layout rather than the plan, because that is what actually
+  // lands on the board: a fragment is one box on screen, whatever it holds.
+  if (artifact.kind === "sequence") {
+    const { messages, notes, fragments } = artifact.layout;
+    return messages.length + notes.length + fragments.length;
+  }
+
+  return artifact.layout.nodes.length + artifact.layout.edges.length;
 }
 
 export type LocalOrchestratorOptions = {
@@ -425,18 +438,26 @@ export class LocalOrchestrator implements Orchestrator {
       const { regions } = parsed.plan;
       regionsPlanned = regions.length;
 
-      const layouts = regions.map((region) => layoutPlan(region.plan));
-      const packed = packArtifacts(layouts, {
-        maxWidth: this.timings.packWidth,
-      });
+      // One layout per region, carrying its kind. A sequence is packed by size
+      // beside a flowchart and drawn by its own builder: packing only ever asks
+      // a layout how big it is.
+      const artifacts: ArtifactLayout[] = regions.map((region) =>
+        region.kind === "sequence"
+          ? { kind: "sequence", layout: layoutSequence(region.plan) }
+          : { kind: "diagram", layout: layoutPlan(region.plan) },
+      );
+      const packed = packArtifacts(
+        artifacts.map((artifact) => artifact.layout),
+        { maxWidth: this.timings.packWidth },
+      );
 
-      for (const region of regions) {
+      for (const [index, region] of regions.entries()) {
         nodes.push({
           id: agentUserId(requestId, region.role),
           parentId: supervisor.id,
           role: region.role,
           state: "waiting",
-          progress: { done: 0, total: countDrawable(region) },
+          progress: { done: 0, total: countDrawable(artifacts[index]!) },
         });
       }
       supervisor.progress = { done: 0, total: regions.length };
@@ -461,16 +482,16 @@ export class LocalOrchestrator implements Orchestrator {
       // Frames first, in one batch. The frame is the reservation: it tells a
       // person where the agents are about to work before anything lands there.
       const frames: SceneElement[] = [];
-      for (const [index, artifact] of packed.artifacts.entries()) {
+      for (const [index, placed] of packed.artifacts.entries()) {
         const region = regions[index]!;
         frames.push(
-          ...buildDiagram(artifact.layout, {
+          ...buildArtifact(artifacts[index]!, {
             requestId,
             workerId: region.role,
             regionId: region.role,
             by,
-            originX: origin.x + artifact.x,
-            originY: origin.y + artifact.y,
+            originX: origin.x + placed.x,
+            originY: origin.y + placed.y,
             part: "frame",
             now: this.now(),
           }),
@@ -481,11 +502,14 @@ export class LocalOrchestrator implements Orchestrator {
       publish("drawing");
 
       const outcomes = await Promise.all(
-        regions.map((region, index) =>
-          this.drawRegion({
+        regions.map((region, index) => {
+          const placed = packed.artifacts[index]!;
+
+          return this.drawRegion({
             board,
             region,
-            artifact: packed.artifacts[index]!,
+            artifact: artifacts[index]!,
+            at: { x: placed.x, y: placed.y },
             index,
             requestId,
             by,
@@ -499,8 +523,8 @@ export class LocalOrchestrator implements Orchestrator {
             onDrawn: (count) => {
               elementsDrawn += count;
             },
-          }),
-        ),
+          });
+        }),
       );
 
       if (signal.aborted) return finish("cancelled", "The request was cancelled.");
@@ -795,7 +819,15 @@ export class LocalOrchestrator implements Orchestrator {
   private async drawRegion(args: {
     board: AgentBoard;
     region: RegionPlan;
-    artifact: PlacedArtifact;
+    artifact: ArtifactLayout;
+    /**
+     * Where the artifact sits inside the packed area.
+     *
+     * Kept beside the artifact rather than inside it: the builder needs the
+     * layout, the cursor needs the position, and only the supervisor's pack
+     * knows both.
+     */
+    at: Point;
     index: number;
     requestId: string;
     by: string;
@@ -812,6 +844,7 @@ export class LocalOrchestrator implements Orchestrator {
       board,
       region,
       artifact,
+      at,
       index,
       requestId,
       by,
@@ -834,7 +867,7 @@ export class LocalOrchestrator implements Orchestrator {
     publish("drawing");
 
     const id = agentUserId(requestId, region.role);
-    const topLeft = { x: origin.x + artifact.x, y: origin.y + artifact.y };
+    const topLeft = { x: origin.x + at.x, y: origin.y + at.y };
 
     // Workers emerge from the supervisor rather than materialising at their
     // frame, which is what makes the turn read as one agent directing others.
@@ -860,7 +893,7 @@ export class LocalOrchestrator implements Orchestrator {
     if (signal.aborted) return "cancelled";
 
     try {
-      const elements = buildDiagram(artifact.layout, {
+      const elements = buildArtifact(artifact, {
         requestId,
         workerId: region.role,
         regionId: region.role,
@@ -883,7 +916,7 @@ export class LocalOrchestrator implements Orchestrator {
       publish("drawing");
     } catch {
       node.state = "failed";
-      this.releaseFrame({ board, region, artifact, requestId, by, origin });
+      this.releaseFrame({ board, region, artifact, at, requestId, by, origin });
       publish("drawing");
       return "failed";
     } finally {
@@ -929,19 +962,20 @@ export class LocalOrchestrator implements Orchestrator {
   private releaseFrame(args: {
     board: AgentBoard;
     region: RegionPlan;
-    artifact: PlacedArtifact;
+    artifact: ArtifactLayout;
+    at: Point;
     requestId: string;
     by: string;
     origin: Point;
   }): void {
     try {
-      const [frame] = buildDiagram(args.artifact.layout, {
+      const [frame] = buildArtifact(args.artifact, {
         requestId: args.requestId,
         workerId: args.region.role,
         regionId: args.region.role,
         by: args.by,
-        originX: args.origin.x + args.artifact.x,
-        originY: args.origin.y + args.artifact.y,
+        originX: args.origin.x + args.at.x,
+        originY: args.origin.y + args.at.y,
         part: "frame",
         now: this.now(),
       });
@@ -982,17 +1016,19 @@ export function roomBoard(room: Room): AgentBoard {
       const joinedAt = Date.now();
       if (tool) tools.set(id, tool);
 
+      const pointer: PointerPosition = {
+        x: at.x,
+        y: at.y,
+        ...(tool ? { tool } : {}),
+      };
+
       room.addMember({
         socketId: id,
         userId,
         name,
         joinedAt,
         kind: "agent",
-        presence: {
-          pointer: { x: at.x, y: at.y, ...(tool ? { tool } : {}) },
-          button: "up",
-          selectedElementIds: [],
-        },
+        presence: { pointer, button: "up", selectedElementIds: [] },
         send: () => {},
         close: () => {},
       });
@@ -1001,6 +1037,14 @@ export function roomBoard(room: Room): AgentBoard {
         peer: { userId, name, joinedAt, kind: "agent" },
         socketId: id,
       });
+
+      // A seat is also a first waypoint. `addMember` writes the snapshot for a
+      // late joiner but tells nobody already here, so without this the room
+      // learns that a peer arrived and nothing about where it is — and a
+      // supervisor, which never travels, would stay invisible for the whole turn.
+      // Peer first, then position, so no client holds a pointer from somebody it
+      // has not been told about.
+      room.moveCursor(id, pointer);
     },
 
     move(id, at) {

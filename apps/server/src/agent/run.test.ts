@@ -3,6 +3,7 @@ import {
   readAgentProvenance,
   type AgentTurn,
   type SceneElement,
+  type ServerMessage,
 } from "@qqdraw/shared";
 import { stubPartition } from "./partition";
 import {
@@ -103,6 +104,51 @@ describe("LocalOrchestrator", () => {
     expect(recorded.turns[1]!.state).toBe("partitioning");
     expect(recorded.turns.at(-1)!.state).toBe("done");
     expect(recorded.turns.some((turn) => turn.state === "drawing")).toBe(true);
+  });
+
+  test("draws a sequence region beside a flowchart in the same turn", async () => {
+    const recorded = recordingBoard();
+    const planner = {
+      partition: async () => ({
+        mode: "diagram",
+        regions: [
+          {
+            role: "flow",
+            title: "Checkout",
+            mermaid: "flowchart TD\n  cart[Cart] --> pay[Payments]",
+          },
+          {
+            role: "handshake",
+            title: "Login handshake",
+            mermaid:
+              "sequenceDiagram\n  autonumber\n  actor User\n  participant API\n  User->>+API: POST /login\n  API-->>-User: 200 OK",
+          },
+        ],
+      }),
+    };
+
+    const result = await orchestrator().run({
+      board: recorded.board,
+      planner,
+      prompt: "how a login handshake works",
+      by: "user-alice",
+      requestId: "req-2",
+    });
+
+    expect(result.state).toBe("done");
+    expect(result.regions).toBe(2);
+
+    const drawn = recorded.batches.flatMap((batch) => batch.elements);
+    // One region of each kind, each drawn by its own builder.
+    expect(drawn.some((element) => element.id === "req-2-flow-n-cart")).toBe(true);
+    expect(drawn.some((element) => element.id === "req-2-handshake-l-0")).toBe(
+      true,
+    );
+
+    const frames = drawn.filter((element) => element.type === "frame");
+    expect(frames).toHaveLength(2);
+    // Packed beside each other rather than reserved in the same place.
+    expect(frames[0]!.x).not.toBe(frames[1]!.x);
   });
 
   test("publishes a supervisor with one worker per region", async () => {
@@ -354,6 +400,55 @@ describe("roomBoard", () => {
     board.unseat("agent:req-1:lead");
     expect(room.peers()).toHaveLength(0);
     expect(room.presenceSnapshot()).toEqual({});
+
+    room.dispose();
+  });
+
+  /**
+   * The seat is the supervisor's only signal.
+   *
+   * A worker's first waypoint arrives 40 ms after it sits down, which hides a
+   * silent seat; the supervisor never travels, so a seat nobody is told about is a
+   * cursor nobody sees for the whole turn.
+   */
+  test("tells a tab that is already here where a seated agent is", () => {
+    const room = new Room("board-1", "Board", { elements: [], files: [] });
+    const inbox: ServerMessage[] = [];
+
+    room.addMember({
+      socketId: "sock-alice",
+      userId: "user-alice",
+      name: "Alice",
+      joinedAt: Date.now(),
+      kind: "human",
+      presence: {
+        pointer: { x: 1, y: 2 },
+        button: "up",
+        selectedElementIds: [],
+      },
+      send: (payload) => inbox.push(JSON.parse(payload) as ServerMessage),
+      close: () => {},
+    });
+
+    roomBoard(room).seat({
+      id: "agent:req-1:lead",
+      userId: "agent:req-1:lead",
+      name: "lead",
+      at: { x: 10, y: 20 },
+      tool: "frame",
+    });
+
+    // Announced before it is placed: a pointer from a peer a client has not been
+    // told about is a cursor with no name to put on it.
+    expect(inbox.map((message) => message.t)).toEqual([
+      "peer-joined",
+      "presence",
+    ]);
+    expect(inbox[1]).toMatchObject({
+      t: "presence",
+      socketId: "agent:req-1:lead",
+      pointer: { x: 10, y: 20, tool: "frame" },
+    });
 
     room.dispose();
   });
