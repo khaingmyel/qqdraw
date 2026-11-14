@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AskPlan,
   BoardComment,
   ChatCursor,
   ChatMessage,
@@ -190,9 +191,29 @@ export class CollabConnection {
    *
    * `viewport` is where this tab is looking, so the turn is drawn in front of
    * the person who asked instead of at the scene origin.
+   *
+   * `plan` is a drawing this tab already decided on — the template gallery's
+   * blank scaffold. The turn still runs on the server, with cursors and a revert,
+   * but skips the planner, so a blank template costs nothing to decide.
    */
-  sendAsk(prompt: string, viewport?: ViewportBounds): void {
-    this.send({ t: "ask", prompt, ...(viewport ? { viewport } : {}) });
+  sendAsk(prompt: string, viewport?: ViewportBounds, plan?: AskPlan): void {
+    this.send({
+      t: "ask",
+      prompt,
+      ...(viewport ? { viewport } : {}),
+      ...(plan ? { plan } : {}),
+    });
+  }
+
+  /**
+   * Stops the turn this tab started, if one is still running.
+   *
+   * Best effort: the run stops at its next checkpoint, so whatever it had already
+   * drawn stays and the turn reports `cancelled` — which is what makes the rail
+   * offer to undo it.
+   */
+  sendCancel(): void {
+    this.send({ t: "cancel" });
   }
 
   /**

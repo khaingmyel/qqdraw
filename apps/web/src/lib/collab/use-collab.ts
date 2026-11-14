@@ -2,6 +2,7 @@
 
 import type {
   AgentTurn,
+  AskPlan,
   BoardComment,
   ChatCursor,
   ChatMessage,
@@ -303,8 +304,9 @@ export function useCollab(options: {
       connectionRef.current?.sendFollow(target, action),
     sendViewport: (bounds: ViewportBounds) =>
       connectionRef.current?.sendViewport(bounds),
-    sendAsk: (prompt: string, viewport?: ViewportBounds) =>
-      connectionRef.current?.sendAsk(prompt, viewport),
+    sendAsk: (prompt: string, viewport?: ViewportBounds, plan?: AskPlan) =>
+      connectionRef.current?.sendAsk(prompt, viewport, plan),
+    sendCancel: () => connectionRef.current?.sendCancel(),
     sendRevert: (requestId: string) =>
       connectionRef.current?.sendRevert(requestId),
     approveGuest: (socketId: string) =>

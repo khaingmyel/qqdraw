@@ -4,7 +4,10 @@ import {
   CaptureUpdateAction,
   EXCALIDRAW_FORK,
   Excalidraw,
+  exportToBlob,
+  exportToSvg,
   reconcileElements,
+  serializeAsJSON,
   zoomToFitBounds,
 } from "@excalidraw/excalidraw";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
@@ -20,6 +23,7 @@ import type {
 import {
   colorForPeer,
   elementSignature,
+  frameOutline,
   POINTER_TOOLS,
   type PeerKind,
   type PointerTool,
@@ -93,6 +97,9 @@ export type StageViewport = {
   height: number;
 };
 
+/** What a board can be downloaded as. */
+export type ExportFormat = "png" | "svg" | "json";
+
 export type StageHandle = {
   /** Full server snapshot: reconcile, then push anything the server is missing. */
   applyWelcome(scene: {
@@ -127,6 +134,23 @@ export type StageHandle = {
   setFollowers(socketIds: string[]): void;
   /** A followed connection's viewport arrived; move ours to match. */
   applyRemoteViewport(from: string, bounds: ViewportBounds): void;
+  /**
+   * Adds elements this tab made to its own scene, then syncs them.
+   *
+   * The one way chrome puts something on the canvas — the note button is built
+   * on it — so a locally created element goes through the same path a pencil
+   * stroke does: undoable here, and broadcast to the room instead of reappearing
+   * only for the person who added it.
+   */
+  addElements(elements: SceneElement[], options?: { select?: boolean }): void;
+  /**
+   * Renders the board for download.
+   *
+   * Client-side by nature: the bytes come from this tab's renderer and never
+   * from the server, which is why export is the one surface here the agent has no
+   * equivalent of — there is no file for it to hand back.
+   */
+  exportScene(format: ExportFormat): Promise<Blob | null>;
 };
 
 export type StageTransport = {
@@ -440,7 +464,8 @@ export function ExcalidrawStage({
 
     const elements: OverviewElement[] = [];
     let content: BoardBox | null = null;
-    for (const element of api.getSceneElements()) {
+    const scene = api.getSceneElements();
+    for (const element of scene) {
       if (element.width <= 0 || element.height <= 0) continue;
       const box: OverviewElement = {
         id: element.id,
@@ -462,7 +487,7 @@ export function ExcalidrawStage({
       height: appState.height / zoom,
     };
 
-    return { elements, content: content ?? visible, visible };
+    return { elements, content: content ?? visible, visible, frames: frameOutline(scene) };
   }, []);
 
   /** The raw scroll/zoom an overlay projects pins through. */
@@ -621,6 +646,97 @@ export function ExcalidrawStage({
       captureUpdate: CaptureUpdateAction.NEVER,
     });
   }, []);
+
+  /**
+   * Puts something this tab made onto the canvas, and tells the room about it.
+   *
+   * The elements go in with a null sort index on purpose: the canvas numbers them
+   * from array order on insertion, which is exactly the order the builder emitted
+   * them in — a note's box before the words it holds. Marking the update as
+   * immediate is what makes it undoable with Ctrl+Z like anything drawn by hand.
+   */
+  const addElements = useCallback(
+    (incoming: SceneElement[], options?: { select?: boolean }) => {
+      if (incoming.length === 0) return;
+
+      const api = apiRef.current;
+      if (!api) return;
+
+      const current = api.getSceneElementsIncludingDeleted();
+      // Chrome builds plain scene shapes; the canvas's own element types add the
+      // narrowed per-type fields. The builder already produced them — this is the
+      // same cast `applyRemoteElements` makes for the same reason.
+      const added = incoming as unknown as OrderedExcalidrawElement[];
+      api.updateScene({
+        elements: [...current, ...added],
+        appState: options?.select
+          ? {
+              selectedElementIds: Object.fromEntries(
+                incoming.map((element) => [element.id, true]),
+              ),
+            }
+          : undefined,
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+
+      // The server has never seen these: the scene is now the truth, and the scan
+      // is what makes them exist for everybody else.
+      scanLocalChanges(api.getSceneElementsIncludingDeleted(), api.getFiles());
+      scheduleOverview();
+    },
+    [scanLocalChanges, scheduleOverview],
+  );
+
+  /**
+   * Renders the board for download.
+   *
+   * Authored light in both themes — Carbon Dark inverts the canvas with a CSS
+   * filter rather than changing scene colours — so an export always renders the
+   * light board. A downloaded picture should be the drawing, not this tab's
+   * colour scheme, and a dark PNG would come out inverted twice.
+   */
+  const exportScene = useCallback(
+    async (format: ExportFormat): Promise<Blob | null> => {
+      const api = apiRef.current;
+      if (!api) return null;
+
+      const elements = api.getSceneElements();
+      const appState = api.getAppState();
+      const files = api.getFiles();
+      const style = {
+        ...appState,
+        exportBackground: true,
+        viewBackgroundColor: SCENE_BACKGROUND.light,
+        exportWithDarkMode: false,
+        // An SVG with the scene embedded can be opened here again, which is what
+        // makes an exported picture editable rather than a dead image.
+        exportEmbedScene: format === "svg",
+      };
+
+      try {
+        if (format === "json") {
+          const json = serializeAsJSON(elements, appState, files, "local");
+          return new Blob([json], { type: "application/json" });
+        }
+        if (format === "svg") {
+          const svg = await exportToSvg({ elements, appState: style, files });
+          return new Blob([svg.outerHTML], { type: "image/svg+xml" });
+        }
+        return await exportToBlob({
+          elements,
+          appState: style,
+          files,
+          mimeType: "image/png",
+        });
+      } catch (error) {
+        // A board that cannot be drawn out of the tab should say so where a
+        // developer can find it, rather than throwing into a button's onClick.
+        console.error("board export failed", error);
+        return null;
+      }
+    },
+    [],
+  );
 
   const applyRemoteElements = useCallback(
     (incoming: SceneElement[]) => {
@@ -1145,11 +1261,15 @@ export function ExcalidrawStage({
         if (grew) publishViewport();
       },
       applyRemoteViewport,
+      addElements,
+      exportScene,
     }),
     [
       applyRemoteElements,
       applyRemoteFiles,
       applyRemoteViewport,
+      addElements,
+      exportScene,
       publishViewport,
       readOverview,
       scanLocalChanges,

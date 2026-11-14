@@ -8,6 +8,8 @@
  * and the component should only be drawing.
  */
 
+import type { OutlineEntry } from "@qqdraw/shared";
+
 export type BoardBox = { x: number; y: number; width: number; height: number };
 
 export type OverviewElement = BoardBox & { id: string };
@@ -19,6 +21,15 @@ export type BoardOverview = {
   content: BoardBox;
   /** The scene rectangle the viewport is currently showing. */
   visible: BoardBox;
+  /**
+   * The board's frames, in reading order: the same reading the outline panel
+   * lists and the agent's regions are drawn into.
+   *
+   * Carried here rather than read separately because the scene is already being
+   * walked for the minimap, and a second subscription that walked it again would
+   * only cost the same scan twice.
+   */
+  frames: OutlineEntry[];
 };
 
 /** The smallest box containing both. */
