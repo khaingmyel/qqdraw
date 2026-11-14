@@ -668,3 +668,100 @@ describe("createPlanner", () => {
     expect(result.regions.length).toBeGreaterThan(0);
   });
 });
+
+describe("the judged domain", () => {
+  const CLOUD = { domain: "cloud" as const, probability: 0.9, source: "model" as const };
+
+  test("adds the cloud section to the system prompt, not to the request", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({
+      model: "test-model",
+      transport,
+      domain: async () => CLOUD,
+    });
+
+    await planner.partition({
+      prompt: "where do the orders run",
+      signal: new AbortController().signal,
+    });
+
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("deployed infrastructure");
+    expect(system).toContain("subgraph");
+    // The request is still the request: the section shapes the vocabulary, it
+    // does not become part of what was asked.
+    expect(requests[0]!.messages[1]!.content).toBe("where do the orders run");
+  });
+
+  test("leaves the prompt byte-for-byte alone when nothing is judged", async () => {
+    const plain = scripted([JSON.stringify(DRAWABLE)]);
+    await createLlmPlanner({ model: "test-model", transport: plain.transport }).partition({
+      prompt: "checkout",
+      signal: new AbortController().signal,
+    });
+
+    const judged = scripted([JSON.stringify(DRAWABLE)]);
+    await createLlmPlanner({
+      model: "test-model",
+      transport: judged.transport,
+      domain: async () => null,
+    }).partition({
+      prompt: "checkout",
+      signal: new AbortController().signal,
+    });
+
+    expect(judged.requests[0]!.messages[0]).toEqual(plain.requests[0]!.messages[0]);
+  });
+
+  test("still draws when the judge fails", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({
+      model: "test-model",
+      transport,
+      domain: async () => {
+        throw new Error("systemone is down");
+      },
+    });
+
+    const result = asPartition(
+      await planner.partition({
+        prompt: "checkout",
+        signal: new AbortController().signal,
+      }),
+    );
+
+    expect(result.regions).toHaveLength(1);
+    expect(requests[0]!.messages[0]!.content).not.toContain(
+      "deployed infrastructure",
+    );
+  });
+
+  test("asks both judges before the request goes out", async () => {
+    const order: string[] = [];
+    const { transport } = scripted([JSON.stringify(DRAWABLE)]);
+
+    await createLlmPlanner({
+      model: "test-model",
+      transport: {
+        async complete(request) {
+          order.push("model");
+          return transport.complete(request);
+        },
+      },
+      dialect: async () => {
+        order.push("dialect");
+        return { dialect: "flowchart", probability: 0.9, source: "model" };
+      },
+      domain: async () => {
+        order.push("domain");
+        return CLOUD;
+      },
+    }).partition({
+      prompt: "where do the orders run",
+      signal: new AbortController().signal,
+    });
+
+    expect(order.at(-1)).toBe("model");
+    expect(order.slice(0, 2).sort()).toEqual(["dialect", "domain"]);
+  });
+});
