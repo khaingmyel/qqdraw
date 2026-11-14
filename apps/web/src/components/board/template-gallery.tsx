@@ -3,6 +3,7 @@
 import {
   SCAFFOLDS,
   type ScaffoldFamily,
+  type ScaffoldOption,
   type ScaffoldTemplate,
 } from "@qqdraw/shared";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +15,18 @@ const FAMILY_LABEL: Record<ScaffoldFamily, string> = {
   radial: "Around a centre",
   spine: "Cause and effect",
 };
+
+/**
+ * What the board will actually say, in the order it says it: the columns, the
+ * branches, the bones — or a 2×2's corners, which is all a matrix has.
+ */
+function headingsOf(entry: ScaffoldOption): string {
+  const corners = entry.corners;
+  const words = corners
+    ? [corners.tl, corners.tr, corners.bl, corners.br]
+    : entry.sections;
+  return words.join(" · ");
+}
 
 const GLYPH_BUTTON =
   "inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50 disabled:hover:bg-transparent";
@@ -86,7 +99,7 @@ export function TemplateGallery({
         onClick={() => setOpen((on) => !on)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="Open a template: a retro, a kanban, a 2×2 and more"
+        title="Open a template: a retro, a kanban, a SWOT and more"
         className={GLYPH_BUTTON}
       >
         <GridGlyph />
@@ -97,7 +110,7 @@ export function TemplateGallery({
         <div
           role="dialog"
           aria-label="Templates"
-          className="absolute top-9 right-0 z-30 max-h-[calc(100dvh-4rem)] w-[420px] overflow-y-auto rounded-panel border border-line bg-surface p-3 shadow-floating"
+          className="absolute top-9 right-0 z-30 max-h-[calc(100dvh-4rem)] w-[480px] overflow-y-auto rounded-panel border border-line bg-surface p-3 shadow-floating"
         >
           <div className="flex items-baseline justify-between">
             <p className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
@@ -109,8 +122,8 @@ export function TemplateGallery({
           </div>
 
           <p className="mt-1 text-[11px] leading-relaxed text-secondary">
-            The agent draws the frame and the headings where you are looking. Fill
-            the notes in yourself, or ask it to.
+            Drawn where you are looking: the frame, the headings, a prompt under
+            each and how to run it. Fill the notes in yourself, or ask the agent to.
           </p>
 
           {busy ? (
@@ -123,7 +136,7 @@ export function TemplateGallery({
 
           <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
             {SCAFFOLDS.map((entry) => (
-              <li key={entry.id}>
+              <li key={entry.id} className="flex">
                 <button
                   type="button"
                   disabled={busy}
@@ -131,18 +144,22 @@ export function TemplateGallery({
                     setOpen(false);
                     onPick(entry.id);
                   }}
-                  className="w-full rounded-control border border-line px-2 py-1.5 text-left transition-colors hover:bg-surface-active disabled:opacity-50 disabled:hover:bg-transparent"
+                  title={entry.guide}
+                  className="flex h-full w-full flex-col rounded-control border border-line px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-active disabled:opacity-50 disabled:hover:bg-transparent"
                 >
                   <span className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-[12px] font-medium">
-                      {entry.name}
+                    <span className="truncate text-[12px] font-medium text-ink">
+                      {entry.title}
                     </span>
                     <span className="shrink-0 font-mono text-[9px] tracking-[0.06em] text-muted uppercase">
                       {FAMILY_LABEL[entry.family]}
                     </span>
                   </span>
-                  <span className="mt-0.5 line-clamp-2 block text-[11px] leading-snug text-secondary">
-                    {entry.description}
+                  <span className="mt-0.5 block text-[11px] leading-snug text-secondary">
+                    {entry.summary}
+                  </span>
+                  <span className="mt-auto block truncate pt-1.5 font-mono text-[10px] text-muted">
+                    {headingsOf(entry)}
                   </span>
                 </button>
               </li>

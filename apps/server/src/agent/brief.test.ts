@@ -296,6 +296,19 @@ describe("namedScaffold", () => {
     expect(namedScaffold("five whys on the deployment")).toBe("why");
     expect(namedScaffold("a 2x2 of the backlog")).toBe("matrix");
     expect(namedScaffold("a journey map for onboarding")).toBe("journey");
+    expect(namedScaffold("a SWOT for the new market")).toBe("swot");
+    expect(namedScaffold("an eisenhower matrix of my week")).toBe("priorities");
+    expect(namedScaffold("sort these by urgent vs important")).toBe("priorities");
+    expect(namedScaffold("impact/effort for the backlog")).toBe("matrix");
+    expect(namedScaffold("start, stop, continue for the team")).toBe("startstop");
+    expect(namedScaffold("a pre-mortem of the launch")).toBe("premortem");
+  });
+
+  test("gives a 2×2 with corners of its own to that template, not the generic one", () => {
+    // Before SWOT had a template the matrix pattern claimed it, and a SWOT came
+    // out as an unnamed impact/effort plot.
+    expect(namedScaffold("swot analysis")).toBe("swot");
+    expect(namedScaffold("eisenhower")).toBe("priorities");
   });
 
   test("leaves an ordinary request alone", () => {

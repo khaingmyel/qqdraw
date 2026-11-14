@@ -47,6 +47,44 @@ describe("the scaffold catalog", () => {
     }
   });
 
+  test("gives every heading its own prompt, and nothing else one", () => {
+    for (const entry of SCAFFOLDS) {
+      // Parallel arrays: a prompt is drawn under the heading at the same index,
+      // so a missing one leaves a column unexplained and an extra one is never
+      // drawn at all.
+      expect(entry.prompts).toHaveLength(entry.sections.length);
+      for (const prompt of entry.prompts) {
+        expect(prompt.trim().length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test("titles every template for a person, and says how to run it", () => {
+    for (const entry of SCAFFOLDS) {
+      expect(entry.title.trim().length).toBeGreaterThan(0);
+      expect(entry.summary.trim().length).toBeGreaterThan(0);
+      // One line along the top of a blank board: long enough to say something,
+      // short enough to stay one line at the frame's width.
+      expect(entry.guide.length).toBeGreaterThan(20);
+      expect(entry.guide.length).toBeLessThanOrEqual(110);
+    }
+  });
+
+  test("names corners only on a 2×2, and all four of them", () => {
+    for (const entry of SCAFFOLDS) {
+      if (!entry.corners) continue;
+      expect(entry.family).toBe("axes");
+      expect(Object.keys(entry.corners).sort()).toEqual(["bl", "br", "tl", "tr"]);
+    }
+  });
+
+  test("gives a focus only to the families with a middle to put it in", () => {
+    for (const entry of SCAFFOLDS) {
+      if (entry.focus === undefined) continue;
+      expect(["radial", "spine"]).toContain(entry.family);
+    }
+  });
+
   test("gives axes only to the family that draws them", () => {
     for (const entry of SCAFFOLDS) {
       expect(Boolean(entry.axes)).toBe(entry.family === "axes");

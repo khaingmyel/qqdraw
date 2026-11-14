@@ -63,6 +63,11 @@ function overlaps(a: SceneElement, b: SceneElement): boolean {
   );
 }
 
+/** Everything but the containers: what may hold a note is not its peer. */
+function notesOnly(list: readonly SceneElement[]): SceneElement[] {
+  return list.filter((item) => !String(item.id).includes("-p-"));
+}
+
 /** Every pair of boxes, with the ids that collided named for the failure. */
 function colliding(list: readonly SceneElement[]): string[] {
   const found: string[] = [];
@@ -99,8 +104,41 @@ describe("a blank template", () => {
     }
   });
 
+  test("leads a blank board with how to run it", () => {
+    for (const entry of SCAFFOLDS) {
+      const guide = elements(resolve(plan(entry.id))).find((item) =>
+        String(item.id).endsWith("-guide"),
+      );
+      expect(guide?.text).toBe(entry.guide);
+    }
+  });
+
+  test("drops the guide once anything is written", () => {
+    const filled = plan("retro", [
+      { label: "Went well", items: ["shipped it"], at: null },
+    ]);
+    const guide = elements(resolve(filled)).find((item) =>
+      String(item.id).endsWith("-guide"),
+    );
+    expect(guide).toBeUndefined();
+  });
+
+  test("puts the guide above everything else it draws", () => {
+    for (const entry of SCAFFOLDS) {
+      const list = elements(resolve(plan(entry.id)));
+      const guide = list.find((item) => String(item.id).endsWith("-guide"))!;
+      const below = Number(guide.y) + Number(guide.height);
+      for (const item of list) {
+        if (item === guide) continue;
+        expect(Number(item.y)).toBeGreaterThanOrEqual(below);
+      }
+    }
+  });
+
   test("names a blank frame after its template", () => {
-    expect(scaffoldTitle(plan("retro"))).toBe("retrospective");
+    // The catalog's title, not its lowercase `name`: the name is a criterion the
+    // judge reads, the title is what a person sees on the frame's tab.
+    expect(scaffoldTitle(plan("retro"))).toBe("Retrospective");
     expect(scaffoldTitle(plan("retro", [], { title: "Sprint 12" }))).toBe("Sprint 12");
   });
 });
@@ -323,8 +361,65 @@ describe("columns", () => {
     const panels = elements(result).filter(
       (item) => item.id.includes("-p-") && item.type === "rectangle",
     );
-    // Backlog, Doing, Done — with nothing in them, which is the point.
-    expect(panels).toHaveLength(3);
+    // Backlog, Ready, Doing, Review, Done — with nothing in them, which is the point.
+    expect(panels).toHaveLength(5);
+  });
+
+  test("gives a blank column room to write in, not a strip", () => {
+    const panel = elements(resolve(plan("retro"))).find(
+      (item) => item.id.includes("-p-0") && item.type === "rectangle",
+    )!;
+    // Four notes' worth of body under the heading and its prompt.
+    expect(Number(panel.height)).toBeGreaterThan(4 * 64);
+  });
+
+  test("says what goes under each catalog heading", () => {
+    const hints = elements(resolve(plan("retro")))
+      .filter((item) => String(item.id).endsWith("-hint"))
+      .map((item) => String(item.text).replace(/\n/g, " "));
+
+    expect(hints).toEqual([...scaffoldOption("retro").prompts]);
+  });
+
+  test("keeps every prompt inside its column, clear of the first note", () => {
+    const filled = plan(
+      "retro",
+      scaffoldOption("retro").sections.map((label) => ({
+        label,
+        items: ["a note"],
+        at: null,
+      })),
+    );
+    const list = elements(resolve(filled));
+
+    for (const hint of list.filter((item) => String(item.id).endsWith("-hint"))) {
+      const column = String(hint.id).match(/-p-(\d+)-hint$/)![1];
+      const panel = list.find(
+        (item) => item.id.endsWith(`-p-${column}`) && item.type === "rectangle",
+      )!;
+      const firstNote = list.find((item) =>
+        item.id.endsWith(`-c-${column}-0`),
+      )!;
+
+      expect(inside(rectOf(hint), rectOf(panel))).toBe(true);
+      expect(Number(hint.y) + Number(hint.height)).toBeLessThanOrEqual(
+        Number(firstNote.y),
+      );
+    }
+  });
+
+  test("drops the prompt under a heading the answer renamed", () => {
+    const renamed = plan("retro", [
+      { label: "Went well", items: [], at: null },
+      { label: "Lacked", items: [], at: null },
+    ]);
+    const hints = elements(resolve(renamed)).filter((item) =>
+      String(item.id).endsWith("-hint"),
+    );
+
+    // "Went well" kept its place and its prompt; "Lacked" is the answer's own.
+    expect(hints).toHaveLength(1);
+    expect(hints[0]!.text).toContain("Wins");
   });
 
   test("draws the answer's own headings rather than the catalog's", () => {
@@ -430,7 +525,8 @@ describe("the 2x2", () => {
     );
 
     const result = resolve(full);
-    expect(colliding(elements(result))).toEqual([]);
+    // The quadrant washes hold the notes on purpose; peers must not collide.
+    expect(colliding(notesOnly(elements(result)))).toEqual([]);
 
     // The lowest note must finish above the bottom axis labels, which is where an
     // over-tall quadrant used to land.
@@ -450,7 +546,70 @@ describe("the 2x2", () => {
   });
 
   test("never overlaps two notes", () => {
-    expect(colliding(elements(resolve(sorted)))).toEqual([]);
+    expect(colliding(notesOnly(elements(resolve(sorted))))).toEqual([]);
+  });
+
+  test("draws four washes that never touch, each holding its own notes", () => {
+    const list = elements(resolve(sorted));
+    const washes = list.filter(
+      (item) => item.type === "rectangle" && String(item.id).includes("-p-q-"),
+    );
+
+    expect(washes).toHaveLength(4);
+    expect(colliding(washes)).toEqual([]);
+
+    for (const note of boxes(list).filter((item) => item.id.includes("-c-"))) {
+      const at = String(note.id).match(/-c-(tl|tr|bl|br)-/)![1];
+      const wash = washes.find((item) => item.id.endsWith(`-p-q-${at}`))!;
+      expect(inside(rectOf(note), rectOf(wash))).toBe(true);
+    }
+  });
+
+  test("keeps both axes in the gutters between the washes", () => {
+    const list = elements(resolve(sorted));
+    const washes = list.filter((item) => String(item.id).includes("-p-q-"));
+    const [horizontal, vertical] = list.filter((item) => item.type === "line");
+
+    for (const wash of washes) {
+      const rect = rectOf(wash);
+      const y = Number(horizontal!.y);
+      const x = Number(vertical!.x);
+      expect(y > rect.y && y < rect.y + rect.height).toBe(false);
+      expect(x > rect.x && x < rect.x + rect.width).toBe(false);
+    }
+  });
+
+  test("names a blank catalog matrix's corners", () => {
+    const texts = elements(resolve(plan("swot"))).map((item) => item.text);
+    for (const name of ["Strengths", "Weaknesses", "Opportunities", "Threats"]) {
+      expect(texts).toContain(name);
+    }
+  });
+
+  test("puts each catalog corner where its axes say it belongs", () => {
+    const list = elements(resolve(plan("swot")));
+    const named = (text: string) => list.find((item) => item.text === text)!;
+    const [horizontal, vertical] = list.filter((item) => item.type === "line");
+
+    // Helpful is up, internal is left: Strengths sits top left, Threats bottom right.
+    expect(Number(named("Strengths").y)).toBeLessThan(Number(horizontal!.y));
+    expect(Number(named("Strengths").x)).toBeLessThan(Number(vertical!.x));
+    expect(Number(named("Threats").y)).toBeGreaterThan(Number(horizontal!.y));
+    expect(Number(named("Threats").x)).toBeGreaterThan(Number(vertical!.x));
+  });
+
+  test("drops the catalog's corner names when the person chose other axes", () => {
+    const texts = elements(
+      resolve(
+        plan("matrix", [], {
+          axes: { x: ["cheap", "dear"], y: ["minor", "vital"] },
+        }),
+      ),
+    ).map((item) => item.text);
+
+    // "Quick wins" over "vital, cheap" would contradict the person's measures.
+    expect(texts).not.toContain("Quick wins");
+    expect(texts).toContain("vital, cheap");
   });
 });
 
@@ -468,6 +627,37 @@ describe("the mind map", () => {
     expect(elements(resolve(map)).some((item) => item.text === "Next quarter")).toBe(
       true,
     );
+  });
+
+  test("never runs a branch's connector through its own prompt", () => {
+    const list = elements(resolve(plan("mindmap")));
+    for (const hint of list.filter((item) => String(item.id).endsWith("-hint"))) {
+      const own = String(hint.id).match(/-map-(\d+)-hint$/)![1];
+      const line = list.find((item) => item.id.endsWith(`-map-${own}-l`))!;
+      // The connector's box: a prompt clear of it is clear of the line.
+      expect(overlaps(hint, line)).toBe(false);
+    }
+  });
+
+  test("asks for the topic in a blank centre, rather than naming the template", () => {
+    const list = elements(resolve(plan("mindmap")));
+    expect(list.some((item) => item.text === "Central topic")).toBe(true);
+    expect(list.some((item) => item.text === "mind map")).toBe(false);
+  });
+
+  test("keeps a blank map's prompts clear of every other branch", () => {
+    const list = elements(resolve(plan("mindmap")));
+    const hints = list.filter((item) => String(item.id).endsWith("-hint"));
+    expect(hints).toHaveLength(scaffoldOption("mindmap").sections.length);
+
+    // A prompt hangs under its own branch; it must not land on a neighbour.
+    for (const hint of hints) {
+      const own = String(hint.id).match(/-map-(\d+)-hint$/)![1];
+      for (const branch of boxes(list)) {
+        if (branch.id.endsWith(`-map-${own}`) || branch.type === "ellipse") continue;
+        expect(overlaps(hint, branch)).toBe(false);
+      }
+    }
   });
 
   test("draws one connector per branch", () => {
@@ -537,6 +727,23 @@ describe("the fishbone", () => {
       Number(spine.x) + Number(spine.width) - 1,
     );
     expect(list.some((item) => item.text === "Why the launch slipped")).toBe(true);
+  });
+
+  test("asks for the problem in a blank head", () => {
+    const list = elements(resolve(plan("fishbone")));
+    expect(list.some((item) => item.text === "The problem")).toBe(true);
+  });
+
+  test("keeps an empty bone's prompt clear of every card", () => {
+    const list = elements(resolve(plan("fishbone")));
+    const hints = list.filter((item) => String(item.id).endsWith("-hint"));
+    expect(hints).toHaveLength(scaffoldOption("fishbone").sections.length);
+
+    for (const hint of hints) {
+      for (const card of boxes(list)) {
+        expect(overlaps(hint, card)).toBe(false);
+      }
+    }
   });
 
   test("alternates bones above and below the spine", () => {

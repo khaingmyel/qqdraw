@@ -462,34 +462,60 @@ somewhere to put the thinking. A diagram of a retrospective is a flowchart
 wearing the wrong name, which is why this is a mode of its own rather than a
 dialect.
 
-`apps/server/src/agent/scaffold.ts` holds the catalogue. A template says three
-things: what the request describes, which family of geometry draws it, and what
-headings a blank one opens with.
+The catalogue is `SCAFFOLDS` in `@qqdraw/shared` (the gallery offers the same
+list); `apps/server/src/agent/scaffold.ts` holds the geometry. A template says
+what the request describes, which family of geometry draws it, what a blank one
+opens with, and how a person would run it.
 
-| template     | family  | blank headings                              |
-| ------------ | ------- | ------------------------------------------- |
-| `brainstorm` | columns | Ideas, Build on, Park                       |
-| `retro`      | columns | Went well, Didn't work, Try next            |
-| `kanban`     | columns | Backlog, Doing, Done                        |
-| `roadmap`    | columns | Now, Next, Later                            |
-| `journey`    | columns | Discover, Decide, Use, Return               |
-| `review`     | columns | Keep, Problems, Fix                         |
-| `themes`     | columns | Theme, Evidence, Next step                  |
-| `why`        | columns | Problem, Why, Why, Root cause               |
-| `compare`    | columns | Criterion, Option A, Option B               |
-| `sprint`     | columns | Understand, Sketch, Decide, Prototype, Test |
-| `matrix`     | axes    | — the four corners are named by the axes    |
-| `mindmap`    | radial  | Branch, Branch, Branch                      |
-| `fishbone`   | spine   | People, Process, Tooling, Environment       |
+| template     | title                 | family  | blank headings or corners                              |
+| ------------ | --------------------- | ------- | ------------------------------------------------------ |
+| `brainstorm` | Brainstorm            | columns | Ideas, Build on, Park                                  |
+| `retro`      | Retrospective         | columns | Went well, Didn't work, Try next                       |
+| `startstop`  | Start · Stop · Continue | columns | Start, Stop, Continue                                |
+| `kanban`     | Kanban                | columns | Backlog, Ready, Doing, Review, Done                    |
+| `roadmap`    | Now · Next · Later    | columns | Now, Next, Later                                       |
+| `journey`    | Customer journey      | columns | Discover, Evaluate, Sign up, Use, Come back            |
+| `review`     | Design critique       | columns | Works, Questions, Problems, Fix                        |
+| `premortem`  | Pre-mortem            | columns | It failed because…, Early warnings, Prevent it by      |
+| `themes`     | Affinity map          | columns | Unsorted, Theme A, Theme B, Theme C                    |
+| `why`        | Five whys             | columns | Problem, Why?, Why?, Why?, Root cause                  |
+| `compare`    | Compare options       | columns | Criteria, Option A, Option B, Option C                 |
+| `sprint`     | Design sprint         | columns | Map, Sketch, Decide, Prototype, Test                   |
+| `matrix`     | Impact / effort       | axes    | Quick wins, Big bets, Fill-ins, Money pit              |
+| `priorities` | Urgent / important    | axes    | Do now, Schedule, Delegate, Drop                       |
+| `swot`       | SWOT                  | axes    | Strengths, Opportunities, Weaknesses, Threats          |
+| `mindmap`    | Mind map              | radial  | Goals, Ideas, Questions, Risks, People                 |
+| `fishbone`   | Fishbone              | spine   | People, Process, Tools, Materials, Measurement, Environment |
 
-Four families rather than thirteen layouts, because people recognise the family
+`name` and `description` are what the judge reads; `title` and `summary` are what
+a person reads, on the gallery card and the frame's tab. Keeping them apart is
+what lets the frame say "Retrospective" while the judge still matches on plain
+lowercase criteria.
+
+A blank board is meant to be used, not admired, so it carries three things a
+heading alone does not:
+
+- **A guide**, one muted line along the top on how to run it ("Write alone for 5
+  minutes · group duplicates · vote on the top three"). Drawn only while the
+  board is empty: once there are notes, the notes say what the board is for.
+- **A prompt under each heading**, saying what goes there. Drawn only under the
+  catalogue's own heading in its own place — an answer that renamed a column has
+  said what goes in it, and the old prompt would contradict the new name.
+- **Room.** A blank column is four notes tall, not a 100px strip, and the mind
+  map's centre and the fishbone's head ask for the topic ("Central topic", "The
+  problem") instead of repeating the template's name.
+
+Areas are drawn as washes with a hairline in their own hue (`TONES`), not a grey
+2px box around a colour: the colour is the area's shape.
+
+Four families rather than seventeen layouts, because people recognise the family
 and not the instance: a retro and a kanban are the same columns with different
 headings, and adding a third is one line in the catalogue.
 
 **Columns** is a board of lists. Every column is the same height, which is the one
 thing that makes three lists read as one board rather than as a ragged set.
-**Axes** is the 2×2: two lines crossing, four end labels in a gutter, and notes
-in the corner they were given. **Radial** is the mind map: a centre, branches on a
+**Axes** is the 2×2: two lines crossing in the gutters between four tinted
+quadrants, four end labels in a gutter, and notes in the corner they were given. **Radial** is the mind map: a centre, branches on a
 ring, and the ring's radius chosen from the fullest branch so a branch with four
 points does not run into its neighbour. **Spine** is the fishbone: a head holding
 the effect, a spine, and categories hung off alternating bones, each with its
@@ -509,10 +535,16 @@ wants a board to start writing on should not have to wait for a model to invent
 notes for it. When there is content, the worker draws it a note at a time — a
 column lands, then the notes in it arrive one by one.
 
-A blank template is also the reason `matrix` has no headings of its own. A 2×2
-that shipped with "Quick wins" built in would contradict the first person to ask
-for a different pair of measures; its corners are derived from the axes instead,
-and an answer that names them wins.
+A 2×2's corners are named in three layers. An answer that names a corner wins.
+Otherwise the catalogue's `corners` ("Quick wins", "Strengths") apply — but only
+while the catalogue's own axes stand: someone who asked for cheap against vital
+would be contradicted by "Quick wins", so a person's axes drop the corner names
+and every corner is named by its reading instead ("vital, cheap"). The reading is
+drawn under a name too, as a reminder of where you are.
+
+SWOT and Eisenhower are templates of their own rather than words the generic
+matrix answers to: before they were, "a SWOT" came out as an unnamed
+impact/effort plot.
 
 ### What a sketch may say
 

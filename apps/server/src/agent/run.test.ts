@@ -1573,7 +1573,7 @@ describe("a turn that arrives already planned", () => {
     const frame = recorded.batches
       .flatMap((batch) => batch.elements)
       .find((element) => element.type === "frame");
-    expect(frame?.name).toBe("retrospective");
+    expect(frame?.name).toBe("Retrospective");
   });
 
   test("is revertible like any other turn, because it is one", async () => {

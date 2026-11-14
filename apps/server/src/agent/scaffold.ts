@@ -244,12 +244,24 @@ const COLUMN_HEADER = 44;
 const COLUMN_INNER = 16;
 const CARD_GAP = 12;
 const CARD_MIN_HEIGHT = 64;
+/**
+ * The least a column's body may be: room for four notes.
+ *
+ * A blank column used to be exactly as tall as its contents — a 100px strip with
+ * a heading in it, which reads as a label rather than a place to write. The
+ * floor is what makes an empty retro look like a retro.
+ */
+const COLUMN_MIN_BODY = 4 * CARD_MIN_HEIGHT + 3 * CARD_GAP;
+
+/** The one-line "how to run it" along the top of a blank board. */
+const GUIDE_FONT = 14;
+const GUIDE_GAP = 20;
 
 /** The two by two: a plot with a label gutter on the left and below. */
 const AXIS_GUTTER = 104;
 const AXIS_LABEL_HEIGHT = 26;
-const MIN_QUADRANT_WIDTH = 240;
-const MIN_QUADRANT_HEIGHT = 190;
+const MIN_QUADRANT_WIDTH = 280;
+const MIN_QUADRANT_HEIGHT = 220;
 const QUADRANT_GAP = 24;
 const QUADRANT_PAD = 12;
 
@@ -282,29 +294,42 @@ const HEADER_HEIGHT = 68;
 
 const FONT_FAMILY = 2;
 const CARD_FONT = 13;
-const PANEL_FONT = 14;
-const HEAD_FONT = 15;
+const PANEL_FONT = 16;
+const HEAD_FONT = 16;
 const CAPTION_FONT = 12;
+/** The muted line under a heading that says what goes there. */
+const PROMPT_FONT = 12;
 const LINE_HEIGHT = 1.25;
 
-const PANEL_STROKE = "#868e96";
-const CARD_STROKE = "#adb5bd";
+const CARD_STROKE = "#ced4da";
 const TEXT_COLOR = "#1e1e1e";
+const HEADING_COLOR = "#212529";
 const CAPTION_COLOR = "#868e96";
-const CONNECTOR_STROKE = "#868e96";
+const CONNECTOR_STROKE = "#adb5bd";
 
 const CARD_FILL = "#ffffff";
-/** One wash per column, so a board of three columns reads as three areas. */
-const PANEL_FILLS = [
-  "#e7f5ff",
-  "#fff3bf",
-  "#f3d9fa",
-  "#d3f9d8",
-  "#ffe8cc",
-  "#e3fafc",
-  "#ffdeeb",
-  "#f1f3f5",
+
+/**
+ * One tone per area, so a board of three columns reads as three areas.
+ *
+ * Each wash carries the darker edge of its own hue at a hairline, rather than
+ * one grey 2px rule for all of them: a grey edge on a yellow wash reads as a
+ * box drawn around a colour, the hue's own edge reads as the colour's shape.
+ */
+const TONES: readonly { fill: string; stroke: string }[] = [
+  { fill: "#e7f5ff", stroke: "#a5d8ff" },
+  { fill: "#fff9db", stroke: "#ffe066" },
+  { fill: "#f8f0fc", stroke: "#e599f7" },
+  { fill: "#ebfbee", stroke: "#8ce99a" },
+  { fill: "#fff4e6", stroke: "#ffc078" },
+  { fill: "#e3fafc", stroke: "#99e9f2" },
+  { fill: "#fff0f6", stroke: "#faa2c1" },
+  { fill: "#f8f9fa", stroke: "#ced4da" },
 ];
+
+function toneAt(index: number): { fill: string; stroke: string } {
+  return TONES[index % TONES.length]!;
+}
 
 /** A card's words are inset from its edge on both sides. */
 const CARD_INSET = 12;
@@ -333,6 +358,8 @@ type ShapeInput = {
   strokeColor: string;
   backgroundColor: string;
   rounded?: boolean;
+  /** Hairline for washes, the default 2 for things that are drawn, not filled. */
+  strokeWidth?: number;
   /** The text bound inside it, known before the text is built. */
   bound?: string;
   frameId: string | null;
@@ -352,7 +379,7 @@ function shape(input: ShapeInput): SceneElement {
     strokeColor: input.strokeColor,
     backgroundColor: input.backgroundColor,
     fillStyle: "solid",
-    strokeWidth: 2,
+    strokeWidth: input.strokeWidth ?? 2,
     strokeStyle: "solid",
     roughness: 0,
     opacity: 100,
@@ -385,6 +412,11 @@ type LabelInput = {
   align?: "left" | "center";
   /** The shape the words sit in, or null for a caption that stands alone. */
   containerId: string | null;
+  /**
+   * Where bound words sit in a tall container. Headings are `top`: centred, a
+   * heading drifts to the middle of its column the first time anyone resizes it.
+   */
+  valign?: "top" | "middle";
   strokeColor?: string;
   frameId: string | null;
   customData: Record<string, unknown>;
@@ -425,7 +457,7 @@ function label(input: LabelInput): SceneElement {
     text: input.text,
     originalText: input.text,
     textAlign: input.align ?? "center",
-    verticalAlign: input.containerId ? "middle" : "top",
+    verticalAlign: input.containerId ? (input.valign ?? "middle") : "top",
     containerId: input.containerId,
     autoResize: input.containerId === null,
     lineHeight: LINE_HEIGHT,
@@ -559,23 +591,43 @@ function boundsOf(elements: readonly SceneElement[]): Rect {
  * `columns` template asked for more sections than it has headings simply grows a
  * column, because dropping one would silently lose a model's content.
  */
+/** A section as drawn: the plan's, plus the catalog prompt if it still applies. */
+type DrawnSection = ScaffoldSection & { prompt: string | null };
+
 function sectionsFor(
   plan: ScaffoldPlan,
   option: ScaffoldOption,
-): ScaffoldSection[] {
+): DrawnSection[] {
+  // A prompt belongs to the catalog's heading in the catalog's place. An answer
+  // that kept "Went well" as its first column keeps the prompt; one that renamed
+  // it has said what goes there in its own words.
+  const promptFor = (label: string, index: number): string | null =>
+    option.sections[index] === label ? (option.prompts[index] ?? null) : null;
+
   // Only when the answer gave none. Appending the catalog to a partly filled
   // answer would add three empty columns to a retro that already has its three.
   if (plan.sections.length > 0) {
-    return plan.sections.map((section) => ({
+    return plan.sections.map((section, index) => ({
       label: section.label,
       items: section.items,
       at: section.at,
+      prompt: promptFor(section.label, index),
     }));
   }
 
   return option.sections
     .slice(0, MAX_SCAFFOLD_SECTIONS)
-    .map((heading) => ({ label: heading, items: [], at: null }));
+    .map((heading, index) => ({
+      label: heading,
+      items: [],
+      at: null,
+      prompt: promptFor(heading, index),
+    }));
+}
+
+/** Nothing written yet: the board is the template and nothing else. */
+function isBlank(sections: readonly ScaffoldSection[]): boolean {
+  return sections.every((section) => section.items.length === 0);
 }
 
 /**
@@ -600,16 +652,35 @@ export function resolveScaffold(
   const option = scaffoldOption(plan.template);
   const sections = sectionsFor(plan, option);
 
+  // The guide is the first thing on a blank board and the family is built under
+  // it. Once anything is written the notes say what the board is for, and a
+  // line of instructions over someone's content is noise.
+  const guide = isBlank(sections) && isBlank(plan.sections) ? option.guide : "";
+  const guideStops: ScaffoldStop[] = guide
+    ? [guideStop(guide, options.origin, prefix, frameId, customData, now)]
+    : [];
+  const origin = guide
+    ? {
+        x: options.origin.x,
+        y: options.origin.y + GUIDE_FONT * LINE_HEIGHT + GUIDE_GAP,
+      }
+    : options.origin;
+
   const built = buildFamily(option.family, {
     sections,
     plan,
     option,
-    origin: options.origin,
+    origin,
     prefix,
     frameId,
     customData,
     now,
   });
+  // The radial and spine families reach above their origin (a map's top branch,
+  // a fishbone's upper bones). Under a guide that would put the guide on top of
+  // the drawing, so the family is pushed down to start below it.
+  if (guide) clearBelow(built.stops, origin.y);
+  built.stops.unshift(...guideStops);
 
   const elements = built.stops.flatMap((stop) => stop.elements);
   if (elements.length === 0) {
@@ -632,8 +703,121 @@ export function resolveScaffold(
   return { bounds: boundsOf(elements), stops: built.stops };
 }
 
+/** Moves every stop down until nothing in it sits above `top`. */
+function clearBelow(stops: ScaffoldStop[], top: number): void {
+  let highest = Number.POSITIVE_INFINITY;
+  for (const stop of stops) {
+    for (const item of stop.elements) {
+      highest = Math.min(highest, Number(item.y));
+    }
+  }
+
+  const shift = top - highest;
+  if (!Number.isFinite(shift) || shift <= 0) return;
+
+  for (const stop of stops) {
+    stop.at = { x: stop.at.x, y: stop.at.y + shift };
+    for (const item of stop.elements) {
+      item.y = Number(item.y) + shift;
+    }
+  }
+}
+
+/**
+ * The guide line. Muted and free-standing, so it reads as the board's caption
+ * rather than as one more note, and deleting it is one click.
+ */
+function guideStop(
+  text: string,
+  at: Point,
+  prefix: string,
+  frameId: string,
+  customData: Record<string, unknown>,
+  now: number,
+): ScaffoldStop {
+  return {
+    at,
+    elements: [
+      label({
+        id: `${prefix}-guide`,
+        x: at.x,
+        y: at.y,
+        width: Math.ceil(text.length * GUIDE_FONT * 0.55),
+        height: GUIDE_FONT * LINE_HEIGHT,
+        text,
+        fontSize: GUIDE_FONT,
+        align: "left",
+        containerId: null,
+        strokeColor: CAPTION_COLOR,
+        frameId,
+        customData,
+        now,
+      }),
+    ],
+    drawables: 0,
+  };
+}
+
+/** A muted prompt, wrapped to the width it is given. */
+function promptLabel(
+  input: FamilyInput,
+  id: string,
+  rect: Rect,
+  text: string,
+  align: "left" | "center" = "left",
+): SceneElement {
+  return label({
+    id: `${input.prefix}-${id}`,
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    text: wrap(text, rect.width, PROMPT_FONT),
+    fontSize: PROMPT_FONT,
+    align,
+    containerId: null,
+    strokeColor: CAPTION_COLOR,
+    frameId: input.frameId,
+    customData: input.customData,
+    now: input.now,
+  });
+}
+
+/** Counted off the wrapped text itself, so the reserved band is the drawn one. */
+function promptHeight(text: string | null, width: number): number {
+  if (!text) return 0;
+  return wrap(text, width, PROMPT_FONT).split("\n").length * PROMPT_FONT * LINE_HEIGHT;
+}
+
+/**
+ * Line breaks at the width the prompt is measured at.
+ *
+ * A free-standing text element has no container to wrap it, and the canvas
+ * auto-sizes it to one line: a prompt that is not broken here runs straight out
+ * of its column. Greedy breaking at the same per-character width `noteTextHeight`
+ * assumes, so the height it promised is the height that is drawn.
+ */
+function wrap(text: string, width: number, fontSize: number): string {
+  const perLine = Math.max(8, Math.floor(width / (fontSize * 0.52)));
+  const lines: string[] = [];
+  let line = "";
+
+  for (const word of text.split(/\s+/)) {
+    if (!line) {
+      line = word;
+    } else if (line.length + 1 + word.length <= perLine) {
+      line = `${line} ${word}`;
+    } else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join("\n");
+}
+
 type FamilyInput = {
-  sections: ScaffoldSection[];
+  sections: DrawnSection[];
   plan: ScaffoldPlan;
   option: ScaffoldOption;
   origin: Point;
@@ -708,9 +892,17 @@ function columns(input: FamilyInput): { stops: ScaffoldStop[] } {
       0,
     ),
   );
-  const tallest = Math.max(0, ...heights);
+  const tallest = Math.max(COLUMN_MIN_BODY, ...heights);
 
-  const panelHeight = COLUMN_HEADER + COLUMN_INNER + tallest + COLUMN_INNER;
+  // The prompt band is shared too: a column whose prompt wraps to two lines must
+  // not start its notes lower than its neighbour's, or the rows stop lining up.
+  const promptBand = Math.max(
+    0,
+    ...sections.map((section) => promptHeight(section.prompt, inner)),
+  );
+  const header = COLUMN_HEADER + (promptBand > 0 ? promptBand + 6 : 0);
+
+  const panelHeight = header + COLUMN_INNER + tallest + COLUMN_INNER;
 
   const stops: ScaffoldStop[] = [];
 
@@ -720,7 +912,7 @@ function columns(input: FamilyInput): { stops: ScaffoldStop[] } {
 
     const panelId = `${input.prefix}-p-${index}`;
     const headingId = `${input.prefix}-p-${index}-t`;
-    const fill = PANEL_FILLS[index % PANEL_FILLS.length]!;
+    const tone = toneAt(index);
 
     const panel = shape({
       id: panelId,
@@ -729,8 +921,9 @@ function columns(input: FamilyInput): { stops: ScaffoldStop[] } {
       y,
       width,
       height: panelHeight,
-      strokeColor: PANEL_STROKE,
-      backgroundColor: fill,
+      strokeColor: tone.stroke,
+      backgroundColor: tone.fill,
+      strokeWidth: 1,
       rounded: true,
       bound: headingId,
       frameId: input.frameId,
@@ -743,24 +936,42 @@ function columns(input: FamilyInput): { stops: ScaffoldStop[] } {
       x: x + COLUMN_INNER,
       y: y + COLUMN_INNER,
       width: inner,
-      height: COLUMN_HEADER - COLUMN_INNER * 2 + 8,
+      height: PANEL_FONT * LINE_HEIGHT,
       text: section.label,
       fontSize: PANEL_FONT,
       align: "left",
       containerId: panelId,
-      strokeColor: "#343a40",
+      valign: "top",
+      strokeColor: HEADING_COLOR,
       frameId: input.frameId,
       customData: input.customData,
       now: input.now,
     });
 
+    const elements: SceneElement[] = [panel, heading];
+    if (section.prompt) {
+      elements.push(
+        promptLabel(
+          input,
+          `p-${index}-hint`,
+          {
+            x: x + COLUMN_INNER,
+            y: y + COLUMN_INNER + PANEL_FONT * LINE_HEIGHT + 8,
+            width: inner,
+            height: promptHeight(section.prompt, inner),
+          },
+          section.prompt,
+        ),
+      );
+    }
+
     stops.push({
       at: centreOf({ x, y, width, height: panelHeight }),
-      elements: [panel, heading],
+      elements,
       drawables: 1,
     });
 
-    let cursor = y + COLUMN_HEADER + COLUMN_INNER;
+    let cursor = y + header + COLUMN_INNER;
 
     for (const [position, item] of section.items.entries()) {
       const height = cardHeight(item, inner, CARD_MIN_HEIGHT);
@@ -793,13 +1004,24 @@ function columns(input: FamilyInput): { stops: ScaffoldStop[] } {
  * corner with six notes is not a corner with three notes and an overflow, and a
  * blank matrix still draws the axes and the corner names — which is the whole
  * artefact when someone asks for "a 2x2 to sort these into".
+ *
+ * Each quadrant is a tinted area, not a caption floating in space: four washes
+ * are what make the plot read as four places to put things. A corner is named by
+ * the answer's section if it gave one, else by the catalog's corner names while
+ * the catalog's axes stand, and always carries the axis reading underneath.
  */
+const QUADRANT_TONE: Record<Quadrant, number> = { tl: 3, tr: 0, bl: 1, br: 6 };
+
 function axesFamily(input: FamilyInput): { stops: ScaffoldStop[] } {
   const ends = input.plan.axes ??
     input.option.axes ?? {
       x: ["low", "high"] as [string, string],
       y: ["low", "high"] as [string, string],
     };
+
+  // The catalog's corner names describe the catalog's axes. A person who asked
+  // for "cheap against vital" gets corners named by those words instead.
+  const corners = input.plan.axes ? null : (input.option.corners ?? null);
 
   // Quadrants in reading order; an answer that named one keeps it, and the rest
   // fall in order so a four-section answer needs no `at` at all. Only the
@@ -814,8 +1036,19 @@ function axesFamily(input: FamilyInput): { stops: ScaffoldStop[] } {
   }
 
   const itemsIn = (at: Quadrant): string[] => byQuadrant.get(at)?.items ?? [];
+  const titleOf = (at: Quadrant): string | null =>
+    byQuadrant.get(at)?.label ?? corners?.[at] ?? null;
+  const readingOf = (at: Quadrant): string =>
+    `${ends.y[at.startsWith("t") ? 1 : 0]}, ${ends.x[at.endsWith("r") ? 1 : 0]}`;
 
   const cardWidth = MIN_QUADRANT_WIDTH - QUADRANT_PAD * 2;
+
+  // One caption band for all four, so notes start on the same line across the
+  // crossing whether or not a corner has a name.
+  const titleBand = QUADRANTS.some((at) => titleOf(at) !== null)
+    ? PANEL_FONT * LINE_HEIGHT + 4
+    : 0;
+  const band = titleBand + CAPTION_FONT * LINE_HEIGHT + 10;
 
   const extent = (items: readonly string[]): number =>
     items.reduce(
@@ -827,8 +1060,7 @@ function axesFamily(input: FamilyInput): { stops: ScaffoldStop[] } {
     ) +
     // The caption band, or a full quadrant spills past its plot and lands on the
     // axis labels below it.
-    CAPTION_FONT * LINE_HEIGHT +
-    8 +
+    band +
     QUADRANT_PAD * 2;
 
   const heightOf = (quadrants: readonly Quadrant[]): number =>
@@ -850,6 +1082,7 @@ function axesFamily(input: FamilyInput): { stops: ScaffoldStop[] } {
   const stops: ScaffoldStop[] = [];
 
   // The axes first, so they read as the frame's ink and everything else as notes.
+  // They run through the gutters between the washes, never across one.
   const axisY = plotY + plotHeight / 2;
   const axisX = plotX + plotWidth / 2;
 
@@ -906,34 +1139,77 @@ function axesFamily(input: FamilyInput): { stops: ScaffoldStop[] } {
   for (const at of QUADRANTS) {
     const rect = rects[at];
     const section = byQuadrant.get(at);
-    const caption =
-      section?.label ??
-      `${ends.y[at.startsWith("t") ? 1 : 0]}, ${ends.x[at.endsWith("r") ? 1 : 0]}`;
+    const title = titleOf(at);
+    const tone = toneAt(QUADRANT_TONE[at]);
 
-    const captionId = `${input.prefix}-q-${at}`;
-    const captionElement = label({
-      id: captionId,
-      x: rect.x + QUADRANT_PAD,
-      y: rect.y + QUADRANT_PAD - 4,
-      width: rect.width - QUADRANT_PAD * 2,
-      height: CAPTION_FONT * LINE_HEIGHT,
-      text: caption,
-      fontSize: CAPTION_FONT,
-      align: "left",
-      containerId: null,
-      strokeColor: CAPTION_COLOR,
-      frameId: input.frameId,
-      customData: input.customData,
-      now: input.now,
-    });
+    const elements: SceneElement[] = [
+      shape({
+        id: `${input.prefix}-p-q-${at}`,
+        type: "rectangle",
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        strokeColor: tone.stroke,
+        backgroundColor: tone.fill,
+        strokeWidth: 1,
+        rounded: true,
+        frameId: input.frameId,
+        customData: input.customData,
+        now: input.now,
+      }),
+    ];
+
+    let top = rect.y + QUADRANT_PAD;
+
+    if (title !== null) {
+      elements.push(
+        label({
+          id: `${input.prefix}-q-${at}-name`,
+          x: rect.x + QUADRANT_PAD,
+          y: top,
+          width: rect.width - QUADRANT_PAD * 2,
+          height: PANEL_FONT * LINE_HEIGHT,
+          text: title,
+          fontSize: PANEL_FONT,
+          align: "left",
+          containerId: null,
+          strokeColor: HEADING_COLOR,
+          frameId: input.frameId,
+          customData: input.customData,
+          now: input.now,
+        }),
+      );
+    }
+    top += titleBand;
+
+    elements.push(
+      label({
+        id: `${input.prefix}-q-${at}`,
+        x: rect.x + QUADRANT_PAD,
+        y: top,
+        width: rect.width - QUADRANT_PAD * 2,
+        height: CAPTION_FONT * LINE_HEIGHT,
+        // Under a name the reading is a reminder of where you are; with no name
+        // it is the corner's only label, which is why it is always drawn.
+        text: readingOf(at),
+        fontSize: CAPTION_FONT,
+        align: "left",
+        containerId: null,
+        strokeColor: CAPTION_COLOR,
+        frameId: input.frameId,
+        customData: input.customData,
+        now: input.now,
+      }),
+    );
 
     stops.push({
       at: { x: rect.x + rect.width / 2, y: rect.y + QUADRANT_PAD },
-      elements: [captionElement],
-      drawables: 0,
+      elements,
+      drawables: 1,
     });
 
-    let cursor = rect.y + QUADRANT_PAD + CAPTION_FONT * LINE_HEIGHT + 8;
+    let cursor = rect.y + QUADRANT_PAD + band;
 
     for (const [position, item] of (section?.items ?? []).entries()) {
       const height = cardHeight(item, cardWidth, 44);
@@ -1028,14 +1304,21 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
   const itemHeight = (text: string): number =>
     cardHeight(text, MAP_BRANCH_WIDTH, MAP_ITEM_HEIGHT);
 
-  const blockHeight = (section: ScaffoldSection): number =>
+  // A branch's prompt is drawn only while the branch is empty: under points it
+  // would be a caption between the branch and what it holds.
+  const promptOf = (section: DrawnSection): string | null =>
+    section.items.length === 0 ? section.prompt : null;
+
+  const blockHeight = (section: DrawnSection): number =>
     MAP_BRANCH_HEIGHT +
     (section.items.length > 0
       ? section.items.reduce(
           (total, item) => total + itemHeight(item) + MAP_ITEM_GAP,
           0,
         ) - MAP_ITEM_GAP
-      : 0);
+      : promptOf(section)
+        ? MAP_ITEM_GAP + promptHeight(promptOf(section), MAP_BRANCH_WIDTH)
+        : 0);
 
   const tallest = Math.max(MAP_BRANCH_HEIGHT, ...sections.map(blockHeight));
 
@@ -1063,7 +1346,10 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
     width: MAP_CENTRE_WIDTH,
     height: MAP_CENTRE_HEIGHT,
   };
-  const centreText = input.plan.title || input.option.name;
+  // A blank map's centre is the thing to rename first, so it says so; a named
+  // board puts its own title there.
+  const centreText =
+    input.plan.title || input.option.focus || input.option.title;
 
   stops.push({
     at: centre,
@@ -1075,8 +1361,8 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
         y: centreRect.y,
         width: centreRect.width,
         height: centreRect.height,
-        strokeColor: PANEL_STROKE,
-        backgroundColor: "#e7f5ff",
+        strokeColor: TEXT_COLOR,
+        backgroundColor: "#ffffff",
         bound: centreTextId,
         frameId: input.frameId,
         customData: input.customData,
@@ -1105,9 +1391,21 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
     const block = blockHeight(section);
     // The block is centred on the ray, so a branch's points grow symmetrically
     // outwards rather than hanging off one side of it.
+    // An empty branch's prompt goes on the side away from the centre: the
+    // connector leaves an upper branch from below, so a prompt under it would be
+    // crossed by its own line.
+    const prompt = promptOf(section);
+    const promptAbove = prompt !== null && Math.sin(angle) < -0.01;
+    const lead = promptAbove ? block - MAP_BRANCH_HEIGHT : 0;
+
     const branchCentre: Point = {
       x: centre.x + Math.cos(angle) * radius,
-      y: centre.y + Math.sin(angle) * radius - block / 2 + MAP_BRANCH_HEIGHT / 2,
+      y:
+        centre.y +
+        Math.sin(angle) * radius -
+        block / 2 +
+        lead +
+        MAP_BRANCH_HEIGHT / 2,
     };
 
     const branchRect: Rect = {
@@ -1148,8 +1446,9 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
         y: branchRect.y,
         width: branchRect.width,
         height: branchRect.height,
-        strokeColor: PANEL_STROKE,
-        backgroundColor: PANEL_FILLS[index % PANEL_FILLS.length]!,
+        strokeColor: toneAt(index).stroke,
+        backgroundColor: toneAt(index).fill,
+        strokeWidth: 1,
         rounded: true,
         bound: branchTextId,
         frameId: input.frameId,
@@ -1163,9 +1462,9 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
         width: branchRect.width - 24,
         height: MAP_BRANCH_HEIGHT - 16,
         text: section.label,
-        fontSize: CARD_FONT,
+        fontSize: PANEL_FONT,
         containerId: branchId,
-        strokeColor: "#343a40",
+        strokeColor: HEADING_COLOR,
         frameId: input.frameId,
         customData: input.customData,
         now: input.now,
@@ -1173,6 +1472,24 @@ function radial(input: FamilyInput): { stops: ScaffoldStop[] } {
     ];
 
     let cursor = branchRect.y + MAP_BRANCH_HEIGHT + MAP_ITEM_GAP;
+
+    if (prompt) {
+      const height = promptHeight(prompt, MAP_BRANCH_WIDTH);
+      elements.push(
+        promptLabel(
+          input,
+          `map-${index}-hint`,
+          {
+            x: branchRect.x,
+            y: promptAbove ? branchRect.y - MAP_ITEM_GAP - height : cursor,
+            width: MAP_BRANCH_WIDTH,
+            height: promptHeight(prompt, MAP_BRANCH_WIDTH),
+          },
+          prompt,
+          "center",
+        ),
+      );
+    }
 
     for (const [position, item] of section.items.entries()) {
       const height = itemHeight(item);
@@ -1247,7 +1564,8 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
 
   const headId = `${input.prefix}-head`;
   const headTextId = `${headId}-t`;
-  const headText = input.plan.title || input.option.name;
+  const headText =
+    input.plan.title || input.option.focus || input.option.title;
 
   stops.push({
     at: centreOf(headRect),
@@ -1328,6 +1646,7 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
 
     const boneId = `${input.prefix}-bone-${index}`;
     const boneTextId = `${boneId}-t`;
+    const tone = toneAt(index);
 
     const elements: SceneElement[] = [
       segment({
@@ -1346,8 +1665,9 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
         y: rect.y,
         width: rect.width,
         height: rect.height,
-        strokeColor: CARD_STROKE,
-        backgroundColor: CARD_FILL,
+        strokeColor: tone.stroke,
+        backgroundColor: tone.fill,
+        strokeWidth: 1,
         rounded: true,
         bound: boneTextId,
         frameId: input.frameId,
@@ -1370,6 +1690,27 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
       }),
     ];
 
+    // An empty bone says what kind of cause belongs on it, on its far side from
+    // the spine so the prompt never sits between the bone and the card.
+    const prompt = bone.items.length === 0 ? bone.prompt : null;
+    if (prompt) {
+      const promptRectHeight = promptHeight(prompt, rect.width);
+      elements.push(
+        promptLabel(
+          input,
+          `bone-${index}-hint`,
+          {
+            x: rect.x,
+            y: above ? rect.y - 6 - promptRectHeight : rect.y + rect.height + 6,
+            width: rect.width,
+            height: promptRectHeight,
+          },
+          prompt,
+          "center",
+        ),
+      );
+    }
+
     stops.push({ at: centreOf(rect), elements, drawables: 1 });
   }
 
@@ -1383,7 +1724,7 @@ function spine(input: FamilyInput): { stops: ScaffoldStop[] } {
  * it would repeat the words and eat the space the first column needs.
  */
 export function scaffoldTitle(plan: ScaffoldPlan): string {
-  return plan.title || scaffoldOption(plan.template).name;
+  return plan.title || scaffoldOption(plan.template).title;
 }
 
 /** The worker id a scaffold's frame and contents share. */

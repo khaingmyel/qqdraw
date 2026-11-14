@@ -42,7 +42,7 @@ import { TOOLS, toolHintText, type ToolId } from "./tools.ts";
  * Where a Choice's probability stops being good enough to hint with.
  *
  * Lower than the dialect's threshold because the option set is larger: five tools
- * and thirteen templates dilute a clear answer, and 0.5 is still several times
+ * and seventeen templates dilute a clear answer, and 0.5 is still several times
  * chance. Both are the probability the answer is right, not the answer's
  * `confidence`.
  */
@@ -80,10 +80,22 @@ const NAMED_SCAFFOLDS: readonly { template: ScaffoldTemplate; pattern: RegExp }[
   { template: "mindmap", pattern: /\bmind[\s-]?map\b/i },
   { template: "fishbone", pattern: /\bfish[\s-]?bone\b/i },
   { template: "why", pattern: /\bfive[\s-]whys?\b/i },
+  // SWOT and Eisenhower are 2×2s with corners of their own, so they are named
+  // before the generic matrix and the generic words no longer claim them.
+  { template: "swot", pattern: /\bswot\b/i },
+  {
+    template: "priorities",
+    pattern: /\b(?:eisenhower|urgent\s*(?:\/|vs\.?|and|&)\s*important)\b/i,
+  },
   {
     template: "matrix",
-    pattern: /\b(?:2\s*[x×]\s*2|two[\s-]by[\s-]two|quadrant|eisenhower|swot)\b/i,
+    pattern: /\b(?:2\s*[x×]\s*2|two[\s-]by[\s-]two|quadrant|impact\s*(?:\/|vs\.?|and|&)\s*effort)\b/i,
   },
+  {
+    template: "startstop",
+    pattern: /\bstart[\s,/]+stop[\s,/]+(?:and\s+)?continue\b/i,
+  },
+  { template: "premortem", pattern: /\bpre[\s-]?mortem\b/i },
   { template: "journey", pattern: /\b(?:journey|story[\s-]map)\b/i },
   { template: "sprint", pattern: /\bdesign[\s-]sprint\b/i },
   { template: "brainstorm", pattern: /\b(?:brainstorm|sticky[\s-]notes?)\b/i },
