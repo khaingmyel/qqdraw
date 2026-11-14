@@ -369,6 +369,13 @@ export const platformSettings = pgTable(
     maxBoardsPerAccount: integer("max_boards_per_account")
       .notNull()
       .default(0),
+    /**
+     * Turns one account may start per hour. Nullable on purpose: null means
+     * "this deployment's AGENT_ASKS_PER_HOUR", so an administrator can tune the
+     * budget without a redeploy while an untouched deployment still follows its
+     * environment file.
+     */
+    agentAsksPerHour: integer("agent_asks_per_hour"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -385,6 +392,10 @@ export const platformSettings = pgTable(
     check(
       "platform_settings_max_boards_check",
       sql`${table.maxBoardsPerAccount} >= 0`,
+    ),
+    check(
+      "platform_settings_agent_asks_check",
+      sql`${table.agentAsksPerHour} is null or ${table.agentAsksPerHour} > 0`,
     ),
   ],
 );

@@ -6,6 +6,7 @@ import type {
   BoardVisibility,
   PlatformSettings,
 } from "@qqdraw/shared";
+import { MAX_AGENT_ASKS_PER_HOUR } from "@qqdraw/shared";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { ApiError, clientApi } from "@/lib/api";
@@ -127,9 +128,12 @@ function Row({
 export function SettingsPanel({
   settings,
   whitelist,
+  agentAsksPerHourDefault,
 }: {
   settings: PlatformSettings;
   whitelist: AiWhitelistEntry[];
+  /** What `AGENT_ASKS_PER_HOUR` says here — the budget when the field is blank. */
+  agentAsksPerHourDefault: number;
 }) {
   const router = useRouter();
 
@@ -140,6 +144,14 @@ export function SettingsPanel({
   );
   const [maxBoards, setMaxBoards] = useState(
     String(settings.maxBoardsPerAccount),
+  );
+  /**
+   * Held as text, not a number: an empty field means "use the deployment
+   * default", and a number input that coerces to 0 on empty would silently
+   * become a budget of zero the moment someone cleared it.
+   */
+  const [asksPerHour, setAsksPerHour] = useState(
+    settings.agentAsksPerHour === null ? "" : String(settings.agentAsksPerHour),
   );
 
   const [pending, setPending] = useState(false);
@@ -164,6 +176,24 @@ export function SettingsPanel({
       return;
     }
 
+    const asksText = asksPerHour.trim();
+    let asks: number | null = null;
+    if (asksText !== "") {
+      const value = Number(asksText);
+      if (
+        !Number.isInteger(value) ||
+        value < 1 ||
+        value > MAX_AGENT_ASKS_PER_HOUR
+      ) {
+        setError(
+          `Turns per hour must be a whole number from 1 to ${MAX_AGENT_ASKS_PER_HOUR}, or blank for the deployment default`,
+        );
+        setSaved(false);
+        return;
+      }
+      asks = value;
+    }
+
     setPending(true);
     setError(null);
     setSaved(false);
@@ -174,6 +204,10 @@ export function SettingsPanel({
         aiAccess,
         defaultBoardVisibility: visibility,
         maxBoardsPerAccount: parsed,
+        // `null` is sent, not omitted: clearing the field has to clear the
+        // stored value, or a deployment default could never be restored from
+        // here once someone typed a number.
+        agentAsksPerHour: asks,
       });
       setSaved(true);
       router.refresh();
@@ -264,6 +298,44 @@ export function SettingsPanel({
                 touch();
               }}
             />
+          </Row>
+
+          <Row
+            title="Turns per hour"
+            description={`How many requests one account may start each hour. A turn costs money and seconds, so the budget follows the account rather than the board. Blank uses this deployment's default of ${agentAsksPerHourDefault}.`}
+          >
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={MAX_AGENT_ASKS_PER_HOUR}
+                inputMode="numeric"
+                value={asksPerHour}
+                placeholder={String(agentAsksPerHourDefault)}
+                aria-label="Turns per hour"
+                onChange={(event) => {
+                  setAsksPerHour(event.target.value);
+                  touch();
+                }}
+                className="h-8 w-24 rounded-control border border-line bg-surface-subtle px-2.5 text-sm tabular-nums outline-none placeholder:text-muted focus-visible:bg-surface"
+              />
+              {asksPerHour.trim() !== "" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAsksPerHour("");
+                    touch();
+                  }}
+                  className="text-[11px] text-secondary underline-offset-2 hover:text-ink hover:underline"
+                >
+                  use default
+                </button>
+              ) : (
+                <span className="font-mono text-[11px] tabular-nums text-muted">
+                  default
+                </span>
+              )}
+            </div>
           </Row>
 
           <div className="border-b border-line py-4">

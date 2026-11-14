@@ -11,8 +11,15 @@ export const metadata: Metadata = {
 
 async function SettingsData() {
   const api = await serverApi();
-  const { settings, whitelist } = await api.adminSettings();
-  return <SettingsPanel settings={settings} whitelist={whitelist} />;
+  const { settings, whitelist, agentAsksPerHourDefault } =
+    await api.adminSettings();
+  return (
+    <SettingsPanel
+      settings={settings}
+      whitelist={whitelist}
+      agentAsksPerHourDefault={agentAsksPerHourDefault}
+    />
+  );
 }
 
 export default function SettingsPage() {

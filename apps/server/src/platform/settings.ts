@@ -7,6 +7,7 @@ import type {
 } from "@qqdraw/shared";
 import { desc, eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
+import { env } from "../env.ts";
 import {
   platformAiWhitelist,
   platformSettings,
@@ -32,6 +33,9 @@ const DEFAULTS: PlatformSettings = {
   aiAccess: "everyone",
   defaultBoardVisibility: "public",
   maxBoardsPerAccount: 0,
+  // Null, not the environment value: the row is an administrator's decision, and
+  // the default belongs to the deployment. See `askLimitFor`.
+  agentAsksPerHour: null,
   // A sentinel, not a real edit: the settings row has never been written.
   updatedAt: new Date(0).toISOString(),
 };
@@ -42,6 +46,7 @@ function toSettings(row: PlatformSettingsRow): PlatformSettings {
     aiAccess: row.aiAccess,
     defaultBoardVisibility: row.defaultBoardVisibility,
     maxBoardsPerAccount: row.maxBoardsPerAccount,
+    agentAsksPerHour: row.agentAsksPerHour ?? null,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -60,6 +65,8 @@ export type PlatformSettingsPatch = {
   aiAccess?: AiAccess;
   defaultBoardVisibility?: BoardVisibility;
   maxBoardsPerAccount?: number;
+  /** `null` clears an administrator's value and returns to the deployment default. */
+  agentAsksPerHour?: number | null;
 };
 
 /**
@@ -83,33 +90,49 @@ export async function updatePlatformSettings(
 }
 
 /**
+ * The turn budget in force.
+ *
+ * One question, answered in one place: an administrator's value when there is
+ * one, the deployment's `AGENT_ASKS_PER_HOUR` otherwise. The realtime handler
+ * asks this on every turn, so a change in the dashboard applies to the next ask
+ * rather than at the next restart.
+ */
+export function askLimitFor(settings: PlatformSettings): number {
+  return settings.agentAsksPerHour ?? env.agentAsksPerHour;
+}
+
+/**
  * The platform switch and the caller's place in it, in one answer.
  *
  * The WS `ask` handler and the board's dock must agree; both call this. Guests
  * are told `"sign-in"` rather than `"not-whitelisted"` so the UI can keep the
  * dock visible as the way in, while the server still refuses the turn.
+ *
+ * `settings` is accepted so a caller that needs more than the capability — the
+ * ask handler also reads the turn budget — reads the row once instead of twice.
  */
 export async function aiCapabilityFor(
   userId: string | null,
+  settings?: PlatformSettings,
 ): Promise<AiCapability> {
-  const settings = await getPlatformSettings();
+  const row = settings ?? (await getPlatformSettings());
 
-  if (!settings.aiEnabled) {
+  if (!row.aiEnabled) {
     return { enabled: false, allowed: false, reason: "off" };
   }
   if (!userId) {
     return { enabled: true, allowed: false, reason: "sign-in" };
   }
-  if (settings.aiAccess === "everyone") {
+  if (row.aiAccess === "everyone") {
     return { enabled: true, allowed: true, reason: null };
   }
 
-  const [row] = await db
+  const [listed] = await db
     .select({ userId: platformAiWhitelist.userId })
     .from(platformAiWhitelist)
     .where(eq(platformAiWhitelist.userId, userId));
 
-  return row
+  return listed
     ? { enabled: true, allowed: true, reason: null }
     : { enabled: true, allowed: false, reason: "not-whitelisted" };
 }

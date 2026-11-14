@@ -710,9 +710,13 @@ so deployment/platform env always wins over the file.
 | `PLATFORM_ADMIN_PASSWORD`          | server  | unset — must be set with the username (8+ characters)                |
 | `PLATFORM_ADMIN_RESET_PASSWORD`    | server  | `0` — `1` rewrites the seeded admin's password                       |
 | `PLATFORM_ADMIN_SESSION_TTL_HOURS` | server  | `12` — administrator session lifetime                                |
+| `AGENT_ASKS_PER_HOUR`              | server  | `12` — turns per account per hour; the `/admin` panel overrides      |
 | `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge: tool, strategy, template, dialect, domain |
 | `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned               |
 | `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint               |
+
+`AGENT_ASKS_PER_HOUR` is the turn budget's deployment default; the `/admin`
+settings page overrides it without a redeploy.
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In

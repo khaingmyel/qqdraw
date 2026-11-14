@@ -32,8 +32,29 @@ export type PlatformSettings = {
   defaultBoardVisibility: BoardVisibility;
   /** `0` means unlimited. Enforced at board creation. */
   maxBoardsPerAccount: number;
+  /**
+   * Turns one account may start per hour, or `null` for the deployment's own
+   * default (`AGENT_ASKS_PER_HOUR`).
+   *
+   * Null rather than a copy of the environment value, because the two answer
+   * different questions: the environment is what this deployment does unless an
+   * administrator says otherwise, and the row is what they decided. Copying the
+   * variable into the row on first boot would turn a default into a value that
+   * silently outlives the deploy that set it — a `.env` edit would stop working
+   * and nothing would say why.
+   */
+  agentAsksPerHour: number | null;
   updatedAt: string;
 };
+
+/**
+ * The most turns an account may be given per hour.
+ *
+ * A ceiling rather than a policy: a turn costs real money and real seconds, so
+ * a mistyped extra zero should be refused by the form and by the route instead
+ * of quietly authorising a bill.
+ */
+export const MAX_AGENT_ASKS_PER_HOUR = 10_000;
 
 /** One account on the agent allow-list, with the account details for display. */
 export type AiWhitelistEntry = {
@@ -48,4 +69,11 @@ export type AiWhitelistEntry = {
 export type AdminSettingsResponse = {
   settings: PlatformSettings;
   whitelist: AiWhitelistEntry[];
+  /**
+   * What `AGENT_ASKS_PER_HOUR` says on this deployment.
+   *
+   * Shown beside the setting so `null` means something a reader can see: the
+   * budget in force when an administrator has not chosen one.
+   */
+  agentAsksPerHourDefault: number;
 };

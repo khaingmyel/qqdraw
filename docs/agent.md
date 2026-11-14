@@ -467,25 +467,25 @@ list); `apps/server/src/agent/scaffold.ts` holds the geometry. A template says
 what the request describes, which family of geometry draws it, what a blank one
 opens with, and how a person would run it.
 
-| template     | title                 | family  | blank headings or corners                              |
-| ------------ | --------------------- | ------- | ------------------------------------------------------ |
-| `brainstorm` | Brainstorm            | columns | Ideas, Build on, Park                                  |
-| `retro`      | Retrospective         | columns | Went well, Didn't work, Try next                       |
-| `startstop`  | Start · Stop · Continue | columns | Start, Stop, Continue                                |
-| `kanban`     | Kanban                | columns | Backlog, Ready, Doing, Review, Done                    |
-| `roadmap`    | Now · Next · Later    | columns | Now, Next, Later                                       |
-| `journey`    | Customer journey      | columns | Discover, Evaluate, Sign up, Use, Come back            |
-| `review`     | Design critique       | columns | Works, Questions, Problems, Fix                        |
-| `premortem`  | Pre-mortem            | columns | It failed because…, Early warnings, Prevent it by      |
-| `themes`     | Affinity map          | columns | Unsorted, Theme A, Theme B, Theme C                    |
-| `why`        | Five whys             | columns | Problem, Why?, Why?, Why?, Root cause                  |
-| `compare`    | Compare options       | columns | Criteria, Option A, Option B, Option C                 |
-| `sprint`     | Design sprint         | columns | Map, Sketch, Decide, Prototype, Test                   |
-| `matrix`     | Impact / effort       | axes    | Quick wins, Big bets, Fill-ins, Money pit              |
-| `priorities` | Urgent / important    | axes    | Do now, Schedule, Delegate, Drop                       |
-| `swot`       | SWOT                  | axes    | Strengths, Opportunities, Weaknesses, Threats          |
-| `mindmap`    | Mind map              | radial  | Goals, Ideas, Questions, Risks, People                 |
-| `fishbone`   | Fishbone              | spine   | People, Process, Tools, Materials, Measurement, Environment |
+| template     | title                   | family  | blank headings or corners                                   |
+| ------------ | ----------------------- | ------- | ----------------------------------------------------------- |
+| `brainstorm` | Brainstorm              | columns | Ideas, Build on, Park                                       |
+| `retro`      | Retrospective           | columns | Went well, Didn't work, Try next                            |
+| `startstop`  | Start · Stop · Continue | columns | Start, Stop, Continue                                       |
+| `kanban`     | Kanban                  | columns | Backlog, Ready, Doing, Review, Done                         |
+| `roadmap`    | Now · Next · Later      | columns | Now, Next, Later                                            |
+| `journey`    | Customer journey        | columns | Discover, Evaluate, Sign up, Use, Come back                 |
+| `review`     | Design critique         | columns | Works, Questions, Problems, Fix                             |
+| `premortem`  | Pre-mortem              | columns | It failed because…, Early warnings, Prevent it by           |
+| `themes`     | Affinity map            | columns | Unsorted, Theme A, Theme B, Theme C                         |
+| `why`        | Five whys               | columns | Problem, Why?, Why?, Why?, Root cause                       |
+| `compare`    | Compare options         | columns | Criteria, Option A, Option B, Option C                      |
+| `sprint`     | Design sprint           | columns | Map, Sketch, Decide, Prototype, Test                        |
+| `matrix`     | Impact / effort         | axes    | Quick wins, Big bets, Fill-ins, Money pit                   |
+| `priorities` | Urgent / important      | axes    | Do now, Schedule, Delegate, Drop                            |
+| `swot`       | SWOT                    | axes    | Strengths, Opportunities, Weaknesses, Threats               |
+| `mindmap`    | Mind map                | radial  | Goals, Ideas, Questions, Risks, People                      |
+| `fishbone`   | Fishbone                | spine   | People, Process, Tools, Materials, Measurement, Environment |
 
 `name` and `description` are what the judge reads; `title` and `summary` are what
 a person reads, on the gallery card and the frame's tab. Keeping them apart is
@@ -1195,6 +1195,14 @@ prompting one.
 One account may start `AGENT_ASKS_PER_HOUR` turns an hour, 12 by default. It is
 counted on the account rather than the board, so opening another board does not
 buy more, and a refusal says when there will be room again.
+
+The variable is this deployment's **default**, not its policy. The `/admin`
+settings page has a **Turns per hour** field backed by
+`platform_settings.agent_asks_per_hour`; a value there applies to the next ask,
+without a redeploy. The column is nullable on purpose: `null` means "follow
+`AGENT_ASKS_PER_HOUR`", so an untouched deployment still obeys its environment
+file, and copying the variable into the row would turn a default into a value
+that outlives the deploy that set it.
 
 `AGENT_DELAY_SCALE` sets how slow a turn is drawn. It multiplies the waits and
 divides the cursor's speed: 2 draws at half speed. The cursor's _cadence_ is not

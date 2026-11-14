@@ -23,7 +23,7 @@ import { askBudget } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { revertTurn } from "../agent/revert.ts";
 import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
-import { aiCapabilityFor } from "../platform/settings.ts";
+import { aiCapabilityFor, askLimitFor, getPlatformSettings } from "../platform/settings.ts";
 import { env } from "../env.ts";
 import { roomRegistry, TURN_DEADLINE_MS } from "./rooms.ts";
 import { SocketBudget } from "./limits.ts";
@@ -440,8 +440,10 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
 
         // The platform switch and the allow-list. A refusal here costs no budget
         // and starts no turn; the dashboard's toggle is the same table the dock
-        // read, so the UI and this check cannot drift.
-        const capability = await aiCapabilityFor(session.accountId);
+        // read, so the UI and this check cannot drift. The row is read once: the
+        // capability and the turn budget both come from it.
+        const settings = await getPlatformSettings();
+        const capability = await aiCapabilityFor(session.accountId, settings);
         if (!capability.enabled) {
           send(session, {
             t: "error",
@@ -469,8 +471,12 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         }
 
         // Checked after the busy test so a refusal that cost nothing does not
-        // spend a turn of the budget.
-        const verdict = askBudget.take(session.accountId);
+        // spend a turn of the budget. The limit is read per ask, so a change in
+        // the dashboard applies to the next turn rather than at the next deploy.
+        const verdict = askBudget.take(
+          session.accountId,
+          askLimitFor(settings),
+        );
         if (!verdict.allowed) {
           const minutes = Math.max(1, Math.ceil(verdict.retryAfterMs / 60_000));
           send(session, {

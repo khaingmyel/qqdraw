@@ -310,8 +310,10 @@ async function main() {
         aiAccess: string;
         defaultBoardVisibility: string;
         maxBoardsPerAccount: number;
+        agentAsksPerHour: number | null;
       };
       whitelist: unknown[];
+      agentAsksPerHourDefault: number;
     };
     assert(typeof initial.settings.aiEnabled === "boolean", "aiEnabled is a boolean");
     assert(
@@ -320,6 +322,15 @@ async function main() {
       "aiAccess is a known mode",
     );
     assert(Array.isArray(initial.whitelist), "the allow-list is a list");
+    assert(
+      Number.isInteger(initial.agentAsksPerHourDefault) &&
+        initial.agentAsksPerHourDefault > 0,
+      "the deployment turn budget is reported",
+    );
+    assert(
+      initial.settings.agentAsksPerHour === null,
+      "an untouched deployment follows its own budget",
+    );
 
     const anonymousSettings = await fetch(`${BASE}/api/admin/settings`);
     assert(
@@ -347,6 +358,52 @@ async function main() {
       body: JSON.stringify({ aiEnabled: true }),
     });
     assert(enable.status === 200, "the switch turns back on");
+
+    // The turn budget: set, persisted, and cleared back to the deployment
+    // default. `null` has to survive the round trip — it is what "use the .env
+    // value again" means.
+    const setBudget = await fetch(`${BASE}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ agentAsksPerHour: 7 }),
+    });
+    assert(setBudget.status === 200, `budget set returned ${setBudget.status}`);
+    const budgetSet = (await setBudget.json()) as {
+      agentAsksPerHour: number | null;
+    };
+    assert(budgetSet.agentAsksPerHour === 7, "the turn budget is stored");
+
+    const storedBudget = (await json("/api/admin/settings", cookie)) as {
+      settings: { agentAsksPerHour: number | null };
+    };
+    assert(
+      storedBudget.settings.agentAsksPerHour === 7,
+      "the turn budget is persisted",
+    );
+
+    const refusedBudget = await fetch(`${BASE}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ agentAsksPerHour: 0 }),
+    });
+    assert(
+      refusedBudget.status === 422,
+      `a budget of zero is refused (got ${refusedBudget.status})`,
+    );
+
+    const clearBudget = await fetch(`${BASE}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ agentAsksPerHour: null }),
+    });
+    assert(clearBudget.status === 200, "the budget can be cleared");
+    const budgetCleared = (await clearBudget.json()) as {
+      agentAsksPerHour: number | null;
+    };
+    assert(
+      budgetCleared.agentAsksPerHour === null,
+      "clearing returns the deployment default",
+    );
 
     const added = await fetch(`${BASE}/api/admin/settings/ai/whitelist`, {
       method: "POST",

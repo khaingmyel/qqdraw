@@ -360,6 +360,8 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
       aiAccess?: "everyone" | "whitelist";
       defaultBoardVisibility?: BoardVisibility;
       maxBoardsPerAccount?: number;
+      /** `null` clears the administrator's value, returning to the deployment default. */
+      agentAsksPerHour?: number | null;
     }): Promise<PlatformSettings> {
       return call<PlatformSettings>("/api/admin/settings", {
         method: "PATCH",

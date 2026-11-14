@@ -1,5 +1,5 @@
 import { Elysia, t } from "elysia";
-import type { AdminMeResponse } from "@qqdraw/shared";
+import { MAX_AGENT_ASKS_PER_HOUR, type AdminMeResponse } from "@qqdraw/shared";
 import {
   ADMIN_SESSION_COOKIE,
   authenticateAdmin,
@@ -395,7 +395,8 @@ export const adminRoutes = new Elysia({ prefix: "/api/admin", tags: ["admin"] })
         getPlatformSettings(),
         listAiWhitelist(),
       ]);
-      return { settings, whitelist };
+      // The deployment's own budget, so the form can say what `null` means.
+      return { settings, whitelist, agentAsksPerHourDefault: env.agentAsksPerHour };
     },
     {
       detail: { summary: "Platform settings and the agent allow-list" },
@@ -419,6 +420,17 @@ export const adminRoutes = new Elysia({ prefix: "/api/admin", tags: ["admin"] })
         defaultBoardVisibility: t.Optional(visibilitySchema),
         maxBoardsPerAccount: t.Optional(
           t.Integer({ minimum: 0, maximum: 100_000 }),
+        ),
+        // `null` is a real value here: it clears an administrator's budget and
+        // returns the deployment to its own default. `minimum: 1` because a
+        // budget of zero would refuse every turn forever with no way to notice,
+        // and `0` already means "unlimited" for boards — reusing it for a
+        // different meaning in the same form is how a toggle gets mistyped.
+        agentAsksPerHour: t.Optional(
+          t.Union([
+            t.Integer({ minimum: 1, maximum: MAX_AGENT_ASKS_PER_HOUR }),
+            t.Null(),
+          ]),
         ),
       }),
       detail: { summary: "Update platform settings" },

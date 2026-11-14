@@ -1,0 +1,2 @@
+ALTER TABLE "platform_settings" ADD COLUMN "agent_asks_per_hour" integer;--> statement-breakpoint
+ALTER TABLE "platform_settings" ADD CONSTRAINT "platform_settings_agent_asks_check" CHECK ("platform_settings"."agent_asks_per_hour" is null or "platform_settings"."agent_asks_per_hour" > 0);
