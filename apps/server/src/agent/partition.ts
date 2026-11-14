@@ -4,6 +4,7 @@ import { compileEr, looksLikeEr } from "./er.ts";
 import { parseMath, type MathPlan } from "./math.ts";
 import { compileMermaid } from "./mermaid.ts";
 import { parsePlan, type DiagramPlan } from "./plan.ts";
+import { parseScaffold, type ScaffoldPlan } from "./scaffold.ts";
 import {
   compileSequence,
   looksLikeSequence,
@@ -67,10 +68,11 @@ export type Partition = { regions: RegionPlan[] };
 /**
  * What a planner may answer with.
  *
- * Two modes rather than one shape, because "the architecture of Shopify" and
- * "a big circle in the centre" are different jobs. A diagram is a graph code
- * lays out; a sketch is primitives code places. Forcing the second through the
- * first is what made every answer look like a wall of boxes.
+ * Four modes rather than one shape, because "the architecture of Shopify",
+ * "a big circle in the centre" and "a place to run a retro" are different jobs.
+ * A diagram is a graph code lays out; a sketch is primitives code places; a
+ * scaffold is a set of boxes code arranges. Forcing any one through another is
+ * what made every answer look like a wall of boxes.
  *
  * A missing `mode` reads as `diagram`, so the stub and older answers keep
  * working.
@@ -78,6 +80,7 @@ export type Partition = { regions: RegionPlan[] };
 export type AgentPlan =
   | { kind: "diagram"; regions: RegionPlan[] }
   | { kind: "sketch"; sketch: Sketch }
+  | { kind: "scaffold"; scaffold: ScaffoldPlan }
   | { kind: "edit"; edits: EditAction[] };
 
 export type AgentPlanParse =
@@ -112,6 +115,13 @@ export function parseAgentPlan(value: unknown): AgentPlanParse {
     return parsed.ok
       ? { ok: true, plan: { kind: "sketch", sketch: parsed.sketch } }
       : { ok: false, error: `sketch: ${parsed.error}` };
+  }
+
+  if (value.kind === "scaffold" || value.mode === "scaffold") {
+    const parsed = parseScaffold(value.scaffold);
+    return parsed.ok
+      ? { ok: true, plan: { kind: "scaffold", scaffold: parsed.scaffold } }
+      : { ok: false, error: `scaffold: ${parsed.error}` };
   }
 
   const parsed = parsePartition(

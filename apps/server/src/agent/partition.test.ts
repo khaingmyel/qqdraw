@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_PARTITION_REGIONS,
+  parseAgentPlan,
   parsePartition,
   slugRole,
   stubPartition,
@@ -16,6 +17,58 @@ function region(role: string, id = "a") {
     },
   };
 }
+
+describe("parseAgentPlan with a scaffold", () => {
+  test("reads a scaffold as its own kind", () => {
+    const parsed = parseAgentPlan({
+      mode: "scaffold",
+      scaffold: { template: "retro", title: "Sprint 12" },
+    });
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.plan.kind).toBe("scaffold");
+    if (parsed.plan.kind !== "scaffold") return;
+    expect(parsed.plan.scaffold.template).toBe("retro");
+    expect(parsed.plan.scaffold.title).toBe("Sprint 12");
+  });
+
+  test("accepts a scaffold with no content, which is the blank contract", () => {
+    const parsed = parseAgentPlan({
+      mode: "scaffold",
+      scaffold: { template: "kanban" },
+    });
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.plan.kind).toBe("scaffold");
+  });
+
+  test("names the scaffold path when it cannot be read", () => {
+    const parsed = parseAgentPlan({
+      mode: "scaffold",
+      scaffold: { template: "gantt" },
+    });
+
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    // The prefix is what tells a repair turn which part of the answer to fix.
+    expect(parsed.error.startsWith("scaffold: ")).toBe(true);
+  });
+
+  test("does not fall through to another mode", () => {
+    // `kind` is read as well as `mode`, and a scaffold must not be taken for the
+    // diagram whose parser happens to accept anything.
+    const parsed = parseAgentPlan({
+      kind: "scaffold",
+      scaffold: { template: "mindmap" },
+    });
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.plan.kind).toBe("scaffold");
+  });
+});
 
 describe("slugRole", () => {
   test("turns a phrase into something an id can carry", () => {

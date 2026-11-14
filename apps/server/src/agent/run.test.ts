@@ -892,6 +892,153 @@ describe("a sketch wave's budget", () => {
   });
 });
 
+describe("a scaffold turn", () => {
+  const RETRO = {
+    mode: "scaffold",
+    scaffold: {
+      template: "retro",
+      title: "Sprint 12 retro",
+      sections: [
+        { label: "Went well", items: ["shipped the import", "no incidents"] },
+        { label: "Didn't work", items: ["the migration script broke"] },
+        { label: "Try next", items: [] },
+      ],
+    },
+  };
+
+  async function draw(plan: unknown) {
+    const recorded = recordingBoard();
+    const result = await orchestrator().run({
+      board: recorded.board,
+      planner: { partition: async () => plan },
+      prompt: "a retro for sprint 12",
+      by: "user-alice",
+      requestId: "req-retro",
+    });
+
+    return { result, recorded };
+  }
+
+  test("reserves a frame, then fills it", async () => {
+    const { result, recorded } = await draw(RETRO);
+
+    expect(result.state).toBe("done");
+
+    // The frame is the reservation: it lands before any note does, so a person
+    // knows where the agent is about to work.
+    const first = recorded.batches[0]!.elements;
+    expect(first).toHaveLength(1);
+    expect(first[0]!.type).toBe("frame");
+
+    const drawn = recorded.batches.flatMap((batch) => batch.elements);
+    expect(drawn.filter((element) => element.type === "frame")).toHaveLength(1);
+
+    // Three columns, each a panel with its heading bound inside it.
+    const panels = drawn.filter(
+      (element) =>
+        element.type === "rectangle" && String(element.id).includes("-p-"),
+    );
+    expect(panels).toHaveLength(3);
+
+    const notes = drawn.filter(
+      (element) =>
+        element.type === "rectangle" && String(element.id).includes("-c-"),
+    );
+    expect(notes).toHaveLength(3);
+  });
+
+  test("draws a blank template, which is what makes one instant", async () => {
+    const { result, recorded } = await draw({
+      mode: "scaffold",
+      scaffold: { template: "kanban" },
+    });
+
+    expect(result.state).toBe("done");
+    // Backlog, Doing, Done: headings with nothing under them, from the catalog.
+    expect(result.elements).toBeGreaterThan(3);
+    expect(recorded.batches.length).toBeGreaterThan(1);
+  });
+
+  test("names the frame after the scaffold's title", async () => {
+    const { recorded } = await draw(RETRO);
+    const frame = recorded.batches
+      .flatMap((batch) => batch.elements)
+      .find((element) => element.type === "frame")!;
+
+    expect(frame.name).toBe("Sprint 12 retro");
+  });
+
+  test("attributes every element to the turn that drew it", async () => {
+    const { recorded } = await draw(RETRO);
+
+    for (const element of recorded.batches.flatMap((batch) => batch.elements)) {
+      if (element.type === "frame") continue;
+      expect(readAgentProvenance(element)).toEqual({
+        requestId: "req-retro",
+        workerId: "scaffold",
+        by: "user-alice",
+      });
+    }
+  });
+
+  test("reports progress to completion on the worker and the supervisor", async () => {
+    const { recorded } = await draw(RETRO);
+    const nodes = recorded.turns.at(-1)!.nodes;
+
+    const worker = nodes.find((node) => node.role === "scaffold")!;
+    expect(worker.progress.done).toBe(worker.progress.total);
+    expect(worker.state).toBe("done");
+  });
+
+  test("fails a scaffold it cannot parse, naming the field", async () => {
+    const { result } = await draw({
+      mode: "scaffold",
+      scaffold: { template: "gantt" },
+    });
+
+    expect(result.state).toBe("failed");
+    expect(result.reason).toContain("scaffold.template");
+  });
+});
+
+describe("a scaffold wave's budget", () => {
+  test("lands a full board inside the five-second ceiling", async () => {
+    // The largest board the caps allow: eight columns of twelve notes. At one stop
+    // per note this is far more waypoints than the budget has ticks, so the wave
+    // has to coarsen its stops rather than run long.
+    const sections = Array.from({ length: 8 }, (_, column) => ({
+      label: `Column ${column + 1}`,
+      items: Array.from(
+        { length: 12 },
+        (_, note) => `note ${column + 1}.${note + 1}`,
+      ),
+    }));
+
+    const recorded = recordingBoard();
+    let total = 0;
+
+    const result = await new LocalOrchestrator({
+      sleep: async (ms) => {
+        total += ms;
+      },
+    }).run({
+      board: recorded.board,
+      planner: {
+        partition: async () => ({
+          mode: "scaffold",
+          scaffold: { template: "brainstorm", sections },
+        }),
+      },
+      prompt: "a wall of ideas",
+      by: "user-alice",
+      requestId: "req-wall",
+    });
+
+    expect(result.state).toBe("done");
+    expect(total).toBeLessThanOrEqual(DRAW_BUDGET_MS);
+  });
+});
+
 describe("an edit wave's budget", () => {
   function boardElements(count: number): SceneElement[] {
     return Array.from({ length: count }, (_, index) =>
