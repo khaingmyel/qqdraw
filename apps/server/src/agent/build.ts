@@ -1,7 +1,8 @@
 import { generateNKeysBetween } from "fractional-indexing";
 import type { SceneElement } from "@qqdraw/shared";
 import type { LaidOutNode, LaidOutPlan } from "./layout.ts";
-import type { PlanNodeKind } from "./plan.ts";
+import { isMarkerKind, type PlanNodeKind } from "./plan.ts";
+import type { LaidOutSequence } from "./sequence.ts";
 
 /**
  * Turns a laid-out plan into scene elements.
@@ -30,6 +31,13 @@ export const NODE_STROKE = "#1e1e1e";
 /** Softer than a node outline: an edge is a connection, not a thing. */
 const EDGE_STROKE = "#495057";
 const HEADER_TEXT_COLOR = "#343a40";
+/** A lifeline is furniture: it must read as a guide, not as a message. */
+const LIFELINE_STROKE = "#adb5bd";
+/** A fragment is a frame inside a frame, so it is drawn lighter than a node. */
+const FRAGMENT_STROKE = "#868e96";
+const FRAGMENT_FONT_SIZE = 11;
+/** Pale enough that an arrow crossing an activation bar still reads. */
+const BAR_FILL = "#f1f3f5";
 
 const TRANSPARENT = "transparent";
 /** Helvetica: present in every Excalidraw build, unlike the novelty faces. */
@@ -56,6 +64,8 @@ type NodeStyle = {
   rounded: boolean;
   strokeWidth: number;
   dashed: boolean;
+  /** A name reads centred; a column of attributes reads down its left edge. */
+  align?: "left" | "center";
 };
 
 const NODE_STYLES: Record<PlanNodeKind, NodeStyle> = {
@@ -67,6 +77,14 @@ const NODE_STYLES: Record<PlanNodeKind, NodeStyle> = {
   queue: { shape: "diamond", fill: "#f3d9fa", rounded: false, strokeWidth: 2, dashed: false },
   decision: { shape: "diamond", fill: "#d3f9d8", rounded: false, strokeWidth: 2, dashed: false },
   actor: { shape: "ellipse", fill: "#ffdeeb", rounded: false, strokeWidth: 2, dashed: false },
+  // Data rather than process: a card whose label lists the fields, left-aligned
+  // because a column of attributes is read down its first letter.
+  entity: { shape: "rectangle", fill: "#e3fafc", rounded: false, strokeWidth: 2, dashed: false, align: "left" },
+  // A condition the flow can rest in: a rounded card, like Mermaid's states.
+  state: { shape: "rectangle", fill: "#e6fcf5", rounded: true, strokeWidth: 2, dashed: false },
+  // A start is a filled dot, an end is a ring. Neither carries words.
+  start: { shape: "ellipse", fill: NODE_STROKE, rounded: false, strokeWidth: 1, dashed: false },
+  end: { shape: "ellipse", fill: TRANSPARENT, rounded: false, strokeWidth: 4, dashed: false },
   note: { shape: "rectangle", fill: "#fff9db", rounded: false, strokeWidth: 1.5, dashed: true },
 };
 
@@ -268,7 +286,67 @@ function edgePoint(from: LaidOutNode, toward: LaidOutNode): { x: number; y: numb
 
 function wrappedLines(label: string, width: number): number {
   const perLine = Math.max(1, Math.floor(width / (NODE_FONT_SIZE * 0.55)));
-  return Math.max(1, Math.ceil(label.length / perLine));
+  // Hard breaks count as lines of their own, so an entity's attribute list is not
+  // measured as one long line and centred in a box too short to hold it.
+  return label
+    .split("\n")
+    .reduce(
+      (total, line) => total + Math.max(1, Math.ceil(line.length / perLine)),
+      0,
+    );
+}
+
+type TextInput = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  fontSize: number;
+  align: "left" | "center";
+  /** The shape the words sit in, or null for words that stand on their own. */
+  containerId: string | null;
+  strokeColor: string;
+};
+
+/**
+ * A text element, bound or free.
+ *
+ * The two differ by one field: a container makes the words part of a shape and
+ * the shape part of the words, while a free label is a caption. `autoResize`
+ * follows from that — a bound label that is allowed to resize would drag its box
+ * out of shape the moment someone edits the words.
+ */
+function textElement(
+  input: TextInput,
+  frameId: string,
+  customData: Record<string, unknown>,
+  now: number,
+): SceneElement {
+  return {
+    ...element({
+      id: input.id,
+      type: "text",
+      x: input.x,
+      y: input.y,
+      width: input.width,
+      height: input.height,
+      strokeColor: input.strokeColor,
+      frameId,
+      customData,
+      now,
+    }),
+    fontSize: input.fontSize,
+    fontFamily: FONT_FAMILY,
+    text: input.text,
+    originalText: input.text,
+    textAlign: input.align,
+    verticalAlign: input.containerId ? "middle" : "top",
+    containerId: input.containerId,
+    autoResize: input.containerId === null,
+    lineHeight: LINE_HEIGHT,
+  };
 }
 
 type Bound = { id: string; type: "arrow" | "text" };
@@ -281,7 +359,7 @@ type Bound = { id: string; type: "arrow" | "text" };
  * appear in a place they were using.
  */
 export function buildFrame(
-  layout: LaidOutPlan,
+  layout: { title: string; width: number; height: number },
   options: BuildOptions,
 ): SceneElement {
   const now = options.now ?? Date.now();
@@ -300,11 +378,74 @@ export function buildFrame(
       customData: { qqdraw: { agent: { requestId, workerId, by } } },
       now,
     }),
-    // The same key `buildDiagram` numbers the contents after, whichever call
-    // made this frame.
+    // The same key the contents builder numbers after, whichever call made this
+    // frame.
     index: frameIndexFor(requestId, options.regionId ?? workerId),
     name: layout.title,
   };
+}
+
+/**
+ * The title band every artifact opens with: a short accent rule and the words.
+ *
+ * Shared by both builders because a turned corner of a diagram and a sequence
+ * diagram should read as the same kind of card, down to the inset of the rule.
+ */
+function buildHeader(
+  elements: SceneElement[],
+  layout: { title: string; width: number },
+  options: BuildOptions,
+  frameId: string,
+  customData: Record<string, unknown>,
+  now: number,
+): void {
+  const { requestId, workerId, originX, originY } = options;
+  const prefix = `${requestId}-${workerId}`;
+  const accent = accentFor(options.regionId ?? workerId);
+
+  elements.push(
+    element({
+      id: `${prefix}-h-rule`,
+      type: "rectangle",
+      x: originX + HEADER_INSET,
+      y: originY + 16,
+      width: HEADER_RULE_WIDTH,
+      height: HEADER_RULE_HEIGHT,
+      strokeColor: accent,
+      strokeWidth: 1,
+      backgroundColor: accent,
+      roundness: { type: 3 },
+      frameId,
+      customData,
+      now,
+    }),
+    {
+      ...element({
+        id: `${prefix}-h-title`,
+        type: "text",
+        x: originX + HEADER_INSET + HEADER_RULE_WIDTH + 12,
+        y: originY + 16,
+        width: Math.max(
+          60,
+          layout.width - HEADER_INSET * 2 - HEADER_RULE_WIDTH - 12,
+        ),
+        height: HEADER_FONT_SIZE * LINE_HEIGHT,
+        strokeColor: HEADER_TEXT_COLOR,
+        frameId,
+        customData,
+        now,
+      }),
+      fontSize: HEADER_FONT_SIZE,
+      fontFamily: FONT_FAMILY,
+      text: layout.title,
+      originalText: layout.title,
+      textAlign: "left",
+      verticalAlign: "top",
+      containerId: null,
+      autoResize: true,
+      lineHeight: LINE_HEIGHT,
+    },
+  );
 }
 
 export function buildDiagram(
@@ -334,47 +475,7 @@ export function buildDiagram(
 
   // The heading comes first, so a worker's reveal reads as a titled card being
   // filled rather than as boxes landing in an empty frame.
-  const accent = accentFor(options.regionId ?? workerId);
-  elements.push(
-    element({
-      id: `${prefix}-h-rule`,
-      type: "rectangle",
-      x: originX + HEADER_INSET,
-      y: originY + 16,
-      width: HEADER_RULE_WIDTH,
-      height: HEADER_RULE_HEIGHT,
-      strokeColor: accent,
-      strokeWidth: 1,
-      backgroundColor: accent,
-      roundness: { type: 3 },
-      frameId,
-      customData,
-      now,
-    }),
-    {
-      ...element({
-        id: `${prefix}-h-title`,
-        type: "text",
-        x: originX + HEADER_INSET + HEADER_RULE_WIDTH + 12,
-        y: originY + 16,
-        width: Math.max(60, layout.width - HEADER_INSET * 2 - HEADER_RULE_WIDTH - 12),
-        height: HEADER_FONT_SIZE * LINE_HEIGHT,
-        strokeColor: HEADER_TEXT_COLOR,
-        frameId,
-        customData,
-        now,
-      }),
-      fontSize: HEADER_FONT_SIZE,
-      fontFamily: FONT_FAMILY,
-      text: layout.title,
-      originalText: layout.title,
-      textAlign: "left",
-      verticalAlign: "top",
-      containerId: null,
-      autoResize: true,
-      lineHeight: LINE_HEIGHT,
-    },
-  );
+  buildHeader(elements, layout, options, frameId, customData, now);
 
   for (const node of layout.nodes) {
     const shapeId = `${prefix}-n-${node.id}`;
@@ -400,6 +501,10 @@ export function buildDiagram(
     shapes.set(node.id, shape);
     elements.push(shape);
 
+    // A marker is a dot: there is no label to bind, and an empty text element
+    // would be a scene entry the editor cannot draw.
+    if (isMarkerKind(node.kind)) continue;
+
     const innerWidth = Math.max(1, node.width - 32);
     const textHeight = wrappedLines(node.label, innerWidth) * NODE_FONT_SIZE * LINE_HEIGHT;
 
@@ -420,7 +525,7 @@ export function buildDiagram(
       fontFamily: FONT_FAMILY,
       text: node.label,
       originalText: node.label,
-      textAlign: "center",
+      textAlign: style.align ?? "center",
       verticalAlign: "middle",
       containerId: shapeId,
       autoResize: false,
@@ -454,6 +559,7 @@ export function buildDiagram(
         width: Math.abs(dx),
         height: Math.abs(dy),
         strokeColor: EDGE_STROKE,
+        strokeStyle: edge.dashed ? "dashed" : "solid",
         frameId,
         customData,
         now,
@@ -505,6 +611,46 @@ export function buildDiagram(
       });
       bind(arrowId, { id: labelId, type: "text" });
     }
+
+    // Cardinality sits beside the end it counts: just outside the box it belongs
+    // to, and to the side of a vertical arrow so it never sits on the line.
+    const vertical = Math.abs(dy) >= Math.abs(dx);
+
+    const cardinality = (text: string | undefined, side: "from" | "to"): void => {
+      if (!text) return;
+
+      const point = side === "from" ? start : end;
+      const width = Math.max(
+        20,
+        Math.round(text.length * EDGE_FONT_SIZE * 0.55),
+      );
+      const below = side === "from" ? vertical : !vertical;
+
+      elements.push(
+        textElement(
+          {
+            id: `${arrowId}-${side}`,
+            x: vertical ? originX + point.x + 8 : originX + point.x - width / 2,
+            y: originY + point.y + (below ? 6 : -EDGE_FONT_SIZE - 6),
+            width,
+            height: EDGE_FONT_SIZE * LINE_HEIGHT,
+            text,
+            fontSize: EDGE_FONT_SIZE,
+            align: vertical ? "left" : "center",
+            // Unbound: it counts an end of the arrow, and a bound label would be
+            // moved to the arrow's midpoint by the editor.
+            containerId: null,
+            strokeColor: EDGE_STROKE,
+          },
+          frameId,
+          customData,
+          now,
+        ),
+      );
+    };
+
+    cardinality(edge.fromCardinality, "from");
+    cardinality(edge.toCardinality, "to");
   }
 
   // Numbering comes last, in emission order, because it depends on how many
@@ -524,4 +670,403 @@ export function buildDiagram(
   }
 
   return elements;
+}
+
+/**
+ * A diagram whose vertical axis is time.
+ *
+ * Emission order is paint order, and it is also the reveal order: the heading and
+ * the participants first, so a reader knows who is talking; then the frames the
+ * conversation happens inside, the lifelines it runs along, and only then the
+ * messages themselves. Arrows revealed first would read as answers arriving
+ * before their questions.
+ */
+export function buildSequence(
+  layout: LaidOutSequence,
+  options: BuildOptions,
+): SceneElement[] {
+  const part = options.part ?? "all";
+  if (part === "frame") return [buildFrame(layout, options)];
+
+  const now = options.now ?? Date.now();
+  const { requestId, workerId, by, originX, originY } = options;
+  const frameId = frameIdFor(requestId, options.regionId ?? workerId);
+  const prefix = `${requestId}-${workerId}`;
+  const customData = { qqdraw: { agent: { requestId, workerId, by } } };
+
+  const elements: SceneElement[] = part === "all" ? [buildFrame(layout, options)] : [];
+  const bound = new Map<string, Bound[]>();
+  const bind = (targetId: string, entry: Bound): void => {
+    const list = bound.get(targetId) ?? [];
+    list.push(entry);
+    bound.set(targetId, list);
+  };
+
+  buildHeader(elements, layout, options, frameId, customData, now);
+
+  // Participants. An actor is a person; everyone else is a box.
+  for (const participant of layout.participants) {
+    const style = NODE_STYLES[participant.kind === "actor" ? "actor" : "service"];
+    const shapeId = `${prefix}-p-${participant.id}`;
+    const textId = `${prefix}-pt-${participant.id}`;
+
+    elements.push(
+      element({
+        id: shapeId,
+        type: style.shape,
+        x: originX + participant.x,
+        y: originY + participant.y,
+        width: participant.width,
+        height: participant.height,
+        strokeColor: NODE_STROKE,
+        strokeWidth: style.strokeWidth,
+        strokeStyle: style.dashed ? "dashed" : "solid",
+        backgroundColor: style.fill,
+        roundness: roundedOrNull(style),
+        frameId,
+        customData,
+        now,
+      }),
+    );
+
+    const innerWidth = Math.max(1, participant.width - 20);
+    const textHeight =
+      wrappedLines(participant.label, innerWidth) * NODE_FONT_SIZE * LINE_HEIGHT;
+
+    elements.push(
+      textElement(
+        {
+          id: textId,
+          x: originX + participant.x + 10,
+          y: originY + participant.y + (participant.height - textHeight) / 2,
+          width: innerWidth,
+          height: textHeight,
+          text: participant.label,
+          fontSize: NODE_FONT_SIZE,
+          align: "center",
+          containerId: shapeId,
+          strokeColor: NODE_STROKE,
+        },
+        frameId,
+        customData,
+        now,
+      ),
+    );
+    bind(shapeId, { id: textId, type: "text" });
+  }
+
+  // Fragments sit behind everything drawn inside them, so a border never crosses
+  // an arrow. The tab marks the operator and its first guard.
+  for (const [index, fragment] of layout.fragments.entries()) {
+    const base = `${prefix}-f-${index}`;
+    const tabWidth = Math.min(
+      fragment.width,
+      Math.max(
+        48,
+        Math.round(fragment.label.length * FRAGMENT_FONT_SIZE * 0.55) + 16,
+      ),
+    );
+    const tabHeight = 20;
+
+    elements.push(
+      element({
+        id: `${base}-box`,
+        type: "rectangle",
+        x: originX + fragment.x,
+        y: originY + fragment.y,
+        width: fragment.width,
+        height: fragment.height,
+        strokeColor: FRAGMENT_STROKE,
+        strokeWidth: 1,
+        frameId,
+        customData,
+        now,
+      }),
+      element({
+        id: `${base}-tab`,
+        type: "rectangle",
+        x: originX + fragment.x,
+        y: originY + fragment.y,
+        width: tabWidth,
+        height: tabHeight,
+        strokeColor: FRAGMENT_STROKE,
+        strokeWidth: 1,
+        frameId,
+        customData,
+        now,
+      }),
+    );
+
+    elements.push(
+      textElement(
+        {
+          id: `${base}-tab-label`,
+          x: originX + fragment.x + 7,
+          y:
+            originY +
+            fragment.y +
+            (tabHeight - FRAGMENT_FONT_SIZE * LINE_HEIGHT) / 2,
+          width: Math.max(1, tabWidth - 14),
+          height: FRAGMENT_FONT_SIZE * LINE_HEIGHT,
+          text: fragment.label,
+          fontSize: FRAGMENT_FONT_SIZE,
+          align: "left",
+          containerId: `${base}-tab`,
+          strokeColor: FRAGMENT_STROKE,
+        },
+        frameId,
+        customData,
+        now,
+      ),
+    );
+    bind(`${base}-tab`, { id: `${base}-tab-label`, type: "text" });
+
+    for (const [at, divider] of fragment.dividers.entries()) {
+      const lineId = `${base}-d-${at}`;
+      elements.push({
+        ...element({
+          id: lineId,
+          type: "line",
+          x: originX + fragment.x,
+          y: originY + divider.y,
+          width: fragment.width,
+          height: 0,
+          strokeColor: FRAGMENT_STROKE,
+          strokeWidth: 1,
+          strokeStyle: "dashed",
+          frameId,
+          customData,
+          now,
+        }),
+        points: [
+          [0, 0],
+          [fragment.width, 0],
+        ],
+        lastCommittedPoint: null,
+        startBinding: null,
+        endBinding: null,
+      });
+
+      if (divider.label) {
+        elements.push(
+          textElement(
+            {
+              id: `${lineId}-label`,
+              x: originX + fragment.x + 8,
+              y: originY + divider.y + 4,
+              width: Math.max(40, fragment.width - 16),
+              height: EDGE_FONT_SIZE * LINE_HEIGHT,
+              text: divider.label,
+              fontSize: EDGE_FONT_SIZE,
+              align: "left",
+              containerId: null,
+              strokeColor: FRAGMENT_STROKE,
+            },
+            frameId,
+            customData,
+            now,
+          ),
+        );
+      }
+    }
+  }
+
+  // Lifelines after the fragments, so a border cannot cut through a guide.
+  for (const [index, lifeline] of layout.lifelines.entries()) {
+    elements.push({
+      ...element({
+        id: `${prefix}-l-${index}`,
+        type: "line",
+        x: originX + lifeline.x,
+        y: originY + lifeline.y,
+        width: 0,
+        height: lifeline.height,
+        strokeColor: LIFELINE_STROKE,
+        strokeWidth: 1,
+        strokeStyle: "dashed",
+        frameId,
+        customData,
+        now,
+      }),
+      points: [
+        [0, 0],
+        [0, lifeline.height],
+      ],
+      lastCommittedPoint: null,
+      startBinding: null,
+      endBinding: null,
+    });
+  }
+
+  // Notes keep their own row, so they never sit on a message.
+  for (const [index, note] of layout.notes.entries()) {
+    const noteId = `${prefix}-note-${index}`;
+    elements.push(
+      element({
+        id: noteId,
+        type: "rectangle",
+        x: originX + note.x,
+        y: originY + note.y,
+        width: note.width,
+        height: note.height,
+        strokeColor: NODE_STROKE,
+        strokeWidth: NODE_STYLES.note.strokeWidth,
+        strokeStyle: "dashed",
+        backgroundColor: NODE_STYLES.note.fill,
+        frameId,
+        customData,
+        now,
+      }),
+    );
+    elements.push(
+      textElement(
+        {
+          id: `${noteId}-label`,
+          x: originX + note.x + 12,
+          y: originY + note.y + 12,
+          width: Math.max(1, note.width - 24),
+          height: note.lines * EDGE_FONT_SIZE * LINE_HEIGHT,
+          text: note.label,
+          fontSize: EDGE_FONT_SIZE,
+          align: "center",
+          containerId: noteId,
+          strokeColor: NODE_STROKE,
+        },
+        frameId,
+        customData,
+        now,
+      ),
+    );
+    bind(noteId, { id: `${noteId}-label`, type: "text" });
+  }
+
+  // Activation bars: a period of work, filled so an arrow crossing one reads.
+  for (const [index, bar] of layout.bars.entries()) {
+    elements.push(
+      element({
+        id: `${prefix}-bar-${index}`,
+        type: "rectangle",
+        x: originX + bar.x,
+        y: originY + bar.y,
+        width: bar.width,
+        height: bar.height,
+        strokeColor: NODE_STROKE,
+        strokeWidth: 1,
+        backgroundColor: BAR_FILL,
+        frameId,
+        customData,
+        now,
+      }),
+    );
+  }
+
+  // Messages last, on top of the lifelines and bars they run between. A message
+  // to itself loops out and back rather than becoming a zero-length arrow.
+  for (const [index, message] of layout.messages.entries()) {
+    const arrowId = `${prefix}-m-${index}`;
+    const self = message.x1 === message.x2;
+    const dx = message.x2 - message.x1;
+    const points: [number, number][] = self
+      ? [
+          [0, 0],
+          [46, 0],
+          [46, 22],
+          [0, 22],
+        ]
+      : [
+          [0, 0],
+          [dx, 0],
+        ];
+
+    elements.push({
+      ...element({
+        id: arrowId,
+        type: "arrow",
+        x: originX + (self ? message.x1 : Math.min(message.x1, message.x2)),
+        y: originY + message.y,
+        width: self ? 46 : Math.abs(dx),
+        height: self ? 22 : 0,
+        strokeColor: EDGE_STROKE,
+        strokeStyle: message.dashed ? "dashed" : "solid",
+        frameId,
+        customData,
+        now,
+      }),
+      points,
+      lastCommittedPoint: null,
+      // No bindings: a message belongs to a row of time, not to the boxes at
+      // either end, and binding it would let a drag bend the sequence.
+      startBinding: null,
+      endBinding: null,
+      startArrowhead: null,
+      endArrowhead: "arrow",
+      elbowed: false,
+    });
+
+    const label =
+      message.number !== undefined
+        ? `${message.number}.${message.label ? ` ${message.label}` : ""}`
+        : message.label;
+    if (!label) continue;
+
+    const width = Math.max(40, Math.round(label.length * EDGE_FONT_SIZE * 0.55));
+    elements.push(
+      textElement(
+        {
+          id: `${arrowId}-label`,
+          x:
+            originX +
+            (self
+              ? message.x1 + 54
+              : (message.x1 + message.x2) / 2 - width / 2),
+          y: originY + message.y - EDGE_FONT_SIZE - 8,
+          width,
+          height: EDGE_FONT_SIZE * LINE_HEIGHT,
+          text: label,
+          fontSize: EDGE_FONT_SIZE,
+          align: self ? "left" : "center",
+          containerId: null,
+          strokeColor: EDGE_STROKE,
+        },
+        frameId,
+        customData,
+        now,
+      ),
+    );
+  }
+
+  assignIndices(
+    elements,
+    part === "all" ? 1 : 0,
+    frameIndexFor(requestId, options.regionId ?? workerId),
+  );
+
+  for (const drawn of elements) {
+    const list = bound.get(drawn.id);
+    if (list) drawn.boundElements = list;
+  }
+
+  return elements;
+}
+
+/** A laid-out artifact of either kind: what a worker frames, then fills. */
+export type ArtifactLayout =
+  | { kind: "diagram"; layout: LaidOutPlan }
+  | { kind: "sequence"; layout: LaidOutSequence };
+
+/**
+ * The one place a region's kind becomes a builder.
+ *
+ * The supervisor reserves a frame before anything knows what fills it, so both
+ * kinds answer the same three-part contract — frame alone, contents alone, or
+ * both. Dispatching here is what keeps `run.ts` from asking a region what kind
+ * of thing it is holding.
+ */
+export function buildArtifact(
+  artifact: ArtifactLayout,
+  options: BuildOptions,
+): SceneElement[] {
+  return artifact.kind === "sequence"
+    ? buildSequence(artifact.layout, options)
+    : buildDiagram(artifact.layout, options);
 }

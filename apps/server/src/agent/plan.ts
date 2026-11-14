@@ -27,13 +27,40 @@ export const PLAN_NODE_KINDS = [
   "decision",
   "actor",
   "note",
+  "entity",
+  "state",
+  "start",
+  "end",
 ] as const;
 
 export type PlanNodeKind = (typeof PLAN_NODE_KINDS)[number];
 
+/**
+ * Kinds drawn as a mark rather than as a labelled box.
+ *
+ * A start or an end is a dot: it carries no words, and sizing it like a box
+ * would leave two empty cards floating in the diagram. Naming the kinds here
+ * keeps that fact in one place — the layout sizes them, the builder skips their
+ * label, and neither has to ask what a marker is.
+ */
+export const PLAN_MARKER_KINDS = ["start", "end"] as const;
+
+export type PlanMarkerKind = (typeof PLAN_MARKER_KINDS)[number];
+
+export function isMarkerKind(kind: PlanNodeKind): kind is PlanMarkerKind {
+  return (PLAN_MARKER_KINDS as readonly string[]).includes(kind);
+}
+
 export type PlanNode = {
   /** Local to this plan; used to resolve edges, never shown. */
   id: string;
+  /**
+   * What a reader sees. Empty for a marker, which is a dot rather than a box.
+   *
+   * May contain newlines: an entity lists its attributes, one per line, and the
+   * box is measured by its longest line and its line count rather than by its
+   * character count.
+   */
   label: string;
   kind: PlanNodeKind;
 };
@@ -42,6 +69,17 @@ export type PlanEdge = {
   from: string;
   to: string;
   label?: string;
+  /** A dotted relationship (`-.->`, or an ER `..`), drawn dashed rather than solid. */
+  dashed?: boolean;
+  /**
+   * How many of each end a relationship carries, as a short phrase: "1", "0..*".
+   *
+   * Cardinality is meaning, not geometry — what a reader needs is "one order has
+   * many lines", not where the asterisk sits — so it travels with the edge and
+   * the builder decides where to put it.
+   */
+  fromCardinality?: string;
+  toCardinality?: string;
 };
 
 export type DiagramPlan = {
