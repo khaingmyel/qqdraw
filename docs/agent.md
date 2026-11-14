@@ -45,6 +45,14 @@ changes. The flowchart and the sequence have separate IRs and separate layouts,
 because a graph has no way to say "after"; the other two need only a reader,
 because an ERD and a state machine are graphs already.
 
+Not every request is a picture. "Solve 2x + 3 = 11", "derive the range of a
+projectile", "integrate x cos x" are a **calculation**: a few lines of working,
+set as real maths. It lives in the same mode and the same pipeline as a diagram,
+because it answers the same kind of question — show me the thing itself, laid
+out — but its material is different: the lines are typeset rather than drawn, so
+the board receives an image. [What a calculation may say](#what-a-calculation-may-say)
+has the detail.
+
 The answer is written in Mermaid, because that is the diagram language a model is
 fluent in: `A -->|label| B` is a shape it has seen a million times, and the plan
 JSON is not. The text is never _rendered_ by Mermaid — its parser needs a DOM and
@@ -251,9 +259,77 @@ is exactly what it draws.
 they are in a flowchart: they change how Mermaid would draw a thing, not what it
 says.
 
+### What a calculation may say
+
+A region may hold a worked calculation instead of Mermaid. The title is the
+region's, as for every other kind; the working goes in `math`:
+
+```json
+{
+  "role": "solution",
+  "title": "Solving 2x + 3 = 11",
+  "math": {
+    "steps": [
+      { "tex": "2x + 3 = 11", "note": "the equation" },
+      { "tex": "2x = 8", "note": "subtract 3 from both sides" },
+      { "tex": "x = 4", "note": "divide both sides by 2" }
+    ]
+  }
+}
+```
+
+The canvas has no maths of its own. An Excalidraw text element is a font and a
+string, and there is no way to say "this is a fraction" in one; `$…$` on a board
+is four characters, not a formula. So the server sets the answer itself — TeX in,
+SVG out — and the board receives an image. `image` was already a shape the agent
+could draw; a calculation is the first artifact whose pixels are not element data.
+
+`apps/server/src/agent/math.ts` does the setting, with `mathjax-full`. Its TeX→SVG
+path in Node needs no DOM and no fonts on disk, which is what lets a calculation
+stay in the same synchronous `layout → build` pipeline a diagram uses — and what
+lets every line be checked before the first cursor is seated.
+
+A step is one line of working and, optionally, why it follows from the one above:
+
+| Field  | Meaning                                                              |
+| ------ | -------------------------------------------------------------------- |
+| `tex`  | the line, in TeX, with no `$…$` or `\[…\]` around it                 |
+| `note` | the reason in a few words, at most 72 characters, set above the line |
+
+The last step is the answer. A `note` on every line is noise; one where the step
+is not obvious is what a teacher would write.
+
+The TeX available is what a person expects — fractions, roots, sums, integrals,
+matrices, cases — plus `\dv`, `\pdv`, `\bra` and `\ket` from the `physics`
+package. Two things are not: `require`, because an answer should not load code,
+and `color`/`\textcolor`, because the palette is code's to choose everywhere
+else on the board. An unknown command is refused by name with the step it failed
+at, rather than drawn as the red glyph MathJax uses to mark one.
+
+The limits are twelve lines of at most 240 characters, because a derivation on a
+board is a handful of lines that each do one thing, not a page of algebra. Every
+line is set before the first cursor is seated, so a broken environment is a
+repair turn rather than a red smear.
+
+Each line lands as one action: its caption and its equation together, with the
+cursor resting on the equation rather than the caption. The bytes go to the room
+before the element that points at them — an image element with no file behind it
+is a box with nothing in it — and each SVG is self-contained, so a browser needs
+no font and no network to paint it. The `viewBox` gives the size the layout uses,
+the glyphs are paths inside the file, and the ink colour is written in rather
+than inherited, because `currentColor` in a standalone image resolves to nothing
+predictable.
+
+The maths is centred and the captions are left-aligned, which is how a worked
+example is set on a page: the reasoning reads as a column, and the lines it
+produces sit in the middle where the eye goes.
+
 ### Which kind a request gets
 
-Four diagrams, one decision, made before the planner is asked.
+Four diagrams, one decision, made before the planner is asked. A calculation is
+not one of the four: there is no dialect to pick between, so a working is left to
+the planner, which answers it in `math` when the request is an equation rather
+than a system.
 
 `apps/server/src/agent/dialect.ts` asks Jev one Choice — which of the dialects
 the request describes — plus a companion Noul, "does this describe a system, a
@@ -480,28 +556,30 @@ exists is not.
    reservation: it tells you where the agents are about to work before anything
    lands there.
 4. **Draw.** Workers start in a staggered wave, one per region, each sliding its
-   cursor in from the supervisor and filling its own frame. No worker ever
-   touches another region, so nothing has to be locked and a failure costs one
-   region rather than the whole turn.
+   cursor in from the supervisor and filling its own frame one action at a time.
+   No worker ever touches another region, so nothing has to be locked and a
+   failure costs one region rather than the whole turn.
 
-A diagram that could not be drawn leaves nothing behind: the failed region's
-frame is removed. Whatever was already drawn stays, so stopping early leaves you
-something to keep editing rather than an empty board.
+A region that fails before it draws anything leaves nothing behind: its frame is
+removed. Once something has landed the frame stays, because a half-drawn region
+with a frame is work you can keep editing, and work without one is a pile of
+shapes loose on the board.
 
-The room sends a worker's region as one batch, because authorising a whole region
-in one go is what keeps writes from colliding. The browser then hands that batch
-to the canvas a little at a time — frame, node, its label, edge, its label — so a
-region reads as being drawn rather than pasted. Only agent batches are paced: a
-person's own edit arrives as the small change they just made, and delaying it
-would be a lie about their own canvas. The server says which is which, because
-the id alone cannot: a guest chooses their own id.
+The room is sent one batch per action — a box with its label, an arrow with its
+label and cardinalities, the region's heading — each written only after the
+cursor has arrived. The browser hands each batch to the canvas a little at a
+time, one element per 45 ms slice, so a box never appears after the text bound
+inside it. Only agent batches are paced: a person's own edit arrives as the small
+change they just made, and delaying it would be a lie about their own canvas. The
+server says which is which, because the id alone cannot: a guest chooses their
+own id.
 
 Both sides pace from one number. The browser spreads a batch so it finishes
-appearing inside `AGENT_REVEAL_MS`, and the orchestrator rests at least that long
-at a stop before moving its cursor on. Those were two independent settings once —
-the drawing took 540 ms to paint while the cursor rested 100 ms — and the result
-was a cursor that finished a row and moved on while the row was still appearing,
-which reads as the cursor being faster than the drawing.
+appearing inside `AGENT_REVEAL_MS`, and the orchestrator rests at least one reveal
+tick at a stop before moving its cursor on. Those were two independent settings
+once — the drawing took 540 ms to paint while the cursor rested 100 ms — and the
+result was a cursor that finished a row and moved on while the row was still
+appearing, which reads as the cursor being faster than the drawing.
 
 Every element the builder emits carries its own fractional index, numbered in
 draw order and anchored to a per-region key. That is not a detail: an element
@@ -534,8 +612,8 @@ was still painting.
   every region's frame in one batch and never travels: the frames are the
   reservation, not the drawing.
 - **Workers** sit one per region and are seated at the supervisor's own
-  coordinates — they literally emerge from it — then travel to their region's
-  centre. They start `staggerMs` apart (450 ms), which is what makes a wave read as
+  coordinates — they literally emerge from it — then travel to their region's first
+  action. They start `staggerMs` apart (450 ms), which is what makes a wave read as
   a wave rather than four cursors appearing at once.
 - **A sketch** is one worker labelled `drawing`, travelling to each action in turn.
   **An edit** is one labelled `editing` with no supervisor, because it reserves no
@@ -553,8 +631,18 @@ most for the supervisor, whose only other signal is the frames it drops.
 ### A cursor's journey
 
 `travel()` walks a straight line and emits a waypoint every `cursorStepMs` (40 ms,
-so 25 a second) at `cursorSpeed` (650 units/s): about 26 units a hop, and never
-more than 120 hops — under five seconds even across a board nobody has panned to.
+so 25 a second), covering `speed × cursorStepMs` each time: 26 units a hop at the
+hand pace of 650 units/s, and never more than 120 hops.
+
+A diagram's cursor travels faster than a sketch's, because a diagram has a stop
+for every box and every arrow rather than a handful of actions: `DIAGRAM_PACE`
+multiplies the speed by 2.5, and `MAX_CURSOR_SPEED` (2 600 units/s) is the point
+past which a hop stops reading as a move. Both are still speeds, so cadence is
+untouched: a faster cursor takes longer hops, never rarer ones.
+
+A sketch keeps the hand pace until its own wave would not fit the ceiling below,
+and only then moves faster. That matters most for a table: its rows are long hops
+across the view, and at 650 units/s the travel alone is most of five seconds.
 
 Cadence and speed are separate settings on purpose. `AGENT_DELAY_SCALE` divides the
 speed, so a slower turn takes smaller hops at the same rate — never the same hops
@@ -596,28 +684,71 @@ is only that it sends positions and never animation, so its cursor is as smooth 
 
 ### How long a cursor stays
 
-A region is authorised as one batch and spread by the browser in 45 ms slices,
-sized `ceil(backlog / 4)` so any region finishes appearing inside one 200 ms window
-(see [What happens in one turn](#what-happens-in-one-turn)). The rest is therefore
-what has to outlast the spreading:
+A batch is spread by the browser in 45 ms slices, sized `ceil(backlog / 4)` so it
+finishes appearing inside one 200 ms window (see
+[What happens in one turn](#what-happens-in-one-turn)). The rest is therefore what
+has to outlast the spreading — but only far enough that the thing being drawn has
+started to appear:
 
 | Mode    | Rest between stops                                          | Batch                 |
 | ------- | ----------------------------------------------------------- | --------------------- |
-| diagram | `settleMs` (850 ms)                                         | the whole region      |
+| diagram | `clamp(revealDurationMs(n), 90, 120)`                       | one action            |
 | sketch  | `max(revealDurationMs(n), min(settleMs / 2, 2000 / total))` | one action's elements |
 | edit    | `max(90, settleMs / 2)`                                     | one target's change   |
+
+Those are what each wave asks for, not what it always gets: every rest is
+shortened together when the wave would otherwise run past the ceiling below, and
+never below one reveal tick.
 
 A sketch rests longer on a heavy action — a grid row is many elements — and is
 never spread so thin that the cursor looks stuck. An edit is quicker throughout: it
 changes something that already exists, and a hand reaching for a box does not linger
 over it.
 
+A diagram rests about two reveal ticks at each action, because it has forty of
+them and a resting cursor is not drawing. When even that does not fit the ceiling
+below, the rests are the first thing to go after the pace, and never below one
+tick — under that the browser has not handed over the first element of a batch
+before the cursor leaves.
+
+### The five-second ceiling
+
+A person watching an agent draw is deciding, the whole time, whether it understood
+them — and that decision does not survive a long wait. So no wave is paced by a
+fixed speed; each is paced against `DRAW_BUDGET_MS` (5 000 ms), which covers its
+stagger, every hop, every rest, and the `settleMs` park before the cursor leaves.
+That is true of a region, a sketch, a table and an edit alike: a table is fourteen
+long hops across the view, and an edit turn may change thirty things.
+
+The concessions are made in order of what they cost the viewer:
+
+1. **Walk less.** Arrows are drawn nearest-first once every box is down. Plan order
+   crosses a grid of tables and back for each relationship, and on a hospital
+   schema that was a third of the wave's whole distance. Boxes keep their reading
+   order, because that order is the story. This is a diagram's own concession; the
+   other three are shared by every wave.
+2. **Move faster.** `paceWave` raises the speed until the wave fits, up to
+   `MAX_CURSOR_SPEED`. A longer hop still shows where the cursor went.
+3. **Rest less.** Only at the ceiling does it shorten the stops, together rather
+   than some and not others, down to one reveal tick.
+4. **Take actions together.** If even the floor of one hop and one tick per stop is
+   over budget, neighbouring actions are paired until it fits (`mergeStops` for a
+   diagram, `pairUp` for a sketch or an edit). A block of forty boxes cannot be
+   walked box by box in five seconds however fast the cursor goes, and a coarser
+   drawing is more honest than a cursor nobody can follow.
+
+`PACING_MARGIN_MS` (400) is held back from the budget because timers are not exact:
+a `setTimeout(40)` costs about 41 ms, and the reveal work between waypoints costs a
+little more again. A wave paced to the exact millisecond lands around 2% over,
+which on a seventy-element region measured 165 ms — so the margin sits well above
+that. The ceiling is a promise, not an average.
+
 ### What a flowchart contributes
 
-In diagram mode a cursor does not choose where to go from the drawing: it goes to
-its region's centre and the region fills under it. So the order of the reveal is
-the builder's, taken from `layoutPlan`'s rank order — top rank first, then left to
-right, so a reveal reads downwards.
+A flowchart decides where the cursor goes next. The worker visits each box in
+`layoutPlan`'s rank order — top rank first, then left to right, so the drawing
+reads downwards — and then each arrow, taking the nearest one next because a
+connection is not part of the story the way a box is.
 
 A Mermaid flowchart contributes its own node order to that, and one more thing that
 is easy to miss: its back-edges are ignored when ranking. A cycle such as
@@ -630,24 +761,25 @@ makes the two paths look the same to a viewer.
 
 ### What a sequence diagram contributes
 
-Nothing, to the cursor: a sequence artifact is presented exactly like a flowchart
-region. The compiler runs before the first seat, the worker travels to the
-region's centre, and the artifact fills under it in emission order — heading,
-participants, fragments, lifelines, bars, then messages. That order is the only
-thing the sequence adds to a reveal, and it is there so a conversation reads as
-being laid out rather than as arrows landing in an empty frame.
+A sequence is the one artifact that still arrives whole, and the diagram's rule is
+why: a sequence is read as one timeline, so its rows are laid out together rather
+than under a cursor walking a lifeline for its own sake. The compiler runs before
+the first seat, the worker travels to the region's centre, and the artifact fills
+under it in emission order — heading, participants, fragments, lifelines, bars,
+then messages. That order is what makes a conversation read as being laid out
+rather than as arrows landing in an empty frame.
 
 ### Present, or trace
 
-A diagram presents a region; a sketch draws. That is deliberate — walking a
-forty-node region node by node would spend a minute of cursor travel saying what is
-already visible — and it is why a diagram reads as a colleague laying out work while
-a sketch reads as someone drawing.
+A flowchart is traced, a sequence presented. The flowchart's cursor walks its
+stops in reading order, which is what makes it read as a colleague laying out
+work; a sequence is read as one timeline, so it arrives whole under a cursor that
+is not walking a lifeline for its own sake. Both are bounded by the same
+five-second ceiling, which is what keeps a large region a walk rather than a
+wait.
 
-Turning a diagram into a node-by-node trace is a change to `drawRegion` alone:
-build per node and edge (`build.ts` already separates a frame from its contents) and
-`travel` between them, with `drawSketch` as the template. Nothing upstream would
-change, because the plan is complete before anything moves.
+The trace is a property of `drawRegion` alone, and `travel` is the template: the
+plan is complete before anything moves, so pacing never changes what is drawn.
 
 ## Where a turn lands
 
@@ -670,7 +802,8 @@ scroll the new plan aside afterwards.
 ## What the model is and is not asked
 
 The planner is asked for meaning only. In diagram mode that means what the boxes
-are and how they connect, written as a Mermaid flowchart; in sketch mode it means
+are and how they connect, written as Mermaid — or, when the request is a working
+rather than a picture, the lines of TeX themselves; in sketch mode it means
 what to draw and roughly where, in words; in edit mode it means which handle to
 change and in what way. It never sees or produces a coordinate, a size in pixels,
 a colour value or a z-order. Geometry is computed in code, which
@@ -787,3 +920,19 @@ worker's batch — and why running it twice is a no-op.
 Restart the API before applying one. A live room holds its own copy of the scene
 and would flush over the repair on its next write; rooms are rebuilt from
 Postgres on the next join, so an idle or restarted server is the safe moment.
+
+`repair:svg` repairs a picture the browser refuses to parse. An SVG shown through
+an `<img>` is parsed as XML, so a namespace prefix used without a declaration is
+a parse error — Excalidraw logs "Invalid SVG" and paints an empty box. Equation
+files written by one build used `xlink:href` without carrying `xmlns:xlink` over
+from MathJax's own root tag, so every one of them was unreadable:
+
+```sh
+bun run --cwd apps/server repair:svg
+bun run --cwd apps/server repair:svg --apply
+```
+
+It adds the missing declaration and stores the corrected bytes as a new blob, so
+the old bytes become orphans for `repair:files` to collect. Element ids, file ids
+and versions are untouched, because the picture is the same picture. Restart the
+server afterwards: a room that is already open keeps the files it loaded.

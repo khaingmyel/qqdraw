@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { readAgentProvenance, type SceneElement } from "@qqdraw/shared";
-import { buildDiagram, frameIndexFor, type BuildOptions } from "./build";
+import {
+  artifactFiles,
+  artifactStops,
+  buildDiagram,
+  buildMath,
+  frameIndexFor,
+  mathFiles,
+  type BuildOptions,
+} from "./build";
+import { compileEr } from "./er";
+import { layoutMath, parseMath } from "./math";
 import { layoutPlan } from "./layout";
 import { parsePlan } from "./plan";
 
@@ -288,5 +298,266 @@ describe("buildDiagram", () => {
     expect(one.slice(1).map((element) => element.id)).not.toEqual(
       two.slice(1).map((element) => element.id),
     );
+  });
+});
+
+describe("artifactStops", () => {
+  /**
+   * A block with one labelled relationship and one bare one.
+   *
+   * A structured plan carries meaning only — no cardinality — so the interesting
+   * cardinality case is covered from a compiled ER diagram below.
+   */
+  function stops(overrides: Partial<BuildOptions> = {}) {
+    const parsed = parsePlan({
+      title: "Checkout",
+      nodes: [
+        { id: "web", label: "Storefront" },
+        { id: "api", label: "Checkout API" },
+        { id: "orders", label: "Orders", kind: "store" },
+      ],
+      edges: [
+        { from: "web", to: "api", label: "POST" },
+        { from: "api", to: "orders" },
+      ],
+    });
+
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const layout = layoutPlan(parsed.plan);
+
+    return {
+      layout,
+      stops: artifactStops(
+        { kind: "diagram", layout },
+        { ...OPTIONS, part: "contents", ...overrides },
+      ),
+    };
+  }
+
+  test("leads with the heading, which completes no drawable", () => {
+    const { stops: all } = stops();
+
+    expect(all[0]!.elements.map((element) => element.id)).toEqual([
+      "req-1-checkout-h-rule",
+      "req-1-checkout-h-title",
+    ]);
+    // A title is not a box or an arrow, so the progress bar waits for one.
+    expect(all[0]!.drawables).toBe(0);
+  });
+
+  test("hands the block over in the order it is drawn, and loses nothing", () => {
+    const { stops: all } = stops();
+    const drawn = build({ part: "contents" }).map((element) => element.id);
+
+    expect(
+      all.flatMap((stop) => stop.elements.map((element) => element.id)),
+    ).toEqual(drawn);
+  });
+
+  test("draws a box and its label as one action", () => {
+    const { stops: all } = stops();
+    const box = all.find((stop) =>
+      stop.elements.some((element) => element.id === "req-1-checkout-n-web"),
+    );
+
+    expect(box!.elements.map((element) => element.id)).toEqual([
+      "req-1-checkout-n-web",
+      "req-1-checkout-t-web",
+    ]);
+    expect(box!.drawables).toBe(1);
+  });
+
+  test("draws an arrow with its label and both ends as one action", () => {
+    // Cardinality is meaning the plan carries and the builder emits as separate
+    // text, so it is the interesting case: four elements, one action.
+    const parsed = compileEr("erDiagram\n  CUSTOMER ||--o{ ORDER : places", {
+      title: "Shop",
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const all = artifactStops(
+      { kind: "diagram", layout: layoutPlan(parsed.plan) },
+      { ...OPTIONS, part: "contents" },
+    );
+
+    const arrowId = "req-1-checkout-e-CUSTOMER-ORDER";
+    const arrow = all.find((stop) =>
+      stop.elements.some((element) => element.id === arrowId),
+    );
+
+    expect(arrow!.elements.map((element) => element.id)).toEqual([
+      arrowId,
+      `${arrowId}-label`,
+      `${arrowId}-from`,
+      `${arrowId}-to`,
+    ]);
+    expect(arrow!.drawables).toBe(1);
+  });
+
+  test("rests the cursor on the box it is drawing", () => {
+    const { layout, stops: all } = stops();
+    const web = layout.nodes.find((node) => node.id === "web")!;
+    const box = all.find((stop) =>
+      stop.elements.some((element) => element.id === "req-1-checkout-n-web"),
+    );
+
+    // Scene coordinates, because the element is already built there: the cursor
+    // and the box it is drawing must agree without the caller adding an origin.
+    expect(box!.at).toEqual({
+      x: OPTIONS.originX + web.x + web.width / 2,
+      y: OPTIONS.originY + web.y + web.height / 2,
+    });
+  });
+
+  test("rests the cursor on the line it is drawing, not on its bounding box", () => {
+    const { layout, stops: all } = stops();
+    const edge = layout.edges.find(
+      (entry) => entry.from === "web" && entry.to === "api",
+    )!;
+    const arrow = all.find((stop) =>
+      stop.elements.some((element) => element.id === "req-1-checkout-e-web-api"),
+    );
+
+    // The anchor is a point on the route — a segment's midpoint — rather than the
+    // middle of the arrow's bounding box, so even an elbow puts the arrow under
+    // the cursor. Element bounds only approximate a path; this is the path.
+    const local = {
+      x: arrow!.at.x - OPTIONS.originX,
+      y: arrow!.at.y - OPTIONS.originY,
+    };
+    const midpoints = edge.points.slice(0, -1).map((point, index) => {
+      const next = edge.points[index + 1]!;
+      return { x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 };
+    });
+
+    expect(midpoints).toContainEqual(local);
+  });
+
+  test("counts progress in boxes and arrows, so a block adds up to its plan", () => {
+    const { layout, stops: all } = stops();
+
+    expect(all.reduce((total, stop) => total + stop.drawables, 0)).toBe(
+      layout.nodes.length + layout.edges.length,
+    );
+  });
+});
+
+describe("buildMath", () => {
+  const PLAN = {
+    title: "Solving 2x + 3 = 11",
+    steps: [
+      { tex: "2x + 3 = 11", note: "the equation" },
+      { tex: "2x = 8", note: "subtract 3 from both sides" },
+      { tex: "x = 4" },
+    ],
+  };
+
+  function laid() {
+    const parsed = parseMath(PLAN);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return layoutMath(parsed.plan);
+  }
+
+  function contents(overrides: Partial<BuildOptions> = {}): SceneElement[] {
+    return buildMath(laid(), { ...OPTIONS, part: "contents", ...overrides });
+  }
+
+  test("sets one heading, then a caption and a picture for every line", () => {
+    const elements = contents();
+
+    // The heading is a rule and a title; the third line has no caption.
+    expect(byType(elements, "text")).toHaveLength(3);
+    expect(byType(elements, "image")).toHaveLength(3);
+    expect(elements.find((element) => element.id === "req-1-checkout-h-rule")?.type).toBe(
+      "rectangle",
+    );
+  });
+
+  test("points each picture at the file that holds its bytes", () => {
+    const elements = contents();
+    const files = mathFiles(laid(), { ...OPTIONS, part: "contents" });
+    const images = byType(elements, "image");
+
+    expect(images.map((image) => image.fileId)).toEqual(
+      files.map((file) => file.id),
+    );
+    // Saved, not pending: a placeholder box is what an upload in flight shows.
+    expect(images.every((image) => image.status === "saved")).toBe(true);
+  });
+
+  test("gives every picture a positive size, because a zero box draws nothing", () => {
+    for (const image of byType(contents(), "image")) {
+      expect(Number(image.width)).toBeGreaterThan(0);
+      expect(Number(image.height)).toBeGreaterThan(0);
+    }
+  });
+
+  test("reserves the frame before anybody works in it", () => {
+    const elements = buildMath(laid(), { ...OPTIONS, part: "frame" });
+
+    expect(elements).toHaveLength(1);
+    expect(elements[0]!.type).toBe("frame");
+    expect(elements[0]!.name).toBe("Solving 2x + 3 = 11");
+  });
+
+  test("does not redraw the frame when filling it", () => {
+    expect(byType(contents(), "frame")).toHaveLength(0);
+  });
+
+  test("puts every line inside the frame and under one heading", () => {
+    const frame = buildMath(laid(), { ...OPTIONS, part: "all" })[0]!;
+    for (const element of buildMath(laid(), OPTIONS).slice(1)) {
+      expect(element.frameId).toBe(frame.id);
+    }
+  });
+
+  test("hands over one file per line, as an SVG", () => {
+    const files = mathFiles(laid(), { ...OPTIONS, part: "contents" });
+
+    expect(files).toHaveLength(3);
+    expect(files.every((file) => file.mimeType === "image/svg+xml")).toBe(true);
+    expect(
+      files.every((file) => file.dataURL.startsWith("data:image/svg+xml;base64,")),
+    ).toBe(true);
+  });
+
+  test("carries no files for a diagram, which is shapes rather than pictures", () => {
+    expect(artifactFiles({ kind: "diagram", layout: sampleLayout() }, OPTIONS)).toEqual(
+      [],
+    );
+  });
+
+  test("draws a line of working as one action, caption included", () => {
+    const layout = laid();
+    const stops = artifactStops(
+      { kind: "math", layout },
+      { ...OPTIONS, part: "contents" },
+    );
+
+    // A heading, then one stop per line of working.
+    expect(stops).toHaveLength(4);
+    expect(stops[0]!.kind).toBe("heading");
+
+    for (const [index, stop] of stops.slice(1).entries()) {
+      expect(stop.kind).toBe("line");
+      // The first two lines have a caption; the last does not.
+      expect(stop.elements).toHaveLength(index < 2 ? 2 : 1);
+      expect(stop.drawables).toBe(1);
+    }
+  });
+
+  test("rests the cursor on the line it is setting, not on the caption", () => {
+    const layout = laid();
+    const stops = artifactStops(
+      { kind: "math", layout },
+      { ...OPTIONS, part: "contents" },
+    );
+    const line = layout.steps[0]!;
+
+    expect(stops[1]!.at).toEqual({
+      x: OPTIONS.originX + line.x + line.width / 2,
+      y: OPTIONS.originY + line.y + line.height / 2,
+    });
   });
 });

@@ -3,16 +3,21 @@ import {
   readAgentProvenance,
   type AgentTurn,
   type SceneElement,
+  type SceneFile,
   type ServerMessage,
 } from "@qqdraw/shared";
 import { stubPartition } from "./partition";
 import {
   askOrigin,
+  DRAW_BUDGET_MS,
   LocalOrchestrator,
+  paceWave,
   roomBoard,
+  routeArrows,
   type AgentBoard,
   type Point,
 } from "./run";
+import type { ArtifactStop } from "./build";
 import { Room } from "../realtime/rooms";
 
 /**
@@ -34,6 +39,7 @@ type Recording = {
   board: AgentBoard;
   turns: AgentTurn[];
   batches: { from: string; elements: SceneElement[] }[];
+  uploads: { from: string; files: SceneFile[] }[];
   seats: string[];
   unseats: string[];
   moves: Map<string, number>;
@@ -42,6 +48,7 @@ type Recording = {
 function recordingBoard(): Recording {
   const turns: AgentTurn[] = [];
   const batches: { from: string; elements: SceneElement[] }[] = [];
+  const uploads: { from: string; files: SceneFile[] }[] = [];
   const seats: string[] = [];
   const unseats: string[] = [];
   const moves = new Map<string, number>();
@@ -59,6 +66,9 @@ function recordingBoard(): Recording {
     add(elements, from) {
       batches.push({ from, elements });
     },
+    addFiles(files, from) {
+      uploads.push({ from, files });
+    },
     publish(turn) {
       turns.push({
         ...turn,
@@ -70,7 +80,7 @@ function recordingBoard(): Recording {
     },
   };
 
-  return { board, turns, batches, seats, unseats, moves };
+  return { board, turns, batches, uploads, seats, unseats, moves };
 }
 
 function orchestrator() {
@@ -145,10 +155,118 @@ describe("LocalOrchestrator", () => {
       true,
     );
 
+    // The flowchart is drawn a stop at a time; the sequence lands whole, because
+    // its rows are read as one timeline.
+    expect(
+      recorded.batches.filter((batch) => batch.from === "agent:req-2:flow").length,
+    ).toBeGreaterThan(1);
+    expect(
+      recorded.batches.filter(
+        (batch) => batch.from === "agent:req-2:handshake",
+      ),
+    ).toHaveLength(1);
+
     const frames = drawn.filter((element) => element.type === "frame");
     expect(frames).toHaveLength(2);
     // Packed beside each other rather than reserved in the same place.
     expect(frames[0]!.x).not.toBe(frames[1]!.x);
+  });
+
+  test("draws a calculation a line at a time, under one worker", async () => {
+    const recorded = recordingBoard();
+    const planner = {
+      partition: async () => ({
+        mode: "diagram",
+        regions: [
+          {
+            role: "solution",
+            title: "Solving 2x + 3 = 11",
+            math: {
+              steps: [
+                { tex: "2x + 3 = 11", note: "the equation" },
+                { tex: "2x = 8", note: "subtract 3 from both sides" },
+                { tex: "x = 4", note: "divide both sides by 2" },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+
+    const result = await orchestrator().run({
+      board: recorded.board,
+      planner,
+      prompt: "solve 2x + 3 = 11",
+      by: "user-alice",
+      requestId: "req-math",
+    });
+
+    expect(result.state).toBe("done");
+    expect(result.regions).toBe(1);
+
+    const drawn = recorded.batches.flatMap((batch) => batch.elements);
+    expect(drawn.filter((element) => element.type === "image")).toHaveLength(3);
+
+    // One stop per line, each carrying that line's caption and its picture, so the
+    // maths does not appear a beat before the reason for it.
+    const worker = recorded.batches.filter(
+      (batch) => batch.from === "agent:req-math:solution",
+    );
+    expect(worker).toHaveLength(4);
+    for (const batch of worker.slice(1)) {
+      expect(batch.elements.some((element) => element.type === "image")).toBe(true);
+      expect(batch.elements.some((element) => element.type === "text")).toBe(true);
+    }
+
+    // Progress is the working, not its captions.
+    const node = recorded.turns.at(-1)!.nodes.find(
+      (entry) => entry.role === "solution",
+    )!;
+    expect(node.progress).toEqual({ done: 3, total: 3 });
+  });
+
+  test("hands the room a calculation's images before the elements that show them", async () => {
+    const recorded = recordingBoard();
+    const order: string[] = [];
+
+    const board: AgentBoard = {
+      ...recorded.board,
+      add(elements, from) {
+        recorded.board.add(elements, from);
+        order.push(
+          elements.some((element) => element.type === "image")
+            ? "element:image"
+            : "element:other",
+        );
+      },
+      addFiles(files) {
+        order.push(`files:${files.length}`);
+      },
+    };
+
+    const result = await orchestrator().run({
+      board,
+      planner: {
+        partition: async () => ({
+          mode: "diagram",
+          regions: [
+            {
+              role: "solution",
+              title: "Solving",
+              math: { steps: [{ tex: "2x = 8" }, { tex: "x = 4" }] },
+            },
+          ],
+        }),
+      },
+      prompt: "solve it",
+      by: "user-alice",
+      requestId: "req-math",
+    });
+
+    expect(result.state).toBe("done");
+    // An image element that arrives before its bytes is a box with nothing in it.
+    expect(order).toContain("files:2");
+    expect(order.indexOf("files:2")).toBeLessThan(order.indexOf("element:image"));
   });
 
   test("publishes a supervisor with one worker per region", async () => {
@@ -163,6 +281,11 @@ describe("LocalOrchestrator", () => {
     expect(workers.length).toBe(stubPartition("x").regions.length);
     expect(workers.every((node) => node.parentId === lead!.id)).toBe(true);
     expect(workers.every((node) => node.state === "done")).toBe(true);
+    // Progress is counted in boxes and arrows, and a finished region has drawn
+    // all of them.
+    expect(workers.every((node) => node.progress.done === node.progress.total)).toBe(
+      true,
+    );
     expect(lead!.progress).toEqual({ done: workers.length, total: workers.length });
   });
 
@@ -170,16 +293,17 @@ describe("LocalOrchestrator", () => {
     const recorded = recordingBoard();
     await run(recorded);
 
-    const [frames, ...contents] = recorded.batches;
+    const [reservation, ...contents] = recorded.batches;
 
-    expect(frames!.elements.length).toBe(stubPartition("x").regions.length);
-    expect(frames!.elements.every((element) => element.type === "frame")).toBe(
+    expect(reservation!.elements.length).toBe(stubPartition("x").regions.length);
+    expect(reservation!.elements.every((element) => element.type === "frame")).toBe(
       true,
     );
 
-    // One batch per worker, and no frame among them: the reservation is already
-    // on the board.
-    expect(contents.length).toBe(frames!.elements.length);
+    // A region is drawn a stop at a time, so there are more content batches than
+    // regions — but the reservation is still one batch, before any of them, and
+    // a worker never redraws the frame it is filling.
+    expect(contents.length).toBeGreaterThanOrEqual(reservation!.elements.length);
     for (const batch of contents) {
       expect(batch.elements.length).toBeGreaterThan(0);
       expect(batch.elements.some((element) => element.type === "frame")).toBe(
@@ -195,7 +319,7 @@ describe("LocalOrchestrator", () => {
     const frameIds = recorded.batches[0]!.elements.map(
       (element) => element.id as string,
     );
-    const used = new Set<string>();
+    const workers = new Map<string, Set<string>>();
 
     for (const batch of recorded.batches.slice(1)) {
       const owning = new Set(batch.elements.map((element) => element.frameId));
@@ -203,11 +327,39 @@ describe("LocalOrchestrator", () => {
 
       const [frameId] = [...owning];
       expect(frameIds).toContain(frameId as string);
-      expect(used.has(frameId as string)).toBe(false);
-      used.add(frameId as string);
+
+      const drawn = workers.get(frameId as string) ?? new Set<string>();
+      drawn.add(batch.from);
+      workers.set(frameId as string, drawn);
     }
 
-    expect(used.size).toBe(frameIds.length);
+    // Every reserved frame gets work, and each is filled by one cursor: a region
+    // drawn in several stops is still one worker's region.
+    expect([...workers.keys()].sort()).toEqual([...frameIds].sort());
+    for (const drawn of workers.values()) expect(drawn.size).toBe(1);
+  });
+
+  test("draws a diagram a box and an arrow at a time, not as one paste", async () => {
+    const recorded = recordingBoard();
+    await run(recorded);
+
+    const region = stubPartition("x").regions[0]!;
+    const id = `agent:req-1:${region.role}`;
+    const prefix = `req-1-${region.role}`;
+    const mine = recorded.batches.filter((batch) => batch.from === id);
+
+    // A heading, three boxes, two arrows: six actions, each under the cursor.
+    expect(mine).toHaveLength(6);
+    expect(recorded.moves.get(id)).toBeGreaterThanOrEqual(mine.length);
+
+    // The box and its label are one action, so they never land apart.
+    const box = mine.find((batch) =>
+      batch.elements.some((element) => element.id === `${prefix}-n-visitor`),
+    );
+    expect(box!.elements.map((element) => element.id)).toEqual([
+      `${prefix}-n-visitor`,
+      `${prefix}-t-visitor`,
+    ]);
   });
 
   test("stamps provenance on everything, so one region can be reverted alone", async () => {
@@ -269,6 +421,49 @@ describe("LocalOrchestrator", () => {
     expect(recorded.batches).toHaveLength(0);
     expect(recorded.seats).toHaveLength(0);
     expect(recorded.turns.at(-1)!.state).toBe("cancelled");
+  });
+
+  test("stops part-way through a block, keeping what had already landed", async () => {
+    const recorded = recordingBoard();
+    const controller = new AbortController();
+    let batches = 0;
+
+    const board: AgentBoard = {
+      ...recorded.board,
+      add(elements, from) {
+        recorded.board.add(elements, from);
+        // Abort once the heading is down, which is when a person watching an
+        // undo would hit it: mid-drawing, with boxes still to come.
+        if (++batches === 2) controller.abort();
+      },
+    };
+
+    const result = await orchestrator().run({
+      board,
+      planner: {
+        partition: async () => ({
+          regions: [
+            {
+              role: "flow",
+              title: "Flow",
+              mermaid: "flowchart TD\n  a[One] --> b[Two]",
+            },
+          ],
+        }),
+      },
+      prompt: "x",
+      by: "user-alice",
+      requestId: "req-1",
+      signal: controller.signal,
+    });
+
+    expect(result.state).toBe("cancelled");
+    // The reservation and the heading, and nothing after the abort.
+    expect(recorded.batches).toHaveLength(2);
+    expect(recorded.batches[1]!.elements.some((e) => e.type === "frame")).toBe(
+      false,
+    );
+    expect([...recorded.unseats].sort()).toEqual([...recorded.seats].sort());
   });
 
   test("reports a planner that throws instead of hanging the turn", async () => {
@@ -333,8 +528,12 @@ describe("LocalOrchestrator", () => {
 
     // Stagger and settle double (0, 200, 400 and 400). The cadence stays at 40,
     // because slowing a cursor by spacing waypoints further apart is what makes
-    // it step instead of glide.
-    expect([...new Set(delays)].sort((a, b) => a - b)).toEqual([0, 40, 200, 400]);
+    // it step instead of glide. The 90 ms rest at a stop does not scale either:
+    // it matches the window the browser paints a batch over, which is real time
+    // on the client and knows nothing about this knob.
+    expect([...new Set(delays)].sort((a, b) => a - b)).toEqual([
+      0, 40, 90, 200, 400,
+    ]);
   });
 
   test("a slower turn means smaller hops, not fewer", async () => {
@@ -362,6 +561,334 @@ describe("LocalOrchestrator", () => {
     };
 
     expect(await stepsAt(2)).toBeGreaterThan(await stepsAt(1));
+  });
+});
+
+describe("paceWave", () => {
+  const STEP_MS = 40;
+  const BASE = {
+    stepMs: STEP_MS,
+    minSpeed: 1_625,
+    maxSpeed: 2_600,
+    minDwellMs: 45,
+  };
+
+  /** What a plan actually costs, counted the way the cursor spends it. */
+  const cost = (
+    plan: { speed: number; dwells: number[] },
+    hops: readonly number[],
+  ): number => {
+    const perStep = Math.max(1, (plan.speed * STEP_MS) / 1000);
+    const travel = hops.reduce(
+      (total, hop) => total + Math.max(1, Math.ceil(hop / perStep)) * STEP_MS,
+      0,
+    );
+    return travel + plan.dwells.reduce((total, dwell) => total + dwell, 0);
+  };
+
+  test("keeps the unhurried pace when the wave already fits", () => {
+    const hops = [200, 200, 200];
+    const plan = paceWave({ ...BASE, hops, dwells: [90, 90, 90], budgetMs: 5_000 });
+
+    expect(plan.speed).toBe(BASE.minSpeed);
+    expect(plan.dwells).toEqual([90, 90, 90]);
+  });
+
+  test("spends the budget on speed before it spends it on rest", () => {
+    const hops = [800, 800, 800, 800, 800];
+    const plan = paceWave({
+      ...BASE,
+      hops,
+      dwells: [90, 90, 90, 90, 90],
+      budgetMs: 2_100,
+    });
+
+    // The walk is what gives: a longer hop still shows where the cursor went,
+    // while a shorter rest hides the thing being drawn.
+    expect(plan.speed).toBeGreaterThan(BASE.minSpeed);
+    expect(plan.dwells).toEqual([90, 90, 90, 90, 90]);
+    expect(cost(plan, hops)).toBeLessThanOrEqual(2_100);
+  });
+
+  test("cuts the rest only once the cursor is at its ceiling", () => {
+    const hops = [1_000, 1_000, 1_000, 1_000, 1_000];
+    const plan = paceWave({
+      ...BASE,
+      hops,
+      dwells: [120, 120, 120, 120, 120],
+      budgetMs: 2_300,
+    });
+
+    expect(plan.speed).toBe(BASE.maxSpeed);
+    expect(plan.dwells.every((dwell) => dwell < 120)).toBe(true);
+    expect(cost(plan, hops)).toBeLessThanOrEqual(2_300);
+  });
+
+  test("never cuts a rest below one reveal tick", () => {
+    const hops = Array.from({ length: 20 }, () => 1_000);
+    const plan = paceWave({
+      ...BASE,
+      hops,
+      dwells: Array.from({ length: 20 }, () => 120),
+      budgetMs: 1_000,
+    });
+
+    expect(plan.speed).toBe(BASE.maxSpeed);
+    expect(plan.dwells.every((dwell) => dwell === 45)).toBe(true);
+  });
+
+  test("counts every hop as at least one cadence tick", () => {
+    // Three hops a unit long are not free: each still costs a waypoint, and a
+    // wave is paced by waypoints rather than by distance.
+    const hops = [1, 1, 1];
+    const plan = paceWave({ ...BASE, hops, dwells: [0, 0, 0], budgetMs: 1_000 });
+
+    expect(cost(plan, hops)).toBe(3 * STEP_MS);
+  });
+});
+
+describe("routeArrows", () => {
+  const stop = (
+    kind: ArtifactStop["kind"],
+    x: number,
+    y: number,
+  ): ArtifactStop => ({ at: { x, y }, elements: [], kind, drawables: 1 });
+
+  test("draws the boxes in reading order, then the nearest arrow", () => {
+    const routed = routeArrows(
+      [
+        stop("heading", 0, 0),
+        stop("node", 0, 100),
+        stop("node", 0, 200),
+        stop("edge", 500, 500),
+        stop("edge", 0, 150),
+      ],
+      { x: 0, y: 0 },
+    );
+
+    expect(routed.map((entry) => entry.at)).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 100 },
+      { x: 0, y: 200 },
+      { x: 0, y: 150 },
+      { x: 500, y: 500 },
+    ]);
+  });
+
+  test("starts the arrows from the last box, not the first", () => {
+    const routed = routeArrows(
+      [
+        stop("node", 0, 0),
+        stop("node", 0, 1_000),
+        stop("edge", 0, 10),
+        stop("edge", 0, 990),
+      ],
+      { x: 0, y: 0 },
+    );
+
+    // The cursor is standing at the last box it drew, so the near arrow is the
+    // one below it — not the one beside the box it drew a minute ago.
+    expect(routed.map((entry) => entry.at)).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 1_000 },
+      { x: 0, y: 990 },
+      { x: 0, y: 10 },
+    ]);
+  });
+});
+
+describe("a drawing wave's budget", () => {
+  /** A block of `count` boxes in a chain, which is the tallest thing a plan allows. */
+  function chain(count: number) {
+    return {
+      role: "chain",
+      title: "A long chain",
+      plan: {
+        title: "A long chain",
+        nodes: Array.from({ length: count }, (_, index) => ({
+          id: `n${index}`,
+          label: `Step ${index + 1}`,
+        })),
+        edges: Array.from({ length: count - 1 }, (_, index) => ({
+          from: `n${index}`,
+          to: `n${index + 1}`,
+        })),
+      },
+    };
+  }
+
+  /**
+   * Runs a turn and adds up every pause it asked for.
+   *
+   * The wave is the sum of what it sleeps, so this measures the ceiling without
+   * making the suite wait five seconds to prove it.
+   */
+  async function waited(count: number) {
+    const recorded = recordingBoard();
+    let total = 0;
+
+    const result = await new LocalOrchestrator({
+      sleep: async (ms) => {
+        total += ms;
+      },
+    }).run({
+      board: recorded.board,
+      planner: { partition: async () => ({ regions: [chain(count)] }) },
+      prompt: "a long chain",
+      by: "user-alice",
+      requestId: "req-chain",
+    });
+
+    return { result, total, recorded };
+  }
+
+  test("lands a small block inside the ceiling without hurrying", async () => {
+    const { result, total, recorded } = await waited(4);
+
+    expect(result.state).toBe("done");
+    expect(total).toBeLessThanOrEqual(DRAW_BUDGET_MS);
+    // Four boxes, three arrows and a heading: still drawn one action at a time.
+    expect(recorded.batches.length).toBeGreaterThan(4);
+  });
+
+  test("lands a plan at the model's limit inside the ceiling too", async () => {
+    const { result, total, recorded } = await waited(40);
+
+    expect(result.state).toBe("done");
+    expect(total).toBeLessThanOrEqual(DRAW_BUDGET_MS);
+    // A chain this tall cannot be walked box by box inside five seconds, so it
+    // lands as fewer, larger batches. The ceiling wins over the granularity —
+    // but it still arrives as drawing rather than as one paste.
+    expect(recorded.batches.length).toBeGreaterThan(1);
+  });
+});
+
+describe("a sketch wave's budget", () => {
+  /** A table with a label in every cell: the largest thing a sketch draws. */
+  function table(columns: number, rows: number) {
+    const cells = [];
+    for (let r = 1; r <= rows; r += 1) {
+      for (let c = 1; c <= columns; c += 1) {
+        cells.push({ c, r, label: `${c}.${r}` });
+      }
+    }
+    return { op: "grid", id: "t1", columns, rows, cells };
+  }
+
+  async function waited(actions: unknown[]) {
+    const recorded = recordingBoard();
+    let total = 0;
+
+    const result = await new LocalOrchestrator({
+      sleep: async (ms) => {
+        total += ms;
+      },
+    }).run({
+      board: recorded.board,
+      planner: {
+        partition: async () => ({
+          mode: "sketch",
+          sketch: { title: "A table", actions },
+        }),
+      },
+      prompt: "a table",
+      by: "user-alice",
+      requestId: "req-table",
+    });
+
+    return { result, total, recorded };
+  }
+
+  test("lands a table inside the ceiling, a row at a time", async () => {
+    const { result, total, recorded } = await waited([table(18, 7)]);
+
+    expect(result.state).toBe("done");
+    // Travel across a table is most of the wave, so this is the case that broke
+    // the promise: at the hand pace the hops alone ran past five seconds.
+    expect(total).toBeLessThanOrEqual(DRAW_BUDGET_MS);
+
+    const drawn = recorded.batches.flatMap((batch) => batch.elements);
+    expect(
+      drawn.filter((element) => element.type === "rectangle"),
+    ).toHaveLength(18 * 7);
+
+    // Still a wave, not a paste: the worker crosses the table row by row.
+    expect(recorded.batches.length).toBeGreaterThan(7);
+
+    const sketch = recorded.turns
+      .at(-1)!
+      .nodes.find((node) => node.role === "sketch")!;
+    expect(sketch.progress.done).toBe(sketch.progress.total);
+  });
+
+  test("keeps the unhurried pace when a drawing already fits", async () => {
+    // One shape is one stop near the middle of its own frame: almost no travel
+    // and a single beat. If the budget shortened it, this is where it would.
+    const { total } = await waited([
+      { op: "shape", id: "s1", shape: "ellipse", at: { anchor: "center" } },
+    ]);
+
+    // settle (850) plus one beat of at most 425, and a waypoint or two.
+    expect(total).toBeLessThan(1_600);
+  });
+});
+
+describe("an edit wave's budget", () => {
+  function boardElements(count: number): SceneElement[] {
+    return Array.from({ length: count }, (_, index) =>
+      ({
+        id: `el${index}`,
+        type: "rectangle",
+        x: (index % 6) * 500,
+        y: Math.floor(index / 6) * 400,
+        width: 120,
+        height: 80,
+        version: 1,
+        versionNonce: 1,
+        isDeleted: false,
+      }) as unknown as SceneElement,
+    );
+  }
+
+  test("lands the maximum number of changes inside the ceiling", async () => {
+    const recorded = recordingBoard();
+    const elements = boardElements(30);
+    let total = 0;
+
+    const result = await new LocalOrchestrator({
+      sleep: async (ms) => {
+        total += ms;
+      },
+    }).run({
+      board: { ...recorded.board, elements: () => elements },
+      planner: {
+        partition: async () => ({
+          mode: "edit",
+          edits: elements.map((_, index) => ({
+            op: "move",
+            target: `e${index + 1}`,
+            by: { x: 0.01, y: 0 },
+          })),
+        }),
+      },
+      prompt: "nudge everything",
+      by: "user-alice",
+      requestId: "req-edits",
+    });
+
+    expect(result.state).toBe("done");
+    // Each change used to rest half a settle, so thirty of them was a quarter of
+    // a minute. The ceiling applies to this wave too.
+    expect(total).toBeLessThanOrEqual(DRAW_BUDGET_MS);
+
+    const changed = recorded.batches.flatMap((batch) => batch.elements);
+    expect(changed).toHaveLength(30);
+    expect(changed.every((element) => Number(element.version) === 2)).toBe(true);
+
+    const editor = recorded.turns
+      .at(-1)!
+      .nodes.find((node) => node.role === "editing")!;
+    expect(editor.progress).toEqual({ done: 30, total: 30 });
   });
 });
 
@@ -449,6 +976,55 @@ describe("roomBoard", () => {
       socketId: "agent:req-1:lead",
       pointer: { x: 10, y: 20, tool: "frame" },
     });
+
+    room.dispose();
+  });
+
+  /**
+   * A calculation is the one artifact whose pixels are not element data, so the
+   * room has to hold its bytes before its element can mean anything.
+   */
+  test("registers a calculation's images and tells the room once", () => {
+    const room = new Room("board-1", "Board", { elements: [], files: [] });
+    const inbox: ServerMessage[] = [];
+
+    room.addMember({
+      socketId: "sock-alice",
+      userId: "user-alice",
+      name: "Alice",
+      joinedAt: Date.now(),
+      kind: "human",
+      presence: {
+        pointer: { x: 1, y: 2 },
+        button: "up",
+        selectedElementIds: [],
+      },
+      send: (payload) => inbox.push(JSON.parse(payload) as ServerMessage),
+      close: () => {},
+    });
+
+    const files = [
+      {
+        id: "req-1-solution-eq-0",
+        mimeType: "image/svg+xml",
+        dataURL: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        created: 0,
+        version: 1,
+      },
+    ];
+
+    roomBoard(room).addFiles!(files, "agent:req-1:solution");
+
+    expect(room.fileList.map((file) => file.id)).toEqual([
+      "req-1-solution-eq-0",
+    ]);
+    expect(inbox).toContainEqual(
+      expect.objectContaining({
+        t: "files",
+        from: "agent:req-1:solution",
+        files,
+      }),
+    );
 
     room.dispose();
   });

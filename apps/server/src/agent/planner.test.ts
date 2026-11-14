@@ -166,7 +166,7 @@ describe("createLlmPlanner", () => {
     const examples = requests[0]!.messages[0]!.content
       .split("\n")
       .filter((line) => line.startsWith('{"mode":"diagram"'));
-    expect(examples).toHaveLength(4);
+    expect(examples).toHaveLength(5);
 
     const parsed = parseAgentPlan(JSON.parse(examples[1]!));
     expect(parsed.ok).toBe(true);
@@ -250,6 +250,36 @@ describe("createLlmPlanner", () => {
     expect(region.plan.nodes.filter((node) => node.kind === "end")).toHaveLength(
       2,
     );
+  });
+
+  /**
+   * The calculation example is the fifth promise, and the newest way to be wrong:
+   * a model that copies Mermaid habits into `math` sends prose where TeX belongs,
+   * and only the typesetter would notice.
+   */
+  test("shows a calculation example that the reader accepts", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    await planner.partition({
+      prompt: "solve 2x + 3 = 11",
+      signal: new AbortController().signal,
+    });
+
+    const examples = requests[0]!.messages[0]!.content
+      .split("\n")
+      .filter((line) => line.startsWith('{"mode":"diagram"'));
+
+    const parsed = parseAgentPlan(JSON.parse(examples[4]!));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    expect(region.kind).toBe("math");
+    if (region.kind === "math") {
+      expect(region.plan.steps).toHaveLength(3);
+      expect(region.plan.steps[2]!.tex).toBe("x = 4");
+    }
   });
 
   test("asks for a sequence diagram when the request is about order", async () => {

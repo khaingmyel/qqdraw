@@ -1,6 +1,7 @@
 import { MAX_AGENT_NODES, MAX_AGENT_ROLE_LENGTH } from "@qqdraw/shared";
 import { parseEdits, type EditAction } from "./edit.ts";
 import { compileEr, looksLikeEr } from "./er.ts";
+import { parseMath, type MathPlan } from "./math.ts";
 import { compileMermaid } from "./mermaid.ts";
 import { parsePlan, type DiagramPlan } from "./plan.ts";
 import {
@@ -53,6 +54,11 @@ export type RegionPlan = RegionRole &
         /** Messages between participants, laid out by time. */
         kind: "sequence";
         plan: SequencePlan;
+      }
+    | {
+        /** A worked calculation, set as maths rather than drawn as shapes. */
+        kind: "math";
+        plan: MathPlan;
       }
   );
 
@@ -191,7 +197,9 @@ export function parsePartition(value: unknown): PartitionParse {
     regions.push(
       compiled.kind === "sequence"
         ? { role, kind: "sequence", plan: compiled.plan }
-        : { role, kind: "diagram", plan: compiled.plan },
+        : compiled.kind === "math"
+          ? { role, kind: "math", plan: compiled.plan }
+          : { role, kind: "diagram", plan: compiled.plan },
     );
   }
 
@@ -203,7 +211,10 @@ export function parsePartition(value: unknown): PartitionParse {
  *
  * Mermaid wins when both are present. The prompt asks for Mermaid, so an answer
  * carrying a plan as well is a model hedging rather than a contradiction, and
- * refusing it would cost a repair turn for an answer that is already right.
+ * refusing it would cost a repair turn for an answer that is already right. A
+ * calculation is read the same way and in the same order: it is the odd one out
+ * in every sense, so a region that offers one alongside a diagram has answered
+ * the diagram's question.
  *
  * Which reader to use is decided by the text's first statement, not by a field:
  * `sequenceDiagram`, `erDiagram` and `stateDiagram-v2` are unambiguous, and
@@ -213,6 +224,7 @@ export function parsePartition(value: unknown): PartitionParse {
 type RegionRead =
   | { ok: true; kind: "diagram"; plan: DiagramPlan }
   | { ok: true; kind: "sequence"; plan: SequencePlan }
+  | { ok: true; kind: "math"; plan: MathPlan }
   | { ok: false; error: string };
 
 function readRegion(
@@ -267,10 +279,22 @@ function readRegion(
       : { ok: false, error: `regions[${index}].mermaid: ${compiled.error}` };
   }
 
+  if (raw.math !== undefined) {
+    // A calculation is not a diagram and not Mermaid: the model writes the
+    // lines it would work out on a board, and the server sets them. The title
+    // it would otherwise carry in the diagram text comes from the region.
+    const parsed = parseMath(raw.math, {
+      title: typeof raw.title === "string" ? raw.title : undefined,
+    });
+    return parsed.ok
+      ? { ok: true, kind: "math", plan: parsed.plan }
+      : { ok: false, error: `regions[${index}].math: ${parsed.error}` };
+  }
+
   if (raw.plan === undefined) {
     return {
       ok: false,
-      error: `regions[${index}] needs a Mermaid diagram or a plan`,
+      error: `regions[${index}] needs a Mermaid diagram, a calculation or a plan`,
     };
   }
 

@@ -30,14 +30,16 @@ const COMPOSER_MAX_HEIGHT = 160;
 const COUNTER_VISIBLE_AT = Math.floor(MAX_AGENT_PROMPT_LENGTH * 0.75);
 
 /**
- * What to try when there is nothing else to go on.
+ * The phases before anything is on the canvas.
  *
- * One of each shape of ask — a list, a flow, a table — because the hardest part
- * of using an agent is learning what sentence it answers well. They fill the
- * composer rather than sending: a suggestion you can edit is a suggestion you
- * can trust.
+ * There is nothing to describe yet — the agent is reading and splitting, and
+ * neither is a thing a person can watch. A loading indicator says that much
+ * without narrating it, and the label stays in the markup for a reader who
+ * cannot see the spinner.
  */
-const EXAMPLES = ["weekly plan", "checkout flow", "periodic table"] as const;
+function isWorking(state: AgentTurnState): boolean {
+  return state === "thinking" || state === "partitioning";
+}
 
 const TURN_LABEL: Record<AgentTurnState, string> = {
   thinking: "reading the request",
@@ -209,8 +211,6 @@ export function AgentDock({
       rail.state === "cancelled" ||
       rail.state === "reverted");
 
-  const showExamples = !busy && prompt.length === 0 && notice === null;
-
   return (
     <div className="pointer-events-auto flex w-[min(30rem,calc(100%-2rem))] flex-col items-stretch gap-2">
       {rail ? (
@@ -223,13 +223,25 @@ export function AgentDock({
               aria-live="polite"
               className="flex items-center gap-1.5 font-mono text-[10px] text-secondary"
             >
-              {busy ? (
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-ink motion-safe:animate-pulse"
-                />
-              ) : null}
-              {TURN_LABEL[rail.state]}
+              {isWorking(rail.state) ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 shrink-0 rounded-full border border-line border-t-ink motion-safe:animate-spin"
+                  />
+                  <span className="sr-only">{TURN_LABEL[rail.state]}</span>
+                </>
+              ) : (
+                <>
+                  {busy ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-ink motion-safe:animate-pulse"
+                    />
+                  ) : null}
+                  {TURN_LABEL[rail.state]}
+                </>
+              )}
             </span>
             {busy ? (
               // Seconds are not something a screen reader should announce ten
@@ -321,24 +333,6 @@ export function AgentDock({
               ))}
             </ul>
           )}
-        </div>
-      ) : null}
-
-      {showExamples ? (
-        <div className="flex flex-wrap gap-1">
-          {EXAMPLES.map((example) => (
-            <button
-              key={example}
-              type="button"
-              onClick={() => {
-                setPrompt(example);
-                textareaRef.current?.focus();
-              }}
-              className="rounded-control border border-line bg-glass px-1.5 py-1 font-mono text-[10px] text-muted shadow-floating backdrop-blur-md transition-colors hover:bg-surface-active hover:text-ink"
-            >
-              {example}
-            </button>
-          ))}
         </div>
       ) : null}
 

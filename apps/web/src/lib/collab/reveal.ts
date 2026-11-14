@@ -9,14 +9,15 @@ import {
 /**
  * Hands a batch of elements to the canvas a little at a time.
  *
- * A worker's turn arrives as one batch — a whole region, ready — because that is
- * what the room can authorise in one go without write contention. Applying it in
- * one go looks like a paste: fifteen shapes appear between two frames, and the
- * cursor that was supposed to be drawing them is already somewhere else.
+ * A worker sends one batch per action — a box with its label, an arrow with its
+ * label and cardinalities — and a sequence still arrives whole, because a
+ * timeline is read as one thing. Applying a batch in one go looks like a paste:
+ * several shapes appear between two frames, and the cursor that was supposed to
+ * be drawing them is already somewhere else.
  *
- * So the batch is a queue here, and the canvas receives it in the order it was
- * built: frame, node, its label, edge, its label. Containers always arrive
- * before the things bound to them, which is what makes one-at-a-time safe.
+ * So a batch is a queue here, and the canvas receives it in the order it was
+ * built: node, its label, edge, its label. Containers always arrive before the
+ * things bound to them, which is what makes one-at-a-time safe.
  *
  * Only agent batches go through this. A person's edit arrives as the small diff
  * they just made, and delaying that would be a lie about their own canvas.

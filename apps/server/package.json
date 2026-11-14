@@ -15,6 +15,7 @@
     "repair:indices": "bun scripts/repair-indices.ts",
     "repair:tombstones": "bun scripts/prune-tombstones.ts",
     "repair:files": "bun scripts/repair-files.ts",
+    "repair:svg": "bun scripts/repair-svg.ts",
     "admin:seed": "bun scripts/seed-admin.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -27,6 +28,7 @@
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.4.32",
     "fractional-indexing": "^3.2.0",
+    "mathjax-full": "^3.2.1",
     "postgres": "^4.1.1"
   },
   "devDependencies": {
