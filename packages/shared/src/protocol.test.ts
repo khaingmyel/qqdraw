@@ -5,7 +5,10 @@ import {
   MAX_ELEMENT_BYTES,
   MAX_FILES_PER_MESSAGE,
   MAX_VIEWPORT_BOUNDS,
+  isTurnInFlight,
   parseClientMessage,
+  type AgentTurn,
+  type AgentTurnState,
 } from "./protocol";
 
 function json(value: unknown): string {
@@ -344,6 +347,90 @@ describe("parseClientMessage", () => {
     }
   });
 
+  test("carries a plan the client composed itself", () => {
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "retrospective",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "ask") {
+      expect(result.value.plan).toEqual({
+        mode: "scaffold",
+        scaffold: { template: "retro" },
+      });
+    }
+  });
+
+  test("keeps the title a plan gives its template", () => {
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "retrospective",
+      plan: {
+        mode: "scaffold",
+        scaffold: { template: "retro", title: "  Sprint   12  " },
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.t === "ask") {
+      expect(result.value.plan?.scaffold.title).toBe("Sprint 12");
+    }
+  });
+
+  test("refuses a plan for a template this build cannot draw", () => {
+    // A tab left open across a deploy: the template it names no longer exists,
+    // and the honest answer is a refusal rather than a turn that draws something
+    // else or a model call spent on a blank template.
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "retrospective",
+      plan: { mode: "scaffold", scaffold: { template: "swimlane" } },
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("retro");
+  });
+
+  test("refuses a plan in a mode that is not a scaffold", () => {
+    const rejected = [
+      "retro",
+      null,
+      {},
+      { mode: "sketch", scaffold: { template: "retro" } },
+      { mode: "scaffold" },
+      { mode: "scaffold", scaffold: "retro" },
+      { mode: "scaffold", scaffold: { template: 7 } },
+      { mode: "scaffold", scaffold: { template: "retro", title: 12 } },
+    ];
+
+    for (const plan of rejected) {
+      expect(parseClientMessage({ t: "ask", prompt: "retro", plan }).ok).toBe(false);
+    }
+  });
+
+  test("still needs a prompt when it carries a plan", () => {
+    // The prompt is what the turn is recorded and replayed as, even when no
+    // model reads it.
+    const result = parseClientMessage({
+      t: "ask",
+      prompt: "  ",
+      plan: { mode: "scaffold", scaffold: { template: "retro" } },
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  test("accepts a cancel, which names nothing because it names the connection", () => {
+    // A cancel cannot be aimed at somebody else's turn: the handler reads the
+    // socket's own controller, so "mine" is the only thing it can mean.
+    const result = parseClientMessage({ t: "cancel" });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.t).toBe("cancel");
+  });
+
   test("accepts an undo naming the turn to take back", () => {
     const result = parseClientMessage({ t: "revert", requestId: "req-1" });
 
@@ -540,5 +627,37 @@ describe("parseClientMessage: comments and chat", () => {
     for (const before of rejected) {
       expect(parseClientMessage({ t: "chat-history", before }).ok).toBe(false);
     }
+  });
+});
+
+/**
+ * One definition of "an agent is busy", shared by the room that enforces it and
+ * every surface that explains it.
+ */
+describe("isTurnInFlight", () => {
+  const turn = (state: AgentTurnState): AgentTurn => ({
+    requestId: "req-1",
+    by: "user-alice",
+    state,
+    nodes: [],
+  });
+
+  test("is true only while the turn is still going", () => {
+    for (const state of ["thinking", "partitioning", "drawing"] as const) {
+      expect(isTurnInFlight(turn(state))).toBe(true);
+    }
+  });
+
+  test("is false for every state a turn can finish in", () => {
+    // The room keeps a finished turn so a late arrival can see it. Reading that
+    // as "busy" is what held the board after the first request.
+    for (const state of ["done", "failed", "cancelled", "reverted"] as const) {
+      expect(isTurnInFlight(turn(state))).toBe(false);
+    }
+  });
+
+  test("is false when there is no turn at all", () => {
+    expect(isTurnInFlight(null)).toBe(false);
+    expect(isTurnInFlight(undefined)).toBe(false);
   });
 });

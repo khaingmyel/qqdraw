@@ -1,3 +1,9 @@
+import {
+  MAX_SCAFFOLD_TITLE,
+  SCAFFOLDS,
+  isScaffoldTemplate,
+  type ScaffoldRequest,
+} from "./scaffold-catalog";
 import type { SceneElement, SceneFile } from "./scene";
 
 export const MAX_BOARD_TITLE_LENGTH = 120;
@@ -279,6 +285,26 @@ export const AGENT_TURN_STATES = [
 export type AgentTurnState = (typeof AGENT_TURN_STATES)[number];
 
 /**
+ * The states in which a turn is still going.
+ *
+ * A turn is kept in the room after it finishes — a late arrival should see what
+ * just happened — so "there is a turn" and "an agent is busy" are different
+ * questions, and every surface that gates on the second must ask it the same
+ * way. Asking it with `turn !== null` is the bug this list exists to prevent: a
+ * finished turn would hold the board forever.
+ */
+export const AGENT_TURN_IN_FLIGHT = [
+  "thinking",
+  "partitioning",
+  "drawing",
+] as const;
+
+export function isTurnInFlight(turn: AgentTurn | null | undefined): boolean {
+  if (!turn) return false;
+  return (AGENT_TURN_IN_FLIGHT as readonly string[]).includes(turn.state);
+}
+
+/**
  * One cursor in a turn.
  *
  * A worker's `id` is a synthetic connection id, so its cursor is real presence:
@@ -403,6 +429,27 @@ export type ChatCursor = { createdAt: string; id: string };
 /*                                 client → server                            */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * A drawing a client has already decided on.
+ *
+ * The gallery's blank template is the reason this exists: a retro with three
+ * empty headings is a deterministic picture, so asking a model for one would
+ * spend tokens, take seconds and risk being routed somewhere else entirely. So
+ * the client says what to draw and the turn skips the planner — it still runs as
+ * a turn, with the same cursors, the same frame and the same revert, because a
+ * template someone clicks should look like the agent drew it, not like the
+ * page pasted a picture.
+ *
+ * Narrow on purpose. Only a scaffold, only a template the catalog names, and
+ * only a title: everything else a plan can carry is content, and content is the
+ * model's job. The server re-reads this with `parseAgentPlan`, which stays the
+ * real gate.
+ */
+export type AskPlan = {
+  mode: "scaffold";
+  scaffold: ScaffoldRequest;
+};
+
 export type ClientMessage =
   /**
    * The first frame on every socket.
@@ -436,8 +483,22 @@ export type ClientMessage =
    * origin draws off-screen for anyone who has panned, and an agent cursor
    * nobody can see is not much of a collaborator — so the board is told where to
    * put the work. Optional: an older client simply does not say.
+   *
+   * `plan` is a drawing the client composed itself, which skips the planner. An
+   * ask that carries one still names a prompt, because the prompt is what the
+   * turn is recorded and replayed as; it is simply not sent to a model.
    */
-  | { t: "ask"; prompt: string; viewport?: ViewportBounds }
+  | { t: "ask"; prompt: string; viewport?: ViewportBounds; plan?: AskPlan }
+  /**
+   * Stops the turn this connection started, if one is still running.
+   *
+   * Names no request on purpose: a connection starts at most one turn, so "mine"
+   * is unambiguous, and a client that has lost track of the id cannot cancel
+   * somebody else's work. What has already been drawn stays — a half-finished
+   * diagram a person can keep editing beats a board that empties itself — and the
+   * turn reports `cancelled`, so the rail offers to undo it.
+   */
+  | { t: "cancel" }
   /**
    * Undo one agent turn.
    *
@@ -699,6 +760,53 @@ function parseBounds(
   return { ok: true, value: { x, y, width, height } };
 }
 
+/**
+ * A client-composed drawing, read as loosely as it can safely be.
+ *
+ * What is checked here is what a client cannot be trusted to get right and what
+ * needs no context: that it names a template the catalog has, so a stale tab
+ * cannot ask for a layout this build does not draw. The rest is passed through
+ * for the server's own parser, which is the gate that turns a plan into elements
+ * and names whatever it could not read.
+ */
+function parseAskPlan(value: unknown): ParseResult<AskPlan> {
+  if (!isRecord(value)) {
+    return { ok: false, error: "plan must be an object" };
+  }
+  if (value.mode !== "scaffold") {
+    return { ok: false, error: 'plan mode must be "scaffold"' };
+  }
+  if (!isRecord(value.scaffold)) {
+    return { ok: false, error: "plan needs a scaffold" };
+  }
+
+  const { template, title } = value.scaffold;
+  if (typeof template !== "string" || !isScaffoldTemplate(template)) {
+    return {
+      ok: false,
+      error: `plan template must be one of ${SCAFFOLDS.map((entry) => entry.id).join(", ")}`,
+    };
+  }
+  if (title !== undefined && typeof title !== "string") {
+    return { ok: false, error: "plan title must be a string" };
+  }
+
+  // Clipped rather than refused: a gallery that sends a long name for its own
+  // template has not misunderstood the request.
+  const named =
+    typeof title === "string"
+      ? title.replace(/\s+/g, " ").trim().slice(0, MAX_SCAFFOLD_TITLE)
+      : "";
+
+  return {
+    ok: true,
+    value: {
+      mode: "scaffold",
+      scaffold: { template, ...(named.length > 0 ? { title: named } : {}) },
+    },
+  };
+}
+
 function parseSceneElement(value: unknown): SceneElement | null {
   if (!isRecord(value)) return null;
   if (!isShortString(value.id, 256)) return null;
@@ -896,7 +1004,31 @@ export function parseClientMessage(raw: unknown): ParseResult<ClientMessage> {
         viewport = parsed.value;
       }
 
-      return { ok: true, value: { t: "ask", prompt, ...(viewport ? { viewport } : {}) } };
+      // A client that already knows what to draw says so. Refused whole when it
+      // names something this build cannot draw: a turn that fell back to the
+      // planner would spend a model call on a template.
+      let plan: AskPlan | undefined;
+      if (payload.plan !== undefined) {
+        const parsed = parseAskPlan(payload.plan);
+        if (!parsed.ok) return parsed;
+        plan = parsed.value;
+      }
+
+      return {
+        ok: true,
+        value: {
+          t: "ask",
+          prompt,
+          ...(viewport ? { viewport } : {}),
+          ...(plan ? { plan } : {}),
+        },
+      };
+    }
+
+    case "cancel": {
+      // Nothing to read: the message names the connection it arrived on, which the
+      // socket already is.
+      return { ok: true, value: { t: "cancel" } };
     }
 
     case "revert": {
