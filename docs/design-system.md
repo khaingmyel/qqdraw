@@ -230,6 +230,35 @@ the cells, so the grouping reads without a divider.
 - Both islands sit on the canvas's 12px inset, so the bottom-left and bottom-right
   chrome share a baseline instead of 16px against 12px.
 
+**Top corners**
+
+The main-menu trigger, the Library trigger and the laser island float at the
+top of the canvas beside the tool bar, so they are the tool bar's material:
+40px tall on the same line, `glass` + blur, one hairline, `shadowFloating`,
+8px. Triggers rest in `textSecondary` and take `surfaceActive` on hover or while
+their panel is open. The hint under the tool bar is 11px `textMuted`.
+
+**Menus (main menu, context menu)**
+
+Both are popovers: a floating panel (8px, hairline, `shadowFloating`, 4px
+inset) of 28px rows at the 4px control radius, 13px labels.
+
+- Hover is `surfaceActive`, never upstream's inverted ink bar. Ink means
+  _chosen_; a pointer passing over a row has not chosen it.
+- Shortcuts are keycap material: mono 10px, `textMuted`.
+- Destructive rows (Delete, Reset) stay achromatic; the word warns.
+- Captions inside the main menu (`Canvas background`, `Canvas grid`) are the
+  inspector's micro label.
+
+**Library sidebar**
+
+A docked panel, not a popover: `surface`, hairline edge. Its Search/Library tabs
+are the segmented control (a view, not a tool, so no ink pill); pin and close are
+28px ghost buttons. Headings are micro labels, the empty state is one 13px
+medium line over a 12px `textSecondary` hint, and library units are canvas
+artifacts (2px, hairline, `selection` border when chosen). Upstream's
+forever-pulsing "add" mark is static: motion answers an act, it never idles.
+
 **Waiting at the door**
 
 A guest who knocks on a public board gets a 320px card centred over a full-size
@@ -425,6 +454,12 @@ mapped onto them in `qqdraw/theme.scss`:
 | card radius    | `--border-radius-md`                                                           |
 | control radius | `--border-radius-lg` / `--qq-radius-tool`                                      |
 | floating bar   | `.App-toolbar` (glass, 8px, `shadowFloating`)                                  |
+
+The mapping is declared on `.excalidraw, .excalidraw.theme--dark`, not on
+`.excalidraw` alone. Upstream sets its dark values on `.excalidraw.theme--dark`,
+which outranks a bare `.excalidraw`, so a light-only mapping silently loses in
+Carbon Dark (violet primary, blue selection, `#232329` islands). The same holds
+for any token `canvas.css` sets on the app side: list both selectors.
 
 Two tokens are consumed by the canvas _renderer_ rather than by CSS, because the
 background is painted into the canvas: `gridLine` and `gridDot` are the
