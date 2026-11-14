@@ -74,7 +74,20 @@ sudo docker login registry.yantaz.com
 
 # 4. nginx + TLS.
 #    copy docker/nginx/qqdraw.conf to /etc/nginx/conf.d/qqdraw.conf
+#    copy docker/nginx/errors/error.html to /etc/nginx/qqdraw/errors/error.html
 sudo certbot --nginx -d qqdraw.yantaz.com
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+The error page lives on disk rather than in the image because the failure it
+answers is the app being down: a 500/502/503/504 from nginx is served from
+`/etc/nginx/qqdraw/errors/error.html` (the `internal` location in
+`qqdraw.conf`), so a rollout, a crash or a wedged container still gets the
+product's own typography instead of nginx's default sheet. It keeps the
+original status code and is never cached. To reinstall it after editing:
+
+```bash
+sudo install -D -m 644 docker/nginx/errors/error.html /etc/nginx/qqdraw/errors/error.html
 sudo nginx -t && sudo systemctl reload nginx
 ```
 

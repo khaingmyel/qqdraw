@@ -1,0 +1,274 @@
+<!doctype html>
+<!--
+  qqdraw — nginx error page for 500 / 502 / 503 / 504.
+
+  This page is served by nginx from disk, not by the app: the case that needs it
+  most is the app itself being down (a rollout, a crash, a restart), so it cannot
+  depend on Next, on a build hash, or on any other request. One file, inline CSS,
+  zero subresources.
+
+  It is a copy of the app's error surfaces (`apps/web/src/app/error.tsx` and
+  `not-found.tsx`) drawn with the tokens in `docs/design-system.md`: the canvas
+  and its 24px dot lattice, an 11px mono micro label, a 24px semibold heading,
+  14px secondary body, and one 32px ink control. Greys only — no accent colour,
+  no gradient, no icon, no spinner.
+
+  Edit here, then install:
+    sudo install -D -m 644 docker/nginx/errors/error.html \
+      /etc/nginx/qqdraw/errors/error.html
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#f5f5f3"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#0c0c0d"
+    />
+    <title>qqdraw — temporarily unavailable</title>
+
+    <!-- Tokens mirror apps/web/src/app/globals.css; keep them in step. -->
+    <style>
+      :root {
+        --ds-canvas: #f5f5f3;
+        --ds-surface: #ffffff;
+        --ds-text-primary: #111111;
+        --ds-text-secondary: #63635e;
+        --ds-text-muted: #94948e;
+        --ds-grid-dot: #d6d6d1;
+
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        --ds-canvas: #0c0c0d;
+        --ds-surface: #141416;
+        --ds-text-primary: #f4f4f6;
+        --ds-text-secondary: #9a9aa1;
+        --ds-text-muted: #636369;
+        --ds-grid-dot: #28282c;
+
+        color-scheme: dark;
+      }
+
+      /*
+       * `data-theme` is set before first paint by the script below. If scripting
+       * is off it is never set, and the page still follows the operating
+       * system rather than pinning a visitor into Paper Light.
+       */
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme]) {
+          --ds-canvas: #0c0c0d;
+          --ds-surface: #141416;
+          --ds-text-primary: #f4f4f6;
+          --ds-text-secondary: #9a9aa1;
+          --ds-text-muted: #636369;
+          --ds-grid-dot: #28282c;
+
+          color-scheme: dark;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        margin: 0;
+        padding: 24px;
+        display: grid;
+        place-items: center;
+
+        background-color: var(--ds-canvas);
+        /* The 24px spatial grid, as on the gallery and the app's error page. */
+        background-image: radial-gradient(
+          circle at 1px 1px,
+          var(--ds-grid-dot) 1px,
+          transparent 0
+        );
+        background-size: 24px 24px;
+
+        color: var(--ds-text-primary);
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+          "Segoe UI", sans-serif;
+        font-feature-settings: "cv02", "cv03", "tnum";
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      .sheet {
+        width: 100%;
+        max-width: 28rem;
+        text-align: center;
+      }
+
+      /* The header wordmark, without the header: the page has to identify
+         itself while the product is unreachable. */
+      .mark {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 32px;
+      }
+
+      .mark-glyph {
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 2px;
+        background: var(--ds-text-primary);
+        color: var(--ds-surface);
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1;
+      }
+
+      .mark-word {
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+      }
+
+      .eyebrow {
+        margin: 0;
+        font-family:
+          ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.4;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--ds-text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      h1 {
+        margin: 12px 0 0;
+        font-size: 24px;
+        line-height: 1.2;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+      }
+
+      .body {
+        margin: 12px 0 0;
+        font-size: 14px;
+        line-height: 1.625;
+        color: var(--ds-text-secondary);
+        text-wrap: pretty;
+      }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 32px;
+        margin-top: 24px;
+        padding: 0 16px;
+        border-radius: 4px;
+        background: var(--ds-text-primary);
+        color: var(--ds-surface);
+        font-size: 12px;
+        font-weight: 500;
+        text-decoration: none;
+        transition: opacity 150ms ease;
+      }
+
+      .button:hover {
+        opacity: 0.9;
+      }
+
+      .button:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ds-text-primary) 35%, transparent);
+        outline-offset: 2px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .button {
+          transition: none;
+        }
+      }
+    </style>
+
+    <!--
+      Same key and attribute as `THEME_BOOT_SCRIPT` in
+      apps/web/src/app/layout.tsx, so an operator who chose Carbon Dark in the
+      app does not get a sheet of paper when the app falls over.
+    -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("qqdraw-theme");
+          var theme =
+            stored === "light" || stored === "dark"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.theme = theme;
+        } catch (error) {}
+      })();
+    </script>
+  </head>
+
+  <body>
+    <main class="sheet">
+      <div class="mark" aria-hidden="true">
+        <span class="mark-glyph">Q</span>
+        <span class="mark-word">qqdraw</span>
+      </div>
+
+      <p class="eyebrow" id="status">Service unavailable</p>
+      <h1>The app isn&rsquo;t answering</h1>
+      <p class="body">
+        qqdraw is restarting, or the server can&rsquo;t reach it right now. This
+        usually clears in under a minute, and your boards will be exactly as you
+        left them.
+      </p>
+
+      <!-- `href=""` reloads the current page, so the retry works without JS. -->
+      <a class="button" href="">Try again</a>
+    </main>
+
+    <!--
+      Named the exact failure when the browser reports it (`responseStatus` on
+      the navigation entry, Chrome 109+ / Safari 18+). The document itself is
+      served with the original 5xx either way; this only sharpens the label.
+    -->
+    <script>
+      (function () {
+        try {
+          var entry =
+            window.performance &&
+            performance.getEntriesByType &&
+            performance.getEntriesByType("navigation")[0];
+          var labels = {
+            500: "Internal error",
+            502: "Bad gateway",
+            503: "Service unavailable",
+            504: "Gateway timeout",
+          };
+          var status = entry && entry.responseStatus;
+          if (labels[status]) {
+            document.getElementById("status").textContent =
+              status + " · " + labels[status];
+          }
+        } catch (error) {}
+      })();
+    </script>
+  </body>
+</html>
