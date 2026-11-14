@@ -758,7 +758,15 @@ export function createLlmPlanner(options: {
         const value = extractJson(text);
         if (value !== null) {
           const parsed = parseAgentPlan(value);
-          if (parsed.ok) return parsed.plan;
+          if (parsed.ok) {
+            // The answer as it arrived, not the plan it compiled to. The
+            // orchestrator is the boundary that reads it, and handing back the
+            // compiled plan would send it through the wire parser again, which
+            // caps a label at one line of 64 characters and refuses an empty one.
+            // An ERD's attribute list and a state diagram's start mark are none
+            // of those things.
+            return value;
+          }
           lastError = parsed.error;
         }
 

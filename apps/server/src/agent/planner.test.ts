@@ -385,6 +385,76 @@ describe("createLlmPlanner", () => {
 
     expect(result.regions[0]!.plan.title).toBe("Checkout");
   });
+
+  /**
+   * What the planner returns is the orchestrator's input, not a finished plan.
+   *
+   * Returning the compiled plan makes the orchestrator read it as wire JSON a
+   * second time, and the wire parser caps a label at one line of 64 characters
+   * and refuses an empty one. An entity's attribute list and a state diagram's
+   * start mark are exactly what that rule would destroy, so the answer has to
+   * come back as it arrived.
+   */
+  test("returns an ER answer the orchestrator can read without flattening it", async () => {
+    const answer = {
+      regions: [
+        {
+          role: "schema",
+          title: "A hospital, in tables",
+          mermaid:
+            "erDiagram\n  HOSPITAL ||--o{ DEPARTMENT : has\n  HOSPITAL {\n    string id PK\n    string name\n  }",
+        },
+      ],
+    };
+    const { transport } = scripted([JSON.stringify(answer)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    const returned = await planner.partition({
+      prompt: "draw er diagram of a hospital",
+      signal: new AbortController().signal,
+    });
+
+    const parsed = parseAgentPlan(returned);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    if (region.kind !== "diagram") return;
+
+    const hospital = region.plan.nodes.find((node) => node.id === "HOSPITAL")!;
+    // The attribute rows are still rows, not one flattened line.
+    expect(hospital.label).toContain("\nstring id PK");
+  });
+
+  test("returns a state answer whose marks have no label", async () => {
+    const answer = {
+      regions: [
+        {
+          role: "lifecycle",
+          title: "An order",
+          mermaid:
+            "stateDiagram-v2\n  [*] --> Cart\n  Cart --> Paid: pays\n  Paid --> [*]",
+        },
+      ],
+    };
+    const { transport } = scripted([JSON.stringify(answer)]);
+    const planner = createLlmPlanner({ model: "test-model", transport });
+
+    const returned = await planner.partition({
+      prompt: "how an order moves through checkout",
+      signal: new AbortController().signal,
+    });
+
+    const parsed = parseAgentPlan(returned);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.plan.kind !== "diagram") return;
+
+    const region = parsed.plan.regions[0]!;
+    if (region.kind !== "diagram") return;
+
+    expect(region.plan.nodes.some((node) => node.kind === "start")).toBe(true);
+    expect(region.plan.nodes.some((node) => node.kind === "end")).toBe(true);
+  });
 });
 
 describe("extractJson", () => {

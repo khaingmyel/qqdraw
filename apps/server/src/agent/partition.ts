@@ -89,10 +89,11 @@ export function parseAgentPlan(value: unknown): AgentPlanParse {
     return { ok: false, error: "the answer must be an object" };
   }
 
-  // Already-validated plans are re-validated rather than trusted: the model path
-  // parses once and returns the plan, and the orchestrator parses what it is
-  // handed. Accepting either shape is what keeps one parse from rejecting the
-  // other's work.
+  // The answer is read here for the repair loop and again by the orchestrator,
+  // which validates whatever a planner hands it. That is why a planner returns
+  // the answer as it arrived rather than the plan it compiled to: a compiled
+  // plan re-read as wire JSON would lose an entity's attribute lines and refuse
+  // a state diagram's empty start mark.
   if (value.kind === "edit" || value.mode === "edit") {
     const parsed = parseEdits(value.edits);
     return parsed.ok
