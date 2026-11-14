@@ -8,8 +8,20 @@ import {
 } from "./layout";
 import type { DiagramPlan } from "./plan";
 
-function plan(nodes: DiagramPlan["nodes"], edges: DiagramPlan["edges"] = []): DiagramPlan {
-  return { title: "Board", nodes, edges };
+function plan(
+  nodes: readonly {
+    id: string;
+    label: string;
+    kind?: DiagramPlan["nodes"][number]["kind"];
+  }[],
+  edges: DiagramPlan["edges"] = [],
+): DiagramPlan {
+  // Most tests do not care about the shape, so a plain card is the default.
+  return {
+    title: "Board",
+    nodes: nodes.map((node) => ({ kind: "service" as const, ...node })),
+    edges,
+  };
 }
 
 function overlaps(
@@ -185,5 +197,226 @@ describe("packArtifacts", () => {
 
   test("is the same on every run", () => {
     expect(packArtifacts([one, two])).toEqual(packArtifacts([one, two]));
+  });
+});
+
+describe("edge routing", () => {
+  type Point = { x: number; y: number };
+
+  function segments(points: readonly Point[]): { from: Point; to: Point }[] {
+    return points.slice(1).map((to, index) => ({ from: points[index]!, to }));
+  }
+
+  /** Whether a segment passes through a box's interior, borders excluded. */
+  function crosses(
+    route: readonly Point[],
+    node: { x: number; y: number; width: number; height: number },
+  ): boolean {
+    const inner = {
+      left: node.x + 0.5,
+      right: node.x + node.width - 0.5,
+      top: node.y + 0.5,
+      bottom: node.y + node.height - 0.5,
+    };
+
+    return segments(route).some(({ from, to }) => {
+      if (from.y === to.y) {
+        return (
+          from.y > inner.top &&
+          from.y < inner.bottom &&
+          Math.max(from.x, to.x) > inner.left &&
+          Math.min(from.x, to.x) < inner.right
+        );
+      }
+      return (
+        from.x > inner.left &&
+        from.x < inner.right &&
+        Math.max(from.y, to.y) > inner.top &&
+        Math.min(from.y, to.y) < inner.bottom
+      );
+    });
+  }
+
+  function edgeOf(layout: ReturnType<typeof layoutPlan>, from: string, to: string) {
+    const edge = layout.edges.find(
+      (entry) => entry.from === from && entry.to === to,
+    );
+    if (!edge) throw new Error(`no edge ${from} -> ${to}`);
+    return edge;
+  }
+
+  function byId(layout: ReturnType<typeof layoutPlan>) {
+    return new Map(layout.nodes.map((node) => [node.id, node]));
+  }
+
+  test("makes every segment horizontal or vertical", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+          { id: "c", label: "C" },
+          { id: "d", label: "D" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "a", to: "c" },
+          { from: "b", to: "d" },
+          { from: "c", to: "d" },
+          { from: "d", to: "a" },
+        ],
+      ),
+    );
+
+    for (const edge of layout.edges) {
+      for (const { from, to } of segments(edge.points)) {
+        expect(from.x === to.x || from.y === to.y).toBe(true);
+      }
+    }
+  });
+
+  test("drops straight when the target sits directly below", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+        ],
+        [{ from: "a", to: "b" }],
+      ),
+    );
+
+    const route = edgeOf(layout, "a", "b").points;
+    expect(route).toHaveLength(2);
+    expect(route[0]!.x).toBe(route[1]!.x);
+  });
+
+  test("elbows through the gap when the target is beside, not under", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+          { id: "c", label: "C" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "a", to: "c" },
+        ],
+      ),
+    );
+
+    const nodes = byId(layout);
+    const route = edgeOf(layout, "a", "b").points;
+
+    expect(route).toHaveLength(4);
+    // One turn, in the empty band between the two ranks.
+    expect(route[1]!.y).toBe(route[2]!.y);
+    expect(route[0]!.x).toBe(route[1]!.x);
+    expect(route[2]!.x).toBe(route[3]!.x);
+    expect(route[1]!.y).toBeGreaterThan(
+      nodes.get("a")!.y + nodes.get("a")!.height,
+    );
+    expect(route[1]!.y).toBeLessThan(nodes.get("b")!.y);
+  });
+
+  test("takes a back-edge around the boxes, not through them", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "b", to: "a" },
+        ],
+      ),
+    );
+
+    const nodes = byId(layout);
+    const route = edgeOf(layout, "b", "a").points;
+    const right = Math.max(
+      nodes.get("a")!.x + nodes.get("a")!.width,
+      nodes.get("b")!.x + nodes.get("b")!.width,
+    );
+
+    expect(route.length).toBeGreaterThan(2);
+    for (const node of layout.nodes) expect(crosses(route, node)).toBe(false);
+    // It leaves to the right of both boxes and comes back.
+    expect(Math.max(...route.map((point) => point.x))).toBeGreaterThan(right);
+  });
+
+  test("routes a rank-skipping edge around the rank in between", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+          { id: "c", label: "C" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "b", to: "c" },
+          { from: "a", to: "c" },
+        ],
+      ),
+    );
+
+    const route = edgeOf(layout, "a", "c").points;
+
+    expect(route.length).toBeGreaterThan(4);
+    for (const node of layout.nodes) {
+      if (node.id === "a" || node.id === "c") continue;
+      expect(crosses(route, node)).toBe(false);
+    }
+  });
+
+  test("loops a self transition out of its box and back", () => {
+    const layout = layoutPlan(
+      plan([{ id: "s", label: "Idle", kind: "state" }], [
+        { from: "s", to: "s", label: "retry" },
+      ]),
+    );
+
+    const node = byId(layout).get("s")!;
+    const route = edgeOf(layout, "s", "s").points;
+
+    expect(route).toHaveLength(4);
+    expect(route[0]!.x).toBe(node.x + node.width);
+    expect(route[route.length - 1]!.x).toBe(node.x + node.width);
+    expect(route[0]!.y).not.toBe(route[route.length - 1]!.y);
+    expect(Math.max(...route.map((point) => point.x))).toBeGreaterThan(
+      node.x + node.width,
+    );
+  });
+
+  test("keeps every arrow inside the artifact, channel and all", () => {
+    const layout = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+          { id: "c", label: "C" },
+          { id: "d", label: "D" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "a", to: "c" },
+          { from: "c", to: "d" },
+          { from: "d", to: "a" },
+          { from: "a", to: "d" },
+        ],
+      ),
+    );
+
+    for (const edge of layout.edges) {
+      for (const point of edge.points) {
+        expect(point.x).toBeGreaterThanOrEqual(0);
+        expect(point.y).toBeGreaterThanOrEqual(0);
+        expect(point.x).toBeLessThanOrEqual(layout.width);
+        expect(point.y).toBeLessThanOrEqual(layout.height);
+      }
+    }
   });
 });

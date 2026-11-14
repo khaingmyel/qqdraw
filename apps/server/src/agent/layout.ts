@@ -26,13 +26,26 @@ export type LaidOutNode = PlanNode & {
   /** Both are fixed before layout, so arrows can be clipped to them. */
   width: number;
   height: number;
+  /** Which rank it sits in, top to bottom. Routing reads this to choose a side. */
+  rank: number;
 };
+
+export type RoutePoint = { x: number; y: number };
+
+/**
+ * A plan edge with the path its arrow follows, in artifact coordinates.
+ *
+ * The path is computed here rather than in the builder because it is geometry,
+ * and it is the part that decides whether the picture reads cleanly: an arrow
+ * that travels in the gaps between ranks never crosses a box.
+ */
+export type LaidOutEdge = PlanEdge & { points: RoutePoint[] };
 
 export type LaidOutPlan = {
   title: string;
   /** In draw order: top rank first, left to right, so a reveal reads downwards. */
   nodes: LaidOutNode[];
-  edges: PlanEdge[];
+  edges: LaidOutEdge[];
   /** The artifact's size, which is how the supervisor reserves space for it. */
   width: number;
   height: number;
@@ -50,6 +63,16 @@ export const ARTIFACT_PADDING = 24;
 
 /** The square a start or end mark occupies. A dot, not a box. */
 export const MARKER_SIZE = 32;
+
+/** How far a self-transition stands off its box, and how far it rises. */
+const LOOP_OUT = 36;
+const LOOP_RISE = 12;
+/** Clearance beyond the right of the graph for a back-edge or a rank skip. */
+const CHANNEL_GAP = 32;
+/** Separation between channels, so two routed edges do not share one line. */
+const CHANNEL_STEP = 14;
+/** Below this a coordinate is the same coordinate, not a small offset. */
+const ROUTE_EPSILON = 1;
 
 /**
  * Room above the first rank for the region's heading.
@@ -227,6 +250,154 @@ function orderColumns(
   return columns;
 }
 
+/**
+ * Whether an edge has to go around the outside of the graph.
+ *
+ * A downward edge to the very next rank can elbow through the gap between them.
+ * A back-edge, or a downward edge that skips ranks, has to leave that gap and
+ * come back, so it needs a channel to the right of every box.
+ */
+function needsChannel(from: LaidOutNode, to: LaidOutNode): boolean {
+  return from.id !== to.id && to.rank !== from.rank && to.rank !== from.rank + 1;
+}
+
+/**
+ * The path an arrow takes between two boxes, in artifact coordinates.
+ *
+ * Orthogonal on purpose: every segment is either horizontal or vertical, and the
+ * horizontals sit in the empty band between ranks. A straight centre-to-centre
+ * line is shorter, but it cuts through the gap diagonally, through any box that
+ * happens to sit in the way, and reads as a scribble once a diagram has more
+ * than a handful of edges.
+ *
+ * The cases, in the order they are tried:
+ *
+ *   same box            → a small loop out of its right side
+ *   same rank           → through the gap beside them, or below the rank when
+ *                         another box sits in that gap
+ *   next rank down      → one elbow halfway through the gap
+ *   further down        → out into the first gap, down a channel on the right,
+ *                         back in through the gap above the target
+ *   upwards (back-edge) → down into the gap, up the channel, in from below
+ *
+ * Only the first and last points touch a box, so the arrow is bound to the same
+ * shapes it was before; the points between them stay inside gaps.
+ */
+function routeEdge(
+  from: LaidOutNode,
+  to: LaidOutNode,
+  channel: number | undefined,
+  nodes: readonly LaidOutNode[],
+): RoutePoint[] {
+  const fromLeft = from.x;
+  const fromRight = from.x + from.width;
+  const fromTop = from.y;
+  const fromBottom = from.y + from.height;
+  const toLeft = to.x;
+  const toRight = to.x + to.width;
+  const toTop = to.y;
+  const toBottom = to.y + to.height;
+  const fromCx = fromLeft + from.width / 2;
+  const toCx = toLeft + to.width / 2;
+  const fromCy = fromTop + from.height / 2;
+  const toCy = toTop + to.height / 2;
+
+  // A state that moves to itself loops out and back, rather than becoming a
+  // zero-length arrow that no reader can see.
+  if (from.id === to.id) {
+    return [
+      { x: fromRight, y: fromCy + LOOP_RISE },
+      { x: fromRight + LOOP_OUT, y: fromCy + LOOP_RISE },
+      { x: fromRight + LOOP_OUT, y: fromCy - LOOP_RISE },
+      { x: fromRight, y: fromCy - LOOP_RISE },
+    ];
+  }
+
+  if (from.rank === to.rank) {
+    const toTheRight = toLeft >= fromLeft;
+    const x1 = toTheRight ? fromRight : fromLeft;
+    const x2 = toTheRight ? toLeft : toRight;
+    const midX = (x1 + x2) / 2;
+
+    // The gap beside two boxes is clear unless a third box in the same rank sits
+    // in the middle of it.
+    const blocked = nodes.some(
+      (node) =>
+        node.rank === from.rank &&
+        node.id !== from.id &&
+        node.id !== to.id &&
+        midX > node.x &&
+        midX < node.x + node.width,
+    );
+
+    if (!blocked) {
+      if (Math.abs(fromCy - toCy) <= ROUTE_EPSILON) {
+        return [
+          { x: x1, y: fromCy },
+          { x: x2, y: toCy },
+        ];
+      }
+      return [
+        { x: x1, y: fromCy },
+        { x: midX, y: fromCy },
+        { x: midX, y: toCy },
+        { x: x2, y: toCy },
+      ];
+    }
+
+    // Boxes in the way: drop below the rank, cross, and come back up.
+    const below = Math.max(fromBottom, toBottom) + RANK_GAP / 2;
+    return [
+      { x: fromCx, y: fromBottom },
+      { x: fromCx, y: below },
+      { x: toCx, y: below },
+      { x: toCx, y: toBottom },
+    ];
+  }
+
+  if (to.rank > from.rank) {
+    const start = { x: fromCx, y: fromBottom };
+    const end = { x: toCx, y: toTop };
+
+    // The next rank down: a straight drop when the boxes line up, otherwise one
+    // elbow halfway through the gap. Either way the path stays in the gap.
+    if (to.rank === from.rank + 1) {
+      if (Math.abs(fromCx - toCx) <= ROUTE_EPSILON) return [start, end];
+      const midY = (fromBottom + toTop) / 2;
+      return [start, { x: fromCx, y: midY }, { x: toCx, y: midY }, end];
+    }
+
+    // Further down: leave through the first gap, run down a channel to the right
+    // of every box, and enter through the gap above the target. A straight drop
+    // here would pass through whatever sits on the ranks in between.
+    const below = fromBottom + RANK_GAP / 2;
+    const above = toTop - RANK_GAP / 2;
+    const at = channel ?? fromRight + CHANNEL_GAP;
+    return [
+      start,
+      { x: fromCx, y: below },
+      { x: at, y: below },
+      { x: at, y: above },
+      { x: toCx, y: above },
+      end,
+    ];
+  }
+
+  // A back-edge: down into the gap below the source, up the channel, and in from
+  // below the target. Every segment stays in a gap, so no box is crossed.
+  const belowSource = fromBottom + RANK_GAP / 2;
+  const belowTarget = toBottom + RANK_GAP / 2;
+  const at = channel ?? fromRight + CHANNEL_GAP;
+  return [
+    { x: fromCx, y: fromBottom },
+    { x: fromCx, y: belowSource },
+    { x: at, y: belowSource },
+    { x: at, y: belowTarget },
+    { x: toCx, y: belowTarget },
+    { x: toCx, y: toBottom },
+  ];
+}
+
 export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const ids = plan.nodes.map((node) => node.id);
@@ -267,6 +438,7 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
         y: Math.round(y + (rowHeight - size.height) / 2),
         width: size.width,
         height: size.height,
+        rank: at,
       });
 
       x += size.width + NODE_GAP;
@@ -275,12 +447,50 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
     y += rowHeight + RANK_GAP;
   }
 
+  const lastBottom = Math.max(ARTIFACT_PADDING, y - RANK_GAP);
+  const baseRight = nodes.reduce(
+    (right, node) => Math.max(right, node.x + node.width),
+    ARTIFACT_PADDING,
+  );
+
+  // A channel per edge that has to go around the outside, so two back-edges do
+  // not draw over each other. Numbered in edge order, which keeps layout
+  // deterministic.
+  let channels = 0;
+  const laidOutNodes = new Map(nodes.map((node) => [node.id, node]));
+  const edges: LaidOutEdge[] = plan.edges.map((edge) => {
+    const from = laidOutNodes.get(edge.from);
+    const to = laidOutNodes.get(edge.to);
+    if (!from || !to) return { ...edge, points: [] };
+
+    const channel = needsChannel(from, to)
+      ? baseRight + CHANNEL_GAP + channels++ * CHANNEL_STEP
+      : undefined;
+
+    return { ...edge, points: routeEdge(from, to, channel, nodes) };
+  });
+
+  const routePoints = edges.flatMap((edge) => edge.points);
+  const maxRight = routePoints.reduce(
+    (right, point) => Math.max(right, point.x),
+    baseRight,
+  );
+  const maxBottom = routePoints.reduce(
+    (bottom, point) => Math.max(bottom, point.y),
+    lastBottom,
+  );
+
   return {
     title: plan.title,
     nodes,
-    edges: plan.edges,
-    width: contentWidth + ARTIFACT_PADDING * 2,
-    height: Math.max(ARTIFACT_PADDING, y - RANK_GAP) + ARTIFACT_PADDING,
+    edges,
+    // A channel sits past the boxes, so the artifact grows to hold it rather than
+    // letting the arrow hang outside its own frame.
+    width: Math.max(
+      contentWidth + ARTIFACT_PADDING * 2,
+      maxRight + ARTIFACT_PADDING,
+    ),
+    height: maxBottom + ARTIFACT_PADDING,
   };
 }
 
