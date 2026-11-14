@@ -302,7 +302,7 @@ export function SettingsPanel({
 
           <Row
             title="Turns per hour"
-            description={`How many requests one account may start each hour. A turn costs money and seconds, so the budget follows the account rather than the board. Blank uses this deployment's default of ${agentAsksPerHourDefault}.`}
+            description={`How many requests one account may start each hour. A turn costs money and seconds, so the budget follows the account rather than the board. Accounts on the allow-list are exempt, so under “Only whitelisted” this number never applies. Blank uses this deployment's default of ${agentAsksPerHourDefault}.`}
           >
             <div className="flex items-center gap-2">
               <input
@@ -341,8 +341,10 @@ export function SettingsPanel({
           <div className="border-b border-line py-4">
             <p className="text-[13px] font-medium">Allow-list</p>
             <p className="mt-1 text-[11px] leading-relaxed text-secondary">
-              Only used when access is “Only whitelisted”. The account must have
-              signed in once, so it has an email address to match.
+              Listed accounts are never throttled: they get unlimited turns, and
+              under “Only whitelisted” they are also the only ones let in. The
+              account must have signed in once, so it has an email address to
+              match.
             </p>
 
             <form
@@ -395,6 +397,9 @@ export function SettingsPanel({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-3">
+                      <span className="rounded-control border border-line px-1.5 py-0.5 font-mono text-[10px] text-secondary">
+                        unlimited
+                      </span>
                       <span className="font-mono text-[10px] text-muted">
                         {formatRelativeTime(entry.addedAt)}
                       </span>

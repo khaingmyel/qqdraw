@@ -101,6 +101,58 @@ export function askLimitFor(settings: PlatformSettings): number {
   return settings.agentAsksPerHour ?? env.agentAsksPerHour;
 }
 
+/** Is this account on the agent allow-list? */
+export async function isAiWhitelisted(userId: string): Promise<boolean> {
+  const [listed] = await db
+    .select({ userId: platformAiWhitelist.userId })
+    .from(platformAiWhitelist)
+    .where(eq(platformAiWhitelist.userId, userId));
+
+  return listed !== undefined;
+}
+
+/**
+ * The decision, written without the reads, so a test can hand it literals.
+ *
+ * The allow-list means two things, and both are decided here: the list is who may
+ * enter when access is restricted, and it is who is exempt from the hourly turn
+ * budget. The second meaning holds under `everyone` as well — an administrator
+ * who lists an account while everyone may ask is saying "this one is trusted",
+ * not "this one is no more trusted than the rest".
+ */
+export function capabilityFrom(
+  settings: PlatformSettings,
+  userId: string | null,
+  listed: boolean,
+): AiCapability {
+  if (!settings.aiEnabled) {
+    return {
+      enabled: false,
+      allowed: false,
+      reason: "off",
+      unlimitedTurns: false,
+    };
+  }
+  if (!userId) {
+    return {
+      enabled: true,
+      allowed: false,
+      reason: "sign-in",
+      unlimitedTurns: false,
+    };
+  }
+  if (!listed && settings.aiAccess === "whitelist") {
+    return {
+      enabled: true,
+      allowed: false,
+      reason: "not-whitelisted",
+      unlimitedTurns: false,
+    };
+  }
+
+  return { enabled: true, allowed: true, reason: null, unlimitedTurns: listed };
+}
+
 /**
  * The platform switch and the caller's place in it, in one answer.
  *
@@ -116,25 +168,11 @@ export async function aiCapabilityFor(
   settings?: PlatformSettings,
 ): Promise<AiCapability> {
   const row = settings ?? (await getPlatformSettings());
+  // Asked even under `everyone`, where the list does not gate entry: it still
+  // decides whether this caller is exempt from the turn budget.
+  const listed = userId !== null && (await isAiWhitelisted(userId));
 
-  if (!row.aiEnabled) {
-    return { enabled: false, allowed: false, reason: "off" };
-  }
-  if (!userId) {
-    return { enabled: true, allowed: false, reason: "sign-in" };
-  }
-  if (row.aiAccess === "everyone") {
-    return { enabled: true, allowed: true, reason: null };
-  }
-
-  const [listed] = await db
-    .select({ userId: platformAiWhitelist.userId })
-    .from(platformAiWhitelist)
-    .where(eq(platformAiWhitelist.userId, userId));
-
-  return listed
-    ? { enabled: true, allowed: true, reason: null }
-    : { enabled: true, allowed: false, reason: "not-whitelisted" };
+  return capabilityFrom(row, userId, listed);
 }
 
 /** The allow-list with account details, newest addition first. */

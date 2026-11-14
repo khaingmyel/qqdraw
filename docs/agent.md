@@ -1204,6 +1204,13 @@ without a redeploy. The column is nullable on purpose: `null` means "follow
 file, and copying the variable into the row would turn a default into a value
 that outlives the deploy that set it.
 
+Accounts on the agent allow-list are exempt from the budget: they get unlimited
+turns, and an exempt ask is not recorded, so unlisting an account hands it a
+fresh budget rather than a debt. Under **Only whitelisted** access that means the
+budget never applies at all — everyone who may ask is listed — which is the
+intended trade, because the list is already an administrator vouching for those
+accounts one at a time.
+
 `AGENT_DELAY_SCALE` sets how slow a turn is drawn. It multiplies the waits and
 divides the cursor's speed: 2 draws at half speed. The cursor's _cadence_ is not
 scaled, because the canvas draws whatever waypoint it last heard — a slower

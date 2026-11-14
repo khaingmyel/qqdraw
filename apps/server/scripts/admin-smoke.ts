@@ -50,6 +50,33 @@ async function json(path: string, cookie?: string): Promise<unknown> {
   return response.json();
 }
 
+/**
+ * What `/me` says about the agent for a signed-in account — the same answer the
+ * ask handler budgets with.
+ *
+ * `null` when this deployment has development sign-in turned off, so the check
+ * is skipped rather than failed on a deployment where the door does not exist.
+ */
+async function aiFor(
+  email: string,
+): Promise<{ allowed: boolean; unlimitedTurns: boolean } | null> {
+  const signIn = await fetch(`${BASE}/api/auth/dev`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  if (signIn.status === 404) return null;
+
+  assert(signIn.status === 200, `dev sign-in returned ${signIn.status}`);
+  const [setCookie] = signIn.headers.getSetCookie();
+  assert(setCookie, "dev sign-in sets a cookie");
+
+  const me = (await json("/api/auth/me", setCookie.split(";")[0]!)) as {
+    ai: { allowed: boolean; unlimitedTurns: boolean };
+  };
+  return me.ai;
+}
+
 async function main() {
   const server = Bun.spawn(["bun", "src/index.ts"], {
     cwd: new URL("..", import.meta.url).pathname,
@@ -430,6 +457,17 @@ async function main() {
       "the allow-list holds the account once",
     );
 
+    // Being listed is also the budget exemption, and `/me` is where a surface
+    // learns it — the same answer the ask handler skips the budget on.
+    const listedAi = await aiFor(AI_USER_EMAIL);
+    if (listedAi) {
+      assert(listedAi.allowed, "a listed account may use the agent");
+      assert(
+        listedAi.unlimitedTurns,
+        "a listed account is not throttled by the hour",
+      );
+    }
+
     const unknownAccount = await fetch(
       `${BASE}/api/admin/settings/ai/whitelist`,
       {
@@ -453,6 +491,16 @@ async function main() {
       !afterRemove.whitelist.some((item) => item.userId === entry.userId),
       "the removed account is gone from the allow-list",
     );
+
+    // Removal returns the account to the budget. Only the exemption is asserted:
+    // whether it may ask at all still depends on the access mode.
+    const unlistedAi = await aiFor(AI_USER_EMAIL);
+    if (unlistedAi) {
+      assert(
+        !unlistedAi.unlimitedTurns,
+        "removing the account puts it back on the hourly budget",
+      );
+    }
 
     const removedAgain = await fetch(
       `${BASE}/api/admin/settings/ai/whitelist/${entry.userId}`,

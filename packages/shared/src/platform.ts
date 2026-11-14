@@ -18,11 +18,18 @@ export type AiAccess = (typeof AI_ACCESS_MODES)[number];
  * board still shows the dock so the door is discoverable), `"off"` means the
  * platform switch is off, and `"not-whitelisted"` means the account is outside
  * the allow-list. The WS handler enforces the same answer again, server-side.
+ *
+ * `unlimitedTurns` is the allow-list's second meaning. Listing an account says
+ * the administrator trusts it, and a trusted account is not who the hourly
+ * budget was written for, so a listed account asks as often as it likes. It is
+ * `false` whenever `allowed` is, for the same reason a refusal cannot be
+ * unlimited.
  */
 export type AiCapability = {
   enabled: boolean;
   allowed: boolean;
   reason: "off" | "sign-in" | "not-whitelisted" | null;
+  unlimitedTurns: boolean;
 };
 
 export type PlatformSettings = {

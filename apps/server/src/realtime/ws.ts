@@ -19,7 +19,7 @@ import {
   saveComment,
   saveCommentResolved,
 } from "../boards/service.ts";
-import { askBudget } from "../agent/budget.ts";
+import { askBudget, type AskVerdict } from "../agent/budget.ts";
 import { plannerFromEnv } from "../agent/planner.ts";
 import { revertTurn } from "../agent/revert.ts";
 import { askOrigin, LocalOrchestrator, roomBoard } from "../agent/run.ts";
@@ -473,10 +473,14 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
         // Checked after the busy test so a refusal that cost nothing does not
         // spend a turn of the budget. The limit is read per ask, so a change in
         // the dashboard applies to the next turn rather than at the next deploy.
-        const verdict = askBudget.take(
-          session.accountId,
-          askLimitFor(settings),
-        );
+        //
+        // An allow-listed account is the trusted circle and is not throttled, so
+        // the budget is not consulted for it — and its asks are not recorded,
+        // because a turn that was never capped must not count against a cap the
+        // account could be given back the moment an administrator unlists it.
+        const verdict: AskVerdict = capability.unlimitedTurns
+          ? { allowed: true }
+          : askBudget.take(session.accountId, askLimitFor(settings));
         if (!verdict.allowed) {
           const minutes = Math.max(1, Math.ceil(verdict.retryAfterMs / 60_000));
           send(session, {
