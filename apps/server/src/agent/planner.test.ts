@@ -9,11 +9,30 @@ import {
   type FetchLike,
 } from "./planner";
 import { parseAgentPlan, parsePartition, type Partition } from "./partition";
+import type { Brief } from "./brief";
 
 function asPartition(value: unknown): Partition {
   const parsed = parsePartition(value);
   if (!parsed.ok) throw new Error(parsed.error);
   return parsed.partition;
+}
+
+/**
+ * A brief with only the fields a test cares about set.
+ *
+ * The whole point of the brief is that every field but the tool is optional, so
+ * a helper that defaults them to `null` keeps each test reading as the one
+ * judgement it is about.
+ */
+function BRIEF(overrides: Partial<Brief> = {}): Brief {
+  return {
+    tool: "diagram",
+    strategy: null,
+    template: null,
+    dialect: null,
+    domain: null,
+    ...overrides,
+  };
 }
 
 const DRAWABLE = {
@@ -304,11 +323,7 @@ describe("createLlmPlanner", () => {
     const planner = createLlmPlanner({
       model: "test-model",
       transport,
-      dialect: async () => ({
-        dialect: "sequence",
-        probability: 0.9,
-        source: "model",
-      }),
+      brief: async () => BRIEF({ dialect: "sequence" }),
     });
 
     await planner.partition({
@@ -339,7 +354,7 @@ describe("createLlmPlanner", () => {
     const planner = createLlmPlanner({
       model: "test-model",
       transport,
-      dialect: async () => {
+      brief: async () => {
         throw new Error("connection refused");
       },
     });
@@ -669,15 +684,13 @@ describe("createPlanner", () => {
   });
 });
 
-describe("the judged domain", () => {
-  const CLOUD = { domain: "cloud" as const, probability: 0.9, source: "model" as const };
-
+describe("the judged brief", () => {
   test("adds the cloud section to the system prompt, not to the request", async () => {
     const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
     const planner = createLlmPlanner({
       model: "test-model",
       transport,
-      domain: async () => CLOUD,
+      brief: async () => BRIEF({ domain: "cloud" }),
     });
 
     await planner.partition({
@@ -688,9 +701,47 @@ describe("the judged domain", () => {
     const system = requests[0]!.messages[0]!.content;
     expect(system).toContain("deployed infrastructure");
     expect(system).toContain("subgraph");
+
     // The request is still the request: the section shapes the vocabulary, it
-    // does not become part of what was asked.
-    expect(requests[0]!.messages[1]!.content).toBe("where do the orders run");
+    // does not become part of what was asked. The tool hint rides beside it, and
+    // the cloud section does not leak into the user's turn.
+    const user = requests[0]!.messages[1]!.content;
+    expect(user.startsWith("where do the orders run")).toBe(true);
+    expect(user).not.toContain("deployed infrastructure");
+    expect(user).not.toContain("subgraph");
+  });
+
+  test("adds the strategy section to the system prompt", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    await createLlmPlanner({
+      model: "test-model",
+      transport,
+      brief: async () => BRIEF({ tool: "scaffold", strategy: "critique" }),
+    }).partition({
+      prompt: "a retro for sprint 12",
+      signal: new AbortController().signal,
+    });
+
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toContain("finding what is wrong");
+    expect(system).toContain("Be specific enough to act on");
+  });
+
+  test("names a scaffold's template beside the request", async () => {
+    const { requests, transport } = scripted([JSON.stringify(DRAWABLE)]);
+    await createLlmPlanner({
+      model: "test-model",
+      transport,
+      brief: async () =>
+        BRIEF({ tool: "scaffold", template: "retro", strategy: "critique" }),
+    }).partition({
+      prompt: "a retro for sprint 12",
+      signal: new AbortController().signal,
+    });
+
+    const user = requests[0]!.messages[1]!.content;
+    expect(user).toContain('Answer in mode "scaffold"');
+    expect(user).toContain('"template": "retro"');
   });
 
   test("leaves the prompt byte-for-byte alone when nothing is judged", async () => {
@@ -704,13 +755,13 @@ describe("the judged domain", () => {
     await createLlmPlanner({
       model: "test-model",
       transport: judged.transport,
-      domain: async () => null,
+      brief: async () => null,
     }).partition({
       prompt: "checkout",
       signal: new AbortController().signal,
     });
 
-    expect(judged.requests[0]!.messages[0]).toEqual(plain.requests[0]!.messages[0]);
+    expect(judged.requests[0]!.messages).toEqual(plain.requests[0]!.messages);
   });
 
   test("still draws when the judge fails", async () => {
@@ -718,7 +769,7 @@ describe("the judged domain", () => {
     const planner = createLlmPlanner({
       model: "test-model",
       transport,
-      domain: async () => {
+      brief: async () => {
         throw new Error("systemone is down");
       },
     });
@@ -736,7 +787,7 @@ describe("the judged domain", () => {
     );
   });
 
-  test("asks both judges before the request goes out", async () => {
+  test("is asked once, before the request goes out", async () => {
     const order: string[] = [];
     const { transport } = scripted([JSON.stringify(DRAWABLE)]);
 
@@ -748,20 +799,17 @@ describe("the judged domain", () => {
           return transport.complete(request);
         },
       },
-      dialect: async () => {
-        order.push("dialect");
-        return { dialect: "flowchart", probability: 0.9, source: "model" };
-      },
-      domain: async () => {
-        order.push("domain");
-        return CLOUD;
+      brief: async () => {
+        order.push("brief");
+        return BRIEF({ domain: "cloud" });
       },
     }).partition({
       prompt: "where do the orders run",
       signal: new AbortController().signal,
     });
 
-    expect(order.at(-1)).toBe("model");
-    expect(order.slice(0, 2).sort()).toEqual(["dialect", "domain"]);
+    // One judgement, one request, then the model: the brief is on the critical
+    // path of a drawing that promises to land inside five seconds.
+    expect(order).toEqual(["brief", "model"]);
   });
 });

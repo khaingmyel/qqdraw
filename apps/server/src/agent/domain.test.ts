@@ -1,36 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { CLOUD_PROBABILITY, decideDomain, domainGuidance } from "./domain";
-import type { SystemOneTransport, WireResult } from "./system-one";
+import { CLOUD_PROBABILITY, domainGuidance, namedDomain } from "./domain";
 
-/** A transport that answers the one question and keeps what it was asked. */
-function answering(probability: number) {
-  const calls: Parameters<SystemOneTransport["systemOne"]>[0][] = [];
-
-  const transport: SystemOneTransport = {
-    async systemOne(request) {
-      calls.push(request);
-      return {
-        model: "jev-test",
-        answers: { cloud: { type: "noul", noul: probability } },
-        usage: { input_tokens: 12, output_tokens: 0 },
-      } as WireResult;
-    },
-  };
-
-  return { transport, calls };
-}
-
-/** A transport that answers with something that is not a Noul. */
-const silent: SystemOneTransport = {
-  async systemOne() {
-    return { model: "jev-test", answers: {}, usage: null } as WireResult;
-  },
-};
-
-describe("decideDomain", () => {
-  test("settles a request that names cloud infrastructure without asking", async () => {
-    const { transport, calls } = answering(0);
-
+describe("namedDomain", () => {
+  test("settles a request that names cloud infrastructure without judging it", () => {
     for (const prompt of [
       "draw our AWS architecture",
       "the VPC layout for the payments service",
@@ -38,87 +10,28 @@ describe("decideDomain", () => {
       "a cloud architecture for a video site",
       "network diagram of the office",
     ]) {
-      const hint = await decideDomain(prompt, undefined, { transport });
-
-      expect(hint).toEqual({ domain: "cloud", probability: 1, source: "named" });
+      expect(namedDomain(prompt)).toBe("cloud");
     }
-
-    // A named request costs no round trip.
-    expect(calls).toHaveLength(0);
   });
 
-  test("leaves an ordinary request to the model", async () => {
-    const { transport, calls } = answering(0.1);
-
+  test("leaves an ordinary request to the model", () => {
     // Neither of these is about deployment, and neither names a product.
-    expect(
-      await decideDomain("the architecture of Shopify", undefined, { transport }),
-    ).toBeNull();
-    expect(
-      await decideDomain("integrate x cos x", undefined, { transport }),
-    ).toBeNull();
-
-    expect(calls).toHaveLength(2);
+    expect(namedDomain("the architecture of Shopify")).toBeNull();
+    expect(namedDomain("integrate x cos x")).toBeNull();
+    expect(namedDomain("a sequence diagram of signing in")).toBeNull();
   });
 
-  test("takes a confident answer, and says nothing below the threshold", async () => {
-    const sure = answering(0.92);
-    expect(
-      await decideDomain("where does the order service run", undefined, {
-        transport: sure.transport,
-      }),
-    ).toEqual({ domain: "cloud", probability: 0.92, source: "model" });
-
-    const unsure = answering(CLOUD_PROBABILITY - 0.01);
-    expect(
-      await decideDomain("where does the order service run", undefined, {
-        transport: unsure.transport,
-      }),
-    ).toBeNull();
+  test("does not fire on a word that merely contains a product name", () => {
+    // "lambda" is a calculus as often as a function, and "region" is anywhere.
+    expect(namedDomain("the lambda calculus")).toBeNull();
+    expect(namedDomain("our region's sales plan")).toBeNull();
   });
+});
 
-  test("takes the threshold as inclusive at the useful end", async () => {
-    const exactly = answering(CLOUD_PROBABILITY);
-    expect(
-      await decideDomain("where does the order service run", undefined, {
-        transport: exactly.transport,
-      }),
-    ).not.toBeNull();
-  });
-
-  test("asks one question, naming the request", async () => {
-    const { transport, calls } = answering(0.9);
-    await decideDomain("where does the order service run", undefined, {
-      transport,
-    });
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.state).toEqual({
-      request: "where does the order service run",
-    });
-    expect(Object.keys(calls[0]!.questions)).toEqual(["cloud"]);
-  });
-
-  test("raises when the answer is missing, rather than reading it as no domain", async () => {
-    // "could not ask" and "not deployment" must not look the same to the caller.
-    await expect(
-      decideDomain("where does the order service run", undefined, {
-        transport: silent,
-      }),
-    ).rejects.toThrow();
-  });
-
-  test("asks nothing once the turn has been cancelled", async () => {
-    const { transport, calls } = answering(0.9);
-    const aborted = new AbortController();
-    aborted.abort();
-
-    expect(
-      await decideDomain("where does the order service run", aborted.signal, {
-        transport,
-      }),
-    ).toBeNull();
-    expect(calls).toHaveLength(0);
+describe("one threshold", () => {
+  test("is a probability, not a confidence, so it sits where a person would put it", () => {
+    expect(CLOUD_PROBABILITY).toBeGreaterThan(0.5);
+    expect(CLOUD_PROBABILITY).toBeLessThan(1);
   });
 });
 
