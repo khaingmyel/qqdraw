@@ -188,7 +188,61 @@ What healthy looks like in the log:
 
 Then, in a browser: open a board, confirm the canvas fades in already framed,
 draw something, and watch a second tab see it. Sign-in, if Google is configured,
-is a separate check — see below.
+is a separate check — see the `redirect_uri_mismatch` row below.
+
+## The administrator
+
+`/admin` is a separate door from the product's accounts: a username and a
+password seeded from the environment, not Google. Nothing is run by hand — the
+API creates it on boot, after it confirms Postgres is reachable and before it
+starts listening (`ensureDefaultAdmin`, called from `apps/server/src/index.ts`).
+The entrypoint has applied migrations by then, so the table is always there.
+
+```bash
+# in /home/admin/qqdraw/.env
+PLATFORM_ADMIN_USERNAME=admin
+PLATFORM_ADMIN_PASSWORD=…        # 8-200 characters
+
+docker compose up -d app         # env_file is read when the container is created
+docker logs --tail 20 qqdraw-app # expect "platform admin   admin (created)"
+```
+
+Then sign in at `https://<host>/admin`. The `up -d` is load-bearing: the
+container's environment comes from `env_file`, so editing `.env` without
+recreating the container changes nothing, and a recreated one is the only place
+the new values exist.
+
+The seed is **create-only**. An existing row is left alone (`present`), so a
+restart never overwrites a password that was changed after the first boot.
+`PLATFORM_ADMIN_RESET_PASSWORD=1` is the deliberate exception: the next boot
+rewrites the password and says `(reset)`. That is how a forgotten password is
+recovered without a database prompt — and it has to be set back to `0` and the
+container recreated afterwards, or every restart will keep rewriting the
+password from `.env`.
+
+Three things worth knowing before relying on it:
+
+- **Both variables or neither.** A lone username or a lone password fails
+  validation at boot, and the container crash-loops instead of serving the
+  dashboard's "not configured" state.
+- **A reset does not end sessions.** Browsers already signed in stay signed in
+  until their session expires — 12 hours by default
+  (`PLATFORM_ADMIN_SESSION_TTL_HOURS`).
+- **The seeded account cannot be deleted while its variables are set**; the next
+  boot creates it again. To hand the dashboard to other people, create their
+  accounts at `/admin/admins` and either keep the seeded one as the break-glass
+  login or move the variables to new credentials.
+
+The same function backs the local script, which is usable inside the container
+once it has been recreated with the variables in its environment:
+
+```bash
+docker compose exec app bun run --cwd apps/server admin:seed
+```
+
+If the seed fails — usually because migrations were not applied — the API stays
+up: it logs `Could not seed the platform administrator…` and `/admin` renders
+its "not configured" state until a restart succeeds.
 
 ## Bringing the agent up
 
@@ -207,18 +261,19 @@ toggled in the `/admin` dashboard and stored in Postgres, not in `.env`.
 
 ## Troubleshooting
 
-| Symptom                                                                            | Cause                                                       | Fix                                                                                                                                                                                                           |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rollout fails at "not running", logs show `DATABASE_URL must be set in production` | `.env` missing or not next to `docker-compose.yml`          | fix `DATABASE_URL`; the entrypoint retries Postgres, so this is a value problem, not a timing one                                                                                                             |
-| `docker compose up` fails with `port is already allocated`                         | another stack on the box holds 5432, 3000 or 3001           | move this stack instead of the other one: `POSTGRES_HOST_PORT=5433`, `APP_WEB_PORT`, `APP_API_PORT` in `.env`, then re-point the nginx `proxy_pass` lines                                                     |
-| Logs show migration attempts then `failed after 30 attempts`                       | Postgres never came up, or the URL points at the wrong host | `docker compose ps postgres`, then check the host is `postgres`, not `localhost`                                                                                                                              |
-| Site loads but every board call 404s                                               | nginx is not proxying `/api/`                               | check `location /api/` in `qqdraw.conf` and `nginx -t`                                                                                                                                                        |
-| Board loads, then "reconnecting" forever                                           | `/ws` upgrade not proxied                                   | the `location = /ws` block needs `Upgrade`/`Connection` headers                                                                                                                                               |
-| Sign-in fails with `redirect_uri_mismatch`                                         | the API built the callback from the request scheme          | set `GOOGLE_REDIRECT_URI=https://<host>/api/auth/google/callback` — a TLS-terminating proxy hides the original scheme                                                                                         |
-| Signed in, but the gallery is always empty                                         | the API call is not carrying the cookie                     | the web must call the same origin; check `NEXT_PUBLIC_API_URL` is the public origin and was baked at build time (`docker exec qqdraw-app grep -r "localhost:3001" apps/web/.next/static` should find nothing) |
-| Images render as empty frames after a redeploy                                     | the files volume was not mounted                            | `docker exec qqdraw-app ls /data/files`; check `qqdraw-files` in the compose file                                                                                                                             |
-| Health check never goes healthy but both services log fine                         | the API is not reachable on 3001 inside the container       | `docker exec qqdraw-app node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>console.log(r.status))"`                                                                                                   |
-| Rollout says it deployed but the old version is running                            | `APP_IMAGE_TAG` was not updated                             | the script verifies this and fails; look for `.env update failed` in `deploy.log`                                                                                                                             |
+| Symptom                                                                            | Cause                                                              | Fix                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rollout fails at "not running", logs show `DATABASE_URL must be set in production` | `.env` missing or not next to `docker-compose.yml`                 | fix `DATABASE_URL`; the entrypoint retries Postgres, so this is a value problem, not a timing one                                                                                                             |
+| `docker compose up` fails with `port is already allocated`                         | another stack on the box holds 5432, 3000 or 3001                  | move this stack instead of the other one: `POSTGRES_HOST_PORT=5433`, `APP_WEB_PORT`, `APP_API_PORT` in `.env`, then re-point the nginx `proxy_pass` lines                                                     |
+| Logs show migration attempts then `failed after 30 attempts`                       | Postgres never came up, or the URL points at the wrong host        | `docker compose ps postgres`, then check the host is `postgres`, not `localhost`                                                                                                                              |
+| Site loads but every board call 404s                                               | nginx is not proxying `/api/`                                      | check `location /api/` in `qqdraw.conf` and `nginx -t`                                                                                                                                                        |
+| Board loads, then "reconnecting" forever                                           | `/ws` upgrade not proxied                                          | the `location = /ws` block needs `Upgrade`/`Connection` headers                                                                                                                                               |
+| Sign-in fails with `redirect_uri_mismatch`                                         | the API built the callback from the request scheme                 | set `GOOGLE_REDIRECT_URI=https://<host>/api/auth/google/callback` — a TLS-terminating proxy hides the original scheme                                                                                         |
+| Signed in, but the gallery is always empty                                         | the API call is not carrying the cookie                            | the web must call the same origin; check `NEXT_PUBLIC_API_URL` is the public origin and was baked at build time (`docker exec qqdraw-app grep -r "localhost:3001" apps/web/.next/static` should find nothing) |
+| Images render as empty frames after a redeploy                                     | the files volume was not mounted                                   | `docker exec qqdraw-app ls /data/files`; check `qqdraw-files` in the compose file                                                                                                                             |
+| `/admin` says "not configured" although `.env` has credentials                     | the container was not recreated after the edit, or the seed failed | `docker compose up -d --force-recreate app`, then look for the `platform admin` line in `docker logs qqdraw-app`                                                                                              |
+| Health check never goes healthy but both services log fine                         | the API is not reachable on 3001 inside the container              | `docker exec qqdraw-app node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>console.log(r.status))"`                                                                                                   |
+| Rollout says it deployed but the old version is running                            | `APP_IMAGE_TAG` was not updated                                    | the script verifies this and fails; look for `.env update failed` in `deploy.log`                                                                                                                             |
 
 ## Not covered here
 
