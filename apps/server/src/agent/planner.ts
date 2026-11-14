@@ -1,5 +1,11 @@
 import { env } from "../env.ts";
 import {
+  decideDialect,
+  dialectHintText,
+  type DialectHint,
+} from "./dialect.ts";
+import { MAX_MERMAID_LENGTH } from "./mermaid.ts";
+import {
   MAX_PLAN_EDGES,
   MAX_PLAN_LABEL_LENGTH,
   MAX_PLAN_NODES,
@@ -30,9 +36,10 @@ import type { Planner } from "./run.ts";
  * what lets the whole planning path be tested against a fake transport, with no
  * network and no key.
  *
- * A model is asked for meaning only — nodes, edges, kinds. It never sees a
- * coordinate and is never asked for one, because geometry is computed from the
- * plan and a model that guesses positions produces overlapping boxes.
+ * A model is asked for meaning only. A diagram comes back as a Mermaid
+ * flowchart, a sketch as primitives placed in words. It never sees a coordinate
+ * and is never asked for one, because geometry is computed from the answer and a
+ * model that guesses positions produces overlapping boxes.
  */
 
 export type ChatMessage = {
@@ -83,15 +90,36 @@ Draw the thing, not a diagram of it. Asked for a circle, answer with one ellipse
 A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses.
 
 ## mode "diagram" — a system
-Use it when the request is a system, a process, a plan, an outline or a comparison: things made of parts and the relationships between them. "the architecture of Shopify", "how a bill becomes law", "a study plan for calculus".
-Answer with regions, each holding a plan of nodes and edges.
+- Use it when the request is a system, a process, a plan, an outline or a comparison: things made of parts and the relationships between them. "the architecture of Shopify", "how a bill becomes law", "a study plan for calculus".
+Answer with regions, each holding a title and a Mermaid diagram — a flowchart, a sequence diagram, an entity-relationship diagram, or a state diagram when the request follows one thing through changing conditions.
 - Answer with as many regions as the request actually needs, up to ${MAX_PARTITION_REGIONS}. One is a legitimate answer for a small request; more is not better.
 - A role is one or two lowercase words naming the region: "introduction", "checkout", "week-one".
+- A title is written above the region, in the words the person would use: "Checkout, end to end".
+- Write the flowchart in Mermaid, starting with "flowchart TD" and one arrow per line:
+  - "A[Text]" is a box, "A(Text)" a step, "A{Text}" a choice, "A[(Text)]" something kept, "A((Text))" a person or role, "A>Text]" an aside.
+  - "A --> B" is an arrow, and "A -->|carries| B" labels it. Label an arrow when a reader would otherwise have to ask what it carries.
+  - An id (A, B, cart, payments) only connects arrows and is never shown; the words in the brackets are what a reader sees, at most ${MAX_PLAN_LABEL_LENGTH} characters, in the words they would use themselves. Plain language beats jargon.
+- When the request is about ordered messages between parties over time — a request flow, a handshake, what happens when someone signs in, an API call sequence — write a "sequenceDiagram" instead of a flowchart, because its vertical axis is time and a graph cannot say that:
+  - "participant Edge as Edge Proxy" names a box; "actor User" draws a person. Anyone used without a declaration still appears under their own id, so declare the ones that need readable words.
+  - One message per line: "User->>+Edge: POST /v1/query" is a call, "Edge-->>-User: 200 OK" a reply drawn dashed. "+" opens a bar of work on the receiver; "-" closes the sender's bar. Use those two instead of activate and deactivate.
+  - Alternatives are "alt Token valid" … "else Token expired" … "end"; repetition is "loop Retry" … "end"; a single optional step is "opt Maybe" … "end". Nest them when the request nests, and always close them with "end".
+  - Put "autonumber" after the header when the order is the point, which it usually is. A note reads "Note over A,B: words".
+  - A participant may message itself, and a self-message is how a retry is drawn.
+  - Never use "par", "critical", "break", "rect", "box", "activate", "deactivate", "create" or "destroy", and never the "-x" or "-)" arrows. They are refused rather than drawn badly.
+- When the request is about things that hold data and how many of one belong to another — customers and orders, tables and keys, records and links, "the schema of a shop" — write an "erDiagram":
+  - "CUSTOMER" declares an entity. An id is one word, and you rarely need to write it: naming an entity in a relationship is enough. Use "ENTITY[Readable name]" when the id is not readable.
+  - Give an entity its fields between braces, one "type name" per line: "CUSTOMER {" then "string id PK", "string email", then "}". Mark keys with PK, FK or UK after the name. Leave the block out when the fields are not the point — an entity with no block still draws.
+  - Write a relationship as "CUSTOMER ||--o{ ORDER : places". The glyph beside each entity says how many: || exactly one, |o zero or one, }| one or more, }o zero or more — mirrored on the right, so o{ and |{ . "--" is a relationship the child cannot exist without; ".." is one it can, and draws dashed.
+  - The words after the colon name the relationship, and they are required. A comment in quotes after an attribute is dropped: the picture is not where a schema keeps its documentation.
+- When the request follows one thing through a sequence of conditions — an order's life from cart to delivery, a ticket's stages, a connection's states, "how a subscription is cancelled" — write a "stateDiagram-v2":
+  - "[*] --> Idle" opens a machine and "Idle --> [*]" closes it. Each "[*]" is its own mark, so one start and three endings are four dots, not one shared node.
+  - "Idle --> Running: start" is a transition; write one per line. The words after the colon are the event that moves it, and they are how a reader knows what happens, so use them.
+  - "state \"Waiting for payment\" as Waiting" gives a state a readable name; "Waiting : until the card clears" adds a line of description under it.
+  - "state Paid <<choice>>" draws a diamond for a decision. Never use "<<fork>>" or "<<join>>", never "note", and never nest: "state X {" is a region of its own and is refused rather than drawn.
+- One region is one diagram. Do not put a sequence inside a flowchart region or mix the two in one answer's text.
 - Give a region as many nodes as it genuinely needs and no more. Two is a fine answer. Do not pad a small region to match a large one.
-- A node id is local to its plan and only connects edges; it is never shown.
-- A node kind is one of: ${PLAN_NODE_KINDS.join(", ")}. Use "step" for an action in a process, "decision" for a choice, "actor" for a person or role, "store" for something kept, "note" for an aside.
-- A label is what a reader sees in a box: at most ${MAX_PLAN_LABEL_LENGTH} characters, in the words they would use themselves. Plain language beats jargon.
-- Label an edge when a reader would otherwise have to ask what it carries.
+- Never use "subgraph": a group is a region, and regions are drawn side by side rather than nested.
+- Never use "&", "style", "classDef", "click" or "linkStyle", and no diagram type other than "flowchart", "sequenceDiagram", "erDiagram" or "stateDiagram-v2".
 - Regions must be independent. Never draw an edge from one region into another.
 - Never give positions, sizes, colours, coordinates or counts in this mode. Geometry is computed from what you say.
 
@@ -108,12 +136,25 @@ Prefer the selected element when the request says "this", "it", "that", or names
 
 ## Choosing
 A change to something that already exists is an edit. A picture is a sketch. A structure with parts that connect is a diagram. Something laid out in rows and columns — a periodic table, a timetable, a calendar — is a sketch with one grid, not a diagram and not a handful of boxes naming its regions. A single word or phrase is a sketch with one text action. If it is genuinely ambiguous, do what a person at a whiteboard would do.
+Within a diagram, the question is what the drawing is about. Parts that exist together and connect is a flowchart: an architecture, an outline, a plan. Messages between parties in an order is a sequence diagram: a handshake, a request flow, a conversation. Things that hold data and are linked to other things is an entity-relationship diagram: customers and orders, tables and keys. One thing moving between its conditions is a state diagram: an order's life, a ticket's stages, a connection's states. Two services on one page are a flowchart; the same two services exchanging three calls are a sequence, because the calls are the thing being explained; the tables behind both are an ERD; one order travelling through those services is a state diagram, because the condition is the thing that changes. When the request asks both — how the parts fit and how a call travels through them — answer with two regions, one of each.
 Never turn a request for one shape into a plan of boxes. Never turn a request for an architecture into a loose scatter of shapes — use the diagram, which lays it out properly.
 
 This is used for any kind of request: a software architecture, a study plan, an essay outline, a project timeline, a decision the person is weighing up, a recipe, a doodle. Do not assume it is about software.
 
 Example: "draw a big circle in the center" answers
 {"mode":"sketch","sketch":{"title":"Circle","actions":[{"op":"shape","id":"c1","shape":"ellipse","at":{"anchor":"center"},"size":"large"}]}}
+
+Example: "how a bill becomes law" answers
+{"mode":"diagram","regions":[{"role":"passage","title":"How a bill becomes law","mermaid":"flowchart TD\\n  draft[Drafted] --> vote{Passes?}\\n  vote -->|yes| law[Signed]\\n  vote -->|no| amend[Amended]\\n  amend --> vote"}]}
+
+Example: "what happens when a user signs in" answers
+{"mode":"diagram","regions":[{"role":"sign-in","title":"Signing in, end to end","mermaid":"sequenceDiagram\\n  autonumber\\n  actor User\\n  participant Edge as Edge Proxy\\n  participant Auth as Auth Service\\n  User->>+Edge: POST /login\\n  Edge->>+Auth: Validate credentials\\n  alt Credentials valid\\n    Auth-->>-Edge: 200 OK\\n    Edge-->>-User: Session cookie\\n  else Credentials wrong\\n    Auth-->>Edge: 401 Unauthorized\\n    Edge-->>-User: Try again\\n  end"}]}
+
+Example: "the data model behind a shop" answers
+{"mode":"diagram","regions":[{"role":"schema","title":"Shop, in tables","mermaid":"erDiagram\\n  CUSTOMER ||--o{ ORDER : places\\n  ORDER ||--|{ LINE-ITEM : contains\\n  CUSTOMER {\\n    string id PK\\n    string email\\n  }\\n  ORDER {\\n    string id PK\\n    date placed\\n  }"}]}
+
+Example: "how an order moves through checkout" answers
+{"mode":"diagram","regions":[{"role":"lifecycle","title":"An order, from cart to door","mermaid":"stateDiagram-v2\\n  [*] --> Cart\\n  Cart --> Paid: pays\\n  Paid --> Shipped: packed\\n  Shipped --> Delivered: arrives\\n  Cart --> Abandoned: gives up\\n  Abandoned --> [*]\\n  Delivered --> [*]"}]}
 
 If the request is vague, choose a sensible, conventional reading and draw it. Do not ask questions.`;
 
@@ -338,6 +379,65 @@ export const EDIT_SCHEMA = {
   },
 } as const;
 
+const PLAN_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "nodes"],
+  properties: {
+    title: { type: "string", maxLength: MAX_PLAN_TITLE_LENGTH },
+    nodes: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_PLAN_NODES,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "kind"],
+        properties: {
+          id: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
+          label: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
+          kind: { type: "string", enum: [...PLAN_NODE_KINDS] },
+        },
+      },
+    },
+    edges: {
+      type: "array",
+      maxItems: MAX_PLAN_EDGES,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["from", "to"],
+        properties: {
+          from: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
+          to: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
+          label: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
+        },
+      },
+    },
+  },
+} as const;
+
+/**
+ * One region: a Mermaid flowchart, or the plan one compiles to.
+ *
+ * Both are offered because the schema is a hint — `strict` is off and the parser
+ * is the gate. A flowchart is what the prompt asks for; a plan is what a stored
+ * or scripted answer carries, and what `stubPartition` returns, so refusing one
+ * would break answers that were never wrong.
+ */
+const REGION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["role"],
+  anyOf: [{ required: ["plan"] }, { required: ["mermaid"] }],
+  properties: {
+    role: { type: "string", maxLength: 32 },
+    title: { type: "string", maxLength: MAX_PLAN_TITLE_LENGTH },
+    mermaid: { type: "string", maxLength: MAX_MERMAID_LENGTH },
+    plan: PLAN_SCHEMA,
+  },
+} as const;
+
 export const PARTITION_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -362,51 +462,7 @@ export const PARTITION_SCHEMA = {
       type: "array",
       minItems: 1,
       maxItems: MAX_PARTITION_REGIONS,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["role", "plan"],
-        properties: {
-          role: { type: "string", maxLength: 32 },
-          plan: {
-            type: "object",
-            additionalProperties: false,
-            required: ["title", "nodes"],
-            properties: {
-              title: { type: "string", maxLength: MAX_PLAN_TITLE_LENGTH },
-              nodes: {
-                type: "array",
-                minItems: 1,
-                maxItems: MAX_PLAN_NODES,
-                items: {
-                  type: "object",
-                  additionalProperties: false,
-                  required: ["id", "label", "kind"],
-                  properties: {
-                    id: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
-                    label: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
-                    kind: { type: "string", enum: [...PLAN_NODE_KINDS] },
-                  },
-                },
-              },
-              edges: {
-                type: "array",
-                maxItems: MAX_PLAN_EDGES,
-                items: {
-                  type: "object",
-                  additionalProperties: false,
-                  required: ["from", "to"],
-                  properties: {
-                    from: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
-                    to: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
-                    label: { type: "string", maxLength: MAX_PLAN_LABEL_LENGTH },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
+      items: REGION_SCHEMA,
     },
     edits: {
       type: "array",
@@ -609,7 +665,43 @@ export function extractJson(text: string): unknown {
 }
 
 /**
- * Asks, checks, and repairs once.
+ * Decides which kind of diagram a request is asking for.
+ *
+ * A seam rather than a direct call so `createLlmPlanner` stays testable without
+ * a key, and so the stub planner can ignore it entirely.
+ */
+export type DialectDecider = (
+  prompt: string,
+  signal: AbortSignal,
+) => Promise<DialectHint | null>;
+
+/**
+ * The dialect hint, or nothing.
+ *
+ * A hint is an assist, never a gate: a judgement endpoint that is down must not
+ * stop a drawing the planner can still make on its own. The failure is logged
+ * rather than swallowed, because a wrong key would otherwise look exactly like a
+ * request with no hint.
+ */
+async function dialectHint(
+  prompt: string,
+  signal: AbortSignal,
+  decide: DialectDecider | undefined,
+): Promise<DialectHint | null> {
+  if (!decide || signal.aborted) return null;
+
+  try {
+    return await decide(prompt, signal);
+  } catch (error) {
+    if (process.env.AGENT_DEBUG) {
+      console.error(`[agent] dialect hint failed: ${String(error)}`);
+    }
+    return null;
+  }
+}
+
+/**
+ * Asks a model for a partition, repairs it once, and gives up.
  *
  * The repair carries the exact failing path, which is the whole reason the plan
  * parser names paths: "nodes[3].label is empty" is fixable by a model, "invalid
@@ -618,15 +710,28 @@ export function extractJson(text: string): unknown {
 export function createLlmPlanner(options: {
   model: string;
   transport: ChatTransport;
+  /** Absent when TypeSafe is not configured: the planner then chooses alone. */
+  dialect?: DialectDecider;
 }): Planner {
   return {
     async partition({ prompt, signal, boardInventory }) {
+      // Judged before the request is sent, because the hint belongs in the same
+      // message. A second turn to ask "and which kind?" would cost a round trip
+      // and a chance for the answer to disagree with itself.
+      const hint = await dialectHint(prompt, signal, options.dialect);
+
       // The inventory is appended rather than put in the system prompt: it
       // changes every turn, and a model that sees it next to the request treats
       // "the wheel" as a thing in front of it rather than a general concept.
-      const userContent = boardInventory
-        ? `${prompt}\n\nBoard, one element per line, with a handle:\n${boardInventory}`
-        : prompt;
+      const userContent = [
+        prompt,
+        hint ? dialectHintText(hint) : null,
+        boardInventory
+          ? `Board, one element per line, with a handle:\n${boardInventory}`
+          : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join("\n\n");
 
       const messages: ChatMessage[] = [
         { role: "system", content: SYSTEM_PROMPT },
@@ -673,6 +778,13 @@ export type PlannerSettings = {
   model: string;
   /** Injected by a test; the default reaches the network. */
   transport?: ChatTransport;
+  /**
+   * Asked which kind of diagram a request is, before the planner answers.
+   *
+   * Optional on purpose: without TypeSafe there is no judge, and the planner
+   * then chooses a dialect exactly as it did before this existed.
+   */
+  dialect?: DialectDecider;
 };
 
 /** The one place that decides which planner a turn gets. */
@@ -691,16 +803,24 @@ export function createPlanner(settings: PlannerSettings): Planner {
       apiKey: settings.apiKey,
     });
 
-  return createLlmPlanner({ model: settings.model, transport });
+  return createLlmPlanner({
+    model: settings.model,
+    transport,
+    dialect: settings.dialect,
+  });
 }
 
-export function plannerFromEnv(deps: { transport?: ChatTransport } = {}): Planner {
+export function plannerFromEnv(
+  deps: { transport?: ChatTransport; dialect?: DialectDecider } = {},
+): Planner {
   return createPlanner({
     kind: env.agentPlanner,
     baseUrl: env.agentLlmBaseUrl,
     apiKey: env.agentLlmApiKey,
     model: env.agentLlmModel,
     transport: deps.transport,
+    // No key, no judge: the hint is only wired when there is something to ask.
+    dialect: deps.dialect ?? (env.typesafeEnabled ? decideDialect : undefined),
   });
 }
 
