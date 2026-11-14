@@ -6,6 +6,7 @@ import { AuthWall } from "@/components/auth/auth-wall";
 import { BoardGrid, BoardGridSkeleton } from "@/components/gallery/board-grid";
 import { CreateBoardForm } from "@/components/gallery/create-board-form";
 import { Skeleton } from "@/components/skeleton";
+import { SiteFooter, type FooterLink } from "@/components/site-footer";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { currentSession } from "@/lib/session";
 import { serverApi } from "@/lib/server-api";
@@ -17,6 +18,12 @@ export const metadata: Metadata = pageMetadata({
   // A gallery needs a session to exist at all.
   index: false,
 });
+
+/** No link back to this page; the footer is read here, not navigated to. */
+const PRODUCT: readonly FooterLink[] = [
+  { href: "/", label: "About qqdraw" },
+  { href: "/local", label: "Draw without an account" },
+];
 
 /**
  * Everything on this page depends on who is asking, so it lives behind one
@@ -123,7 +130,7 @@ function WorkspaceSkeleton() {
 export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
   return (
     <div className="grid-surface min-h-dvh bg-canvas">
-      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-10 sm:px-8">
+      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 sm:px-8">
         <header className="flex h-10 items-center justify-between border-b border-line">
           <div className="flex items-center gap-2 text-xs text-secondary">
             <Link
@@ -165,11 +172,12 @@ export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
           <Workspace searchParams={searchParams} />
         </Suspense>
 
-        <footer className="mt-auto border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
-          Anyone with the link can join a public board and edit it. Private
-          boards stay with you and your invited members. Everything is saved to
-          the cloud as you draw.
-        </footer>
+        <SiteFooter
+          product={PRODUCT}
+          note="Anyone with the link can join a public board and edit it. Private boards stay with you and your invited members."
+          inset={false}
+          className="mt-auto"
+        />
       </div>
     </div>
   );

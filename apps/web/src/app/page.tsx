@@ -14,6 +14,7 @@ import {
   Stagger,
 } from "@/components/landing/reveal";
 import { SmoothScroll } from "@/components/landing/smooth-scroll";
+import { SiteFooter, type FooterLink } from "@/components/site-footer";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import {
   pageMetadata,
@@ -123,6 +124,20 @@ const CHANGED = [
     term: "Watch build",
     detail: "The fork compiles into this app while you edit it.",
   },
+];
+
+/** The page's own sections, in order — what the footer offers to jump back to. */
+const SECTIONS: readonly FooterLink[] = [
+  { href: "#collaboration", label: "How it works" },
+  { href: "#persistence", label: "Saving" },
+  { href: "#fork", label: "The fork" },
+  { href: "#links", label: "Opening a board" },
+  { href: "#questions", label: "Questions" },
+];
+
+const PRODUCT: readonly FooterLink[] = [
+  { href: "/boards", label: "Your boards" },
+  { href: "/local", label: "Draw without an account" },
 ];
 
 export default function LandingPage() {
@@ -552,15 +567,7 @@ export default function LandingPage() {
           </section>
         </main>
 
-        <footer className="border-t border-line">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-5 py-6 text-[11px] text-muted sm:flex-row sm:items-center sm:justify-between">
-            <p>
-              qqdraw &mdash; a shared mood board. Built on a fork of Excalidraw;
-              scenes are kept in the cloud.
-            </p>
-            <p className="font-mono">free while it is being built</p>
-          </div>
-        </footer>
+        <SiteFooter product={PRODUCT} sections={SECTIONS} />
       </div>
     </LandingMotion>
   );
