@@ -88,41 +88,7 @@ function inside(rect: ReturnType<typeof rectOf>, outer: ReturnType<typeof rectOf
   );
 }
 
-describe("the scaffold catalog", () => {
-  test("names each template once", () => {
-    const ids = SCAFFOLDS.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(ids.length);
-
-    for (const entry of SCAFFOLDS) {
-      // A Choice's criteria are the description, so an empty one is a template
-      // the judge can never pick for a good reason.
-      expect(entry.name.length).toBeGreaterThan(1);
-      expect(entry.description.length).toBeGreaterThan(40);
-    }
-  });
-
-  test("gives every template a heading, or names its corners another way", () => {
-    for (const entry of SCAFFOLDS) {
-      if (entry.family === "axes") {
-        // A 2×2's corners come from its axes, so it needs no headings at all.
-        expect(entry.axes).toBeDefined();
-        continue;
-      }
-
-      expect(entry.sections.length).toBeGreaterThan(0);
-      expect(entry.sections.length).toBeLessThanOrEqual(MAX_SCAFFOLD_SECTIONS);
-      for (const heading of entry.sections) {
-        expect(heading.trim().length).toBeGreaterThan(0);
-      }
-    }
-  });
-
-  test("gives axes only to the family that draws them", () => {
-    for (const entry of SCAFFOLDS) {
-      expect(Boolean(entry.axes)).toBe(entry.family === "axes");
-    }
-  });
-
+describe("a blank template", () => {
   test("draws every template, blank, with something in it", () => {
     // The contract that makes a scaffold instant: no content, no model, still a
     // picture. A template that resolved to nothing would be a failed turn.
@@ -722,5 +688,42 @@ describe("scaffoldOption", () => {
       "Didn't work",
       "Try next",
     ]);
+  });
+});
+
+/**
+ * The shape a connector is stored in.
+ *
+ * This is a whole-board bug when it is wrong, not a cosmetic one: the canvas
+ * reads each point positionally, so an object throws "object is not iterable"
+ * while it computes the scene's bounds — every time the board is opened, for
+ * everyone in it. Asserted across every template because two of the four
+ * families draw connectors and they do not share a code path.
+ */
+describe("connector geometry", () => {
+  test("writes points as [x, y] pairs, which is the only form the canvas reads", () => {
+    for (const entry of SCAFFOLDS) {
+      for (const item of elements(resolve(plan(entry.id)))) {
+        if (item.type !== "line" && item.type !== "arrow") continue;
+
+        expect(Array.isArray(item.points)).toBe(true);
+        for (const point of item.points as unknown[]) {
+          expect(Array.isArray(point)).toBe(true);
+          expect(point).toHaveLength(2);
+          for (const value of point as unknown[]) {
+            expect(Number.isFinite(value)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  test("gives every connector at least two points to draw between", () => {
+    for (const entry of SCAFFOLDS) {
+      for (const item of elements(resolve(plan(entry.id)))) {
+        if (item.type !== "line" && item.type !== "arrow") continue;
+        expect((item.points as unknown[]).length).toBeGreaterThanOrEqual(2);
+      }
+    }
   });
 });

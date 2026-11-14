@@ -5,20 +5,20 @@ export * from "./auth";
 export * from "./admin";
 export * from "./labels";
 export * from "./agent";
+export * from "./scaffold-catalog";
+export * from "./sticky";
+export * from "./outline";
 
 import type { PeerKind } from "./protocol";
 
 /**
  * Stable hash so the same user always gets the same colour across clients.
+ *
+ * Defined in `hash.ts` because the note builder needs it too, and a copy per
+ * module is how two copies drift.
  */
-export function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return Math.abs(hash);
-}
+export { hashString } from "./hash";
+import { hashString } from "./hash";
 
 const PRESENCE_COLORS = [
   { background: "#f6c6b8", stroke: "#b4462a" },
