@@ -21,6 +21,7 @@
     "canvas:install": "env YARN_IGNORE_ENGINES=1 corepack yarn --cwd vendor/excalidraw install",
     "canvas:build": "bun scripts/canvas.ts",
     "canvas:watch": "bun scripts/canvas.ts --watch",
+    "deploy": "./scripts/deployment.sh",
     "db:generate": "bun run --filter '@qqdraw/server' db:generate",
     "db:migrate": "bun run --filter '@qqdraw/server' db:migrate",
     "db:studio": "bun run --filter '@qqdraw/server' db:studio",

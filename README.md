@@ -153,8 +153,13 @@ packages/
 scripts/
   canvas.ts             fork build → packages/canvas bridge (build + watch)
   landing-check.ts      real browser: layout, Lenis, both scroll scenes
+  deployment.sh         build the image, push to the registry, roll the server
+docker/
+  entrypoint.sh         migrations, then the API and the web app
+  nginx/qqdraw.conf     the host's TLS site: / → web, /api and /ws → API
 docs/
   design-system.md      tokens, typography, components, implementation map
+  deploy.md             the deployment: topology, first setup, releases, rollback
   fork.md               fork operations, decisions, merge runbook
   saas.md               accounts, ownership and the plan seam (the SaaS plan)
 vendor/
@@ -657,6 +662,7 @@ gallery and deleting a board account can never delete an administrator.
 | `bun run canvas:install` | install the fork's deps (its own yarn lockfile)     |
 | `bun run canvas:build`   | build the fork and sync it into `packages/canvas`   |
 | `bun run canvas:watch`   | rebuild the dev bundle on save (for fork work)      |
+| `bun run deploy`         | build + push the image (`--deploy` also rolls it)   |
 
 `bun run smoke` is the useful one: it verifies REST, the full WebSocket
 protocol, conflict handling, tombstones, presence, files, late joiners,
@@ -787,6 +793,34 @@ Sessions are an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie
 holding only a SHA-256 of itself in the `sessions` table. A board **link** still
 opens the board without an account — that is the product, not an oversight —
 while the gallery, creation, rename and delete are scoped to the owner.
+
+---
+
+## Deploying
+
+One image, two processes, one origin:
+
+```
+https://qqdraw.yantaz.com/       → Next       127.0.0.1:3000
+https://qqdraw.yantaz.com/api/   → Elysia     127.0.0.1:3001
+wss://qqdraw.yantaz.com/ws       → Elysia     127.0.0.1:3001
+```
+
+The API sits under the web origin so the session cookie is same-origin; the
+container publishes both ports on loopback and host nginx is the only way in.
+
+```bash
+./scripts/deployment.sh --deploy     # build, push to registry.yantaz.com, roll
+```
+
+The server never builds: it pulls a tag and restarts one service, so what runs
+in production is the image that was tested. `NEXT_PUBLIC_API_URL` and
+`NEXT_PUBLIC_WS_URL` are inlined at build time and cannot be changed at runtime;
+everything else is read from the server's `.env`.
+
+[`docs/deploy.md`](docs/deploy.md) has the topology, the server's one-time setup
+(registry login, compose file, nginx, TLS), the release and rollback flows, and
+what to check when a rollout goes wrong.
 
 ---
 

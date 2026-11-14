@@ -1,0 +1,232 @@
+# Deploying qqdraw
+
+One image, two processes, one origin. Built on a developer's machine, pushed to
+`registry.yantaz.com`, pulled by the server — the server never builds, so what
+runs in production is exactly what was tested locally.
+
+```mermaid
+graph LR
+    Browser -->|"https://qqdraw.yantaz.com"| Nginx
+    Nginx -->|"/"| Web["Next<br/>127.0.0.1:3000"]
+    Nginx -->|"/api/*"| Api["Elysia<br/>127.0.0.1:3001"]
+    Nginx -->|"wss /ws"| Api
+    Web -->|"API_URL loopback"| Api
+    Api --> Postgres[("Postgres<br/>qqdraw-pgdata")]
+    Api --> Files[("Uploaded bytes<br/>qqdraw-files")]
+```
+
+Both container ports are published on loopback only: nginx on the host is the
+single way in, and it terminates TLS.
+
+**Host ports.** Every port the stack publishes is a host port, and this box may
+not start empty — Postgres is published on **5433** by default for exactly that
+reason, and the web and API ports can be moved with `APP_WEB_PORT` and
+`APP_API_PORT`. Inside the compose network nothing changes: the app still
+reaches `postgres:5432`, which is why `DATABASE_URL` keeps 5432 while `psql` from
+the host uses 5433.
+
+**Why the API lives under the web origin.** The session cookie is scoped by
+host, so `qqdraw.yantaz.com/api/*` proxied to Elysia keeps it same-origin: no
+CORS, no `SameSite=None`, no CSRF machinery, and the websocket upgrade carries
+the cookie for free. This is the arrangement `docs/saas.md` §5 recommended, and
+it is why `NEXT_PUBLIC_API_URL` is an origin rather than an `api.` subdomain.
+
+## What is baked, and what is not
+
+| Value                                        | When it is read                                 | Consequence                                                                                                                                                                                             |
+| -------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`  | **build time**, inlined into the browser bundle | changing either needs a rebuild _and_ a redeploy. `scripts/deployment.sh` refuses to build with an empty or loopback value, because such an image ships a browser that calls the visitor's own machine. |
+| everything else in `.env.production.example` | runtime, when the API boots                     | change it on the server and restart the container                                                                                                                                                       |
+| `APP_IMAGE_TAG`                              | runtime, compose                                | rewritten by the rollout script; never edited by hand                                                                                                                                                   |
+
+`apps/server/src/env.ts` validates the runtime half and refuses to start on a
+value that cannot mean what it says — a missing `DATABASE_URL`, a bad
+`AGENT_DELAY_SCALE`, half a Google client. A misconfigured release is a
+container that does not come up, not a board that quietly behaves strangely.
+
+## Prerequisites
+
+**Developer machine**
+
+- Docker (29 or newer; the build uses `--platform`, so it needs buildx).
+- `docker login registry.yantaz.com`.
+- A completed fork checkout: `vendor/excalidraw` cloned and built into
+  `packages/canvas/dist` (`see docs/fork.md`). That artifact is gitignored — the
+  image is built from it rather than from the fork — so
+  `scripts/deployment.sh` checks for it and builds it if absent.
+- SSH access to `admin@danathukha` (key auth).
+
+**Server** — once, by hand:
+
+```bash
+# 1. Docker + compose plugin, and the admin user in the docker group.
+sudo usermod -aG docker admin   # then log out and back in
+
+# 2. The app directory and its secrets.
+mkdir -p /home/admin/qqdraw
+# copy .env.production.example here as .env and fill it in
+# copy docker-compose.prod.yml here as docker-compose.yml
+# copy scripts/server/deploy.sh here as deploy.sh
+chmod +x /home/admin/qqdraw/deploy.sh
+
+# 3. Registry credentials for pulls.
+sudo docker login registry.yantaz.com
+
+# 4. nginx + TLS.
+#    copy docker/nginx/qqdraw.conf to /etc/nginx/conf.d/qqdraw.conf
+sudo certbot --nginx -d qqdraw.yantaz.com
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Server layout:
+
+```
+/home/admin/qqdraw/
+├── .env                  # runtime configuration (see .env.production.example)
+├── docker-compose.yml    # from docker-compose.prod.yml — pull-only
+├── deploy.sh             # from scripts/server/deploy.sh
+└── deploy.log            # written by deploy.sh
+```
+
+## Releasing
+
+```bash
+./scripts/deployment.sh              # tag = git short SHA, build + push
+./scripts/deployment.sh --deploy     # …then roll the server over SSH
+./scripts/deployment.sh v1.2.0       # explicit tag
+```
+
+`--deploy` runs, over SSH:
+
+```
+ssh admin@danathukha /home/admin/qqdraw/deploy.sh <tag>
+```
+
+which:
+
+1. brings Postgres up and waits for `pg_isready`;
+2. backs up `.env`;
+3. pulls the pinned tag;
+4. rewrites `APP_IMAGE_TAG` in `.env` (appending the line if it is missing, so a
+   first rollout cannot silently keep the old image);
+5. `docker compose up -d --no-build app` — which also re-runs the entrypoint's
+   migrations;
+6. waits for the container's health check (`GET /api/health`, up to 180s);
+7. verifies the running tag, prunes old tags (keeping three), truncates
+   `deploy.log`.
+
+If you would rather not use `--deploy`, the same thing manually:
+
+```bash
+docker login registry.yantaz.com          # once per machine
+./scripts/deployment.sh                   # build + push
+ssh admin@danathukha /home/admin/qqdraw/deploy.sh $(git rev-parse --short HEAD)
+```
+
+## Rollback
+
+Tags are immutable and the last three stay on the host:
+
+```bash
+ssh admin@danathukha /home/admin/qqdraw/deploy.sh <previous-tag> --force
+```
+
+No migrations are undone. Every migration so far is additive, so the previous
+image runs against the newer schema; if a release ever needs a destructive
+change, it needs a second release to remove the old shape, not a rollback.
+
+## Backups
+
+Two pieces of state, both named volumes:
+
+```bash
+# The database
+docker exec qqdraw-postgres pg_dump -U qqdraw qqdraw | gzip > qqdraw-$(date +%F).sql.gz
+
+# Uploaded bytes (images referenced by boards)
+docker run --rm -v qqdraw_qqdraw-files:/data -v "$PWD":/backup alpine \
+  tar czf /backup/qqdraw-files-$(date +%F).tar.gz -C /data .
+```
+
+A shell on the host can reach the database at `127.0.0.1:5433` (see
+`POSTGRES_HOST_PORT`); inside the container it is the usual `postgres:5432`.
+
+### Using a Postgres that already exists
+
+The compose file runs its own database. If instead this deployment should use a
+Postgres already on the box (port 5433 and a database someone else manages),
+delete the `postgres` service from `docker-compose.yml` on the server, drop the
+`depends_on` block from `app`, and point `DATABASE_URL` at it the way a container
+sees the host:
+
+```bash
+DATABASE_URL=postgres://qqdraw:<password>@host.docker.internal:5433/qqdraw
+```
+
+(on Linux, add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `app`
+service, or use the host's address on the docker bridge). Migrations still run
+on boot, so the account in `DATABASE_URL` needs `CREATE` on that database.
+
+The files volume is not optional: Postgres stores only `board_files` metadata
+(path, size, mime type), so restoring a database without the blobs gives boards
+that reference images nobody can render.
+
+## Verifying a release
+
+```bash
+curl -fsS https://qqdraw.yantaz.com/api/health          # {"ok":true,"uptime":…}
+ssh admin@danathukha 'docker logs --tail 30 qqdraw-app' # migrations + both services
+```
+
+What healthy looks like in the log:
+
+```
+[entrypoint] migrations applied
+  qqdraw api   http://localhost:3001
+  websocket    ws://localhost:3001/ws
+```
+
+Then, in a browser: open a board, confirm the canvas fades in already framed,
+draw something, and watch a second tab see it. Sign-in, if Google is configured,
+is a separate check — see below.
+
+## Bringing the agent up
+
+Leaving both model keys blank is a supported deployment: the board works and the
+agent is unavailable (the dock asks for a key rather than failing on every turn).
+To enable it, in the server's `.env`:
+
+```bash
+TYPESAFE_API_KEY=…        # judgement: what a label means (System One)
+AGENT_LLM_API_KEY=…       # planning: an OpenAI-compatible chat model
+AGENT_PLANNER=llm         # optional; defaults to llm when a key is present
+```
+
+Platform settings (which account may use the agent, whether it is on at all) are
+toggled in the `/admin` dashboard and stored in Postgres, not in `.env`.
+
+## Troubleshooting
+
+| Symptom                                                                            | Cause                                                       | Fix                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rollout fails at "not running", logs show `DATABASE_URL must be set in production` | `.env` missing or not next to `docker-compose.yml`          | fix `DATABASE_URL`; the entrypoint retries Postgres, so this is a value problem, not a timing one                                                                                                             |
+| `docker compose up` fails with `port is already allocated`                         | another stack on the box holds 5432, 3000 or 3001           | move this stack instead of the other one: `POSTGRES_HOST_PORT=5433`, `APP_WEB_PORT`, `APP_API_PORT` in `.env`, then re-point the nginx `proxy_pass` lines                                                     |
+| Logs show migration attempts then `failed after 30 attempts`                       | Postgres never came up, or the URL points at the wrong host | `docker compose ps postgres`, then check the host is `postgres`, not `localhost`                                                                                                                              |
+| Site loads but every board call 404s                                               | nginx is not proxying `/api/`                               | check `location /api/` in `qqdraw.conf` and `nginx -t`                                                                                                                                                        |
+| Board loads, then "reconnecting" forever                                           | `/ws` upgrade not proxied                                   | the `location = /ws` block needs `Upgrade`/`Connection` headers                                                                                                                                               |
+| Sign-in fails with `redirect_uri_mismatch`                                         | the API built the callback from the request scheme          | set `GOOGLE_REDIRECT_URI=https://<host>/api/auth/google/callback` — a TLS-terminating proxy hides the original scheme                                                                                         |
+| Signed in, but the gallery is always empty                                         | the API call is not carrying the cookie                     | the web must call the same origin; check `NEXT_PUBLIC_API_URL` is the public origin and was baked at build time (`docker exec qqdraw-app grep -r "localhost:3001" apps/web/.next/static` should find nothing) |
+| Images render as empty frames after a redeploy                                     | the files volume was not mounted                            | `docker exec qqdraw-app ls /data/files`; check `qqdraw-files` in the compose file                                                                                                                             |
+| Health check never goes healthy but both services log fine                         | the API is not reachable on 3001 inside the container       | `docker exec qqdraw-app node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>console.log(r.status))"`                                                                                                   |
+| Rollout says it deployed but the old version is running                            | `APP_IMAGE_TAG` was not updated                             | the script verifies this and fails; look for `.env update failed` in `deploy.log`                                                                                                                             |
+
+## Not covered here
+
+- A CI pipeline. Releases are run from a developer machine on purpose: the
+  canvas artifact depends on a fork checkout with its own toolchain, so the
+  build machine is the only place with everything needed. Moving this to CI
+  means moving that fork checkout there first.
+- Multiple app replicas. Rooms live in memory in the API process, so two
+  containers would be two disjoint sets of boards. Scaling out needs the room
+  registry shared (Redis or similar) before the compose file gains a `replicas`
+  key.

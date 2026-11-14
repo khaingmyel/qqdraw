@@ -1,0 +1,79 @@
+# Production compose — INSTALL THIS ON THE SERVER (pull-only, never builds).
+#
+# Copy this file to /home/admin/qqdraw/docker-compose.yml, next to the runtime
+# `.env`, then deploy with `scripts/deployment.sh --deploy` (the server's
+# /home/admin/qqdraw/deploy.sh updates APP_IMAGE_TAG in .env and runs
+# `docker compose up -d --no-build app`).
+#
+# There is deliberately NO build block: images are built and pushed by
+# scripts/deployment.sh from the developer's machine, and a server that could
+# build would be a server that can ship different code from the one that was
+# tested.
+#
+# Topology, on the host:
+#
+#   nginx :443  ──/api/──▶ 127.0.0.1:3001  (API)
+#               ──/ws────▶ 127.0.0.1:3001  (websocket, same process)
+#               ──/──────▶ 127.0.0.1:3000  (Next)
+#
+# Both ports are bound to loopback on purpose: nothing on the network may reach
+# the app except through TLS on the host. See docker/nginx/qqdraw.conf.
+services:
+  app:
+    # Builds happen on the developer's machine (Apple silicon here), so the
+    # registry only ever holds linux/amd64 tags. Pinned so a pull on another
+    # architecture is an explicit choice rather than a surprise.
+    platform: linux/amd64
+    # Pinned by tag, never "latest": what is running is always a commit.
+    image: ${REGISTRY_IMAGE:-registry.yantaz.com/qqdraw-app}:${APP_IMAGE_TAG:-latest}
+    container_name: qqdraw-app
+    # Reap the entrypoint's wrapper subshells when the container stops.
+    init: true
+    restart: unless-stopped
+    ports:
+      # Host-side ports only; the container's own ports are fixed (3000 web,
+      # 3001 API) because that is where the entrypoint and the image's health
+      # check look. Override these if something else on the host holds them —
+      # the nginx site must be pointed at whatever is chosen here.
+      - "127.0.0.1:${APP_WEB_PORT:-3000}:3000"
+      - "127.0.0.1:${APP_API_PORT:-3001}:3001"
+    env_file:
+      - .env
+    volumes:
+      # Uploaded bytes. Postgres keeps only the metadata (board_files), so this
+      # volume is not optional: without it every restart forgets every image,
+      # and the boards that reference them render empty frames.
+      - qqdraw-files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Health is defined in the image (the API's /api/health), so a rollout can
+    # tell "started" from "working".
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: qqdraw-postgres
+    restart: unless-stopped
+    # Published on 5433 by default rather than the usual 5432: this box already
+    # runs another Postgres, and a second one asking for the same host port is
+    # a container that never starts. The port inside the compose network is
+    # unchanged, so DATABASE_URL keeps 5432 — only psql and dumps from the host
+    # use this one.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - qqdraw-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  qqdraw-pgdata:
+  qqdraw-files:

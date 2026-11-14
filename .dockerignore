@@ -1,0 +1,32 @@
+# What the image must not carry.
+#
+# The context is the developer's checkout, which holds three things that do not
+# belong in an image: the Excalidraw fork's source tree (3 GB with its own
+# node_modules, and only its built artifact is needed), every installed
+# dependency (reinstalled inside the build from the lockfile), and secrets.
+#
+# `packages/canvas/dist` is deliberately NOT ignored: it is gitignored, so a
+# fresh checkout has to build it (`bun run canvas:build`), and the image is built
+# from that artifact rather than from the fork.
+
+node_modules
+**/node_modules
+.next
+**/.next
+*.log
+
+# The fork itself. Only `packages/canvas/dist` ships.
+vendor/
+
+# Secrets and local state.
+.env
+.env.*
+!.env.production.example
+!**/.env.example
+creds/
+apps/server/.files/
+
+# Not needed to build or run, and not worth sending.
+.git
+.verify
+.DS_Store
