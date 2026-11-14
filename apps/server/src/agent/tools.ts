@@ -52,7 +52,7 @@ export const TOOLS: readonly ToolOption[] = [
     id: "sketch",
     name: "picture",
     description:
-      "A thing a person would draw: a shape, an object, a scene, a figure, a table, a few words of handwriting. A cat, a sun over clouds, a big circle in the middle, a timetable.",
+      "A thing a person would draw: a shape, an object, a scene, a figure, a table, a sticky note, a few words of handwriting. A cat, a sun over clouds, a big circle in the middle, a timetable, a note on the board saying buy milk.",
     mode: "sketch",
   },
   {
