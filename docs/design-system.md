@@ -259,6 +259,28 @@ medium line over a 12px `textSecondary` hint, and library units are canvas
 artifacts (2px, hairline, `selection` border when chosen). Upstream's
 forever-pulsing "add" mark is static: motion answers an act, it never idles.
 
+**Opening a board**
+
+A board opens in two beats, and the second one is invisible. The room's snapshot
+arrives, the canvas frames it, and only then is the whole layer — canvas, chrome
+and all — dissolved in over 200ms. Nothing a person sees moves.
+
+- Until then the screen is the canvas colour (`bg-canvas`, the same token the
+  canvas paints its `viewBackgroundColor` with) and no words. An empty canvas is
+  the wrong thing to show while the snapshot is in flight: it mounts at the scene
+  origin, so the work is then framed by a jump, and the first thing anyone sees
+  is a mistake correcting itself.
+- Three 4px `textMuted` dots — the mark the agent rail already pulses — fade in
+  only after 250ms. Most boards open sooner, and a mark that appears for one
+  frame is worse than no mark: the point of the placeholder is calm.
+- The chrome arrives with the board rather than over it, so no control is ever
+  clickable while the thing it acts on is missing.
+- Reduced motion drops the pulse and the dissolve; the board is simply there.
+- A screen reader hears one `Opening the board` status; the dots are decoration
+  and stay out of the tree.
+- A guest at the door never sees it. The door is its own surface, and a board
+  skeleton behind the veil would promise something the tab cannot have yet.
+
 **Waiting at the door**
 
 A guest who knocks on a public board gets a 320px card centred over a full-size

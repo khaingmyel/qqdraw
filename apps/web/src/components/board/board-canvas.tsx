@@ -11,11 +11,10 @@ const ExcalidrawStage = dynamic(
   () => import("./excalidraw-stage").then((module) => module.ExcalidrawStage),
   {
     ssr: false,
-    loading: () => (
-      <div className="flex h-full w-full items-center justify-center">
-        <p className="text-sm text-muted">Loading canvas…</p>
-      </div>
-    ),
+    // The board screen holds a placeholder over this until the snapshot is in the
+    // canvas, so this fallback is only ever the surface underneath it: no words,
+    // no flash of a different page.
+    loading: () => <div className="h-full w-full bg-canvas" />,
   },
 );
 

@@ -32,6 +32,7 @@ import { BoardHeader } from "./board-header";
 import { AgentDock } from "./agent-dock";
 import { BoardMinimap } from "./board-minimap";
 import { BoardOutlinePanel } from "./board-outline-panel";
+import { BoardSkeleton } from "./board-skeleton";
 import { BoardHelpButton } from "./board-help-button";
 import { BoardClosed } from "./board-closed";
 import { JoinWaiting } from "./join-waiting";
@@ -126,7 +127,17 @@ export function BoardScreen({
   const [title, setTitle] = useState(board.title);
   const [visibility, setVisibility] = useState(board.visibility);
   const [visibilityPending, setVisibilityPending] = useState(false);
-  const [hasScene, setHasScene] = useState(false);
+  /**
+   * Whether the room's snapshot is on the canvas.
+   *
+   * Two things happen in the same moment when a board opens: the canvas mounts
+   * at the scene origin, and the snapshot arrives and frames the work. Painting
+   * both makes the first thing a person sees an empty grid teleporting into their
+   * diagram, so the canvas is held back until the elements are in it and then
+   * dissolved in already framed. Set only after the welcome has been delivered —
+   * not when it arrives, since the canvas may still be loading its chunk.
+   */
+  const [sceneReady, setSceneReady] = useState(false);
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
@@ -158,6 +169,8 @@ export function BoardScreen({
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
 
   const stageRef = useRef<StageHandle | null>(null);
+  /** Whether a welcome has arrived, so a late-mounting canvas knows to reveal. */
+  const welcomedRef = useRef(false);
   const queuedRef = useRef<SceneMessage[]>([]);
   /** socketId → presence. Keyed by connection so two tabs are two cursors. */
   const presenceRef = useRef(new Map<string, PresenceRecord>());
@@ -258,12 +271,16 @@ export function BoardScreen({
             },
           ]),
         );
-        setHasScene(true);
-        // A welcome hands over a whole window: whatever is in it is back-log,
-        // not a batch of arrivals, so the unread count starts again from its
-        // newest line.
         setReadChat({ id: message.chat?.at(-1)?.id ?? null });
         enqueue({ kind: "welcome", message });
+
+        // The snapshot is on the canvas from here — but only if there is a canvas
+        // yet. When the dynamic chunk is still loading, `handleReady` flushes the
+        // queue and reveals instead, or the board would dissolve in empty and
+        // then frame itself a moment later.
+        welcomedRef.current = true;
+        if (stageRef.current) setSceneReady(true);
+
         pushCollaborators();
       },
       onElements: (elements, _from, agent) => {
@@ -464,6 +481,10 @@ export function BoardScreen({
       const queued = queuedRef.current.splice(0);
       for (const message of queued) deliver(stage, message);
 
+      // A welcome that arrived before the canvas existed was queued and has just
+      // been applied, so this is the first frame that is safe to show.
+      if (welcomedRef.current) setSceneReady(true);
+
       pushCollaborators();
     },
     [pushCollaborators],
@@ -654,11 +675,213 @@ export function BoardScreen({
       />
 
       <main className="relative min-h-0 flex-1">
-        <BoardCanvas
-          transport={transport}
-          onReady={handleReady}
-          onFollowChange={setFollowingUserId}
-        />
+        {/*
+          The canvas and everything that floats over it arrive as one surface —
+          dissolved in once the room has said what is on the board (see
+          `sceneReady`). Holding the whole layer back is what keeps this chrome
+          from appearing over a placeholder that has nothing to show yet, and
+          what keeps the work from being framed a moment after it is seen.
+        */}
+        <div
+          className={`absolute inset-0 transition-opacity duration-200 ease-out motion-reduce:transition-none ${
+            sceneReady ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <BoardCanvas
+            transport={transport}
+            onReady={handleReady}
+            onFollowChange={setFollowingUserId}
+          />
+
+          {waiting === null && closed === null ? (
+            <>
+              {/* Pins and their cards sit over the canvas but under the app's
+                  chrome, so a pin near a corner cannot cover a control. */}
+              <BoardCommentsLayer
+                stage={stage}
+                comments={collab.comments}
+                placing={commentMode}
+                draft={commentDraft}
+                activeId={activeThreadId}
+                onActiveChange={setActiveThreadId}
+                onDraftChange={setCommentDraft}
+                onCancelPlace={() => setCommentMode(false)}
+                onCreate={createComment}
+                onReply={replyToComment}
+                onResolve={(id, resolved) =>
+                  collab.sendResolveComment(id, resolved)
+                }
+                onDelete={(id) => collab.deleteComment(id)}
+              />
+
+              {/*
+                One cluster in the bottom-right corner: the minimap (map, then its
+                toggle) and the shortcut sheet's button, all on the 28px control
+                grid. Excalidraw's own help island is hidden, so this corner is
+                the app's.
+
+                The chat drawer owns the right edge while it is open, so the
+                cluster steps left of it rather than being painted over: the chat
+                toggle stays the way to close it, and the comment and minimap
+                buttons stay reachable. On a screen too narrow to hold both, the
+                drawer is the whole board and the cluster goes with it.
+              */}
+              <div
+                className={`absolute bottom-3 z-30 flex flex-col items-end gap-2 transition-[right] duration-200 ease-out motion-reduce:transition-none ${
+                  chatOpen ? "max-[25rem]:hidden" : ""
+                }`}
+                style={{
+                  right: chatOpen
+                    ? `calc(${CHAT_PANEL_WIDTH} + 0.75rem)`
+                    : "0.75rem",
+                }}
+              >
+                <ClusterButton
+                  active={chatOpen}
+                  label={chatLabel}
+                  badge={unreadChat}
+                  onClick={toggleChat}
+                >
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z" />
+                  </svg>
+                </ClusterButton>
+
+                <ClusterButton
+                  active={false}
+                  label="Add a note"
+                  onClick={addSticky}
+                >
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M5 4h14v10l-5 5H5z" />
+                    <path d="M14 19v-5h5" />
+                  </svg>
+                </ClusterButton>
+
+                <ClusterButton
+                  active={commentMode}
+                  label={
+                    commentMode
+                      ? "Cancel comment"
+                      : `Leave a comment${
+                          unresolvedComments > 0 ? ` (${unresolvedComments} open)` : ""
+                        }`
+                  }
+                  onClick={() => {
+                    if (commentMode) setCommentDraft(null);
+                    setCommentMode((on) => !on);
+                    setActiveThreadId(null);
+                  }}
+                >
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z" />
+                    <circle cx="12" cy="11" r="2" />
+                  </svg>
+                </ClusterButton>
+
+                <BoardMinimap
+                  stage={stage}
+                  open={minimapOpen}
+                  onToggle={() => setMinimapOpen(!minimapOpen)}
+                />
+                <BoardHelpButton />
+              </div>
+
+              <BoardOutlinePanel
+                stage={stage}
+                open={outlineOpen}
+                onClose={closeOutline}
+              />
+
+              <BoardChatPanel
+                open={chatOpen}
+                messages={collab.chat}
+                hasOlder={collab.chatHasOlder}
+                loadingOlder={collab.loadingChatHistory}
+                onClose={closeChat}
+                onSend={sendChat}
+                onLoadOlder={loadOlderChat}
+              />
+
+              {/*
+                Docked opposite the minimap and above Excalidraw's own footer, so
+                the two overlays never fight for the same corner.
+
+                The dock is shown while the platform has the agent on, or while a
+                turn is still on screen. A signed-in account outside the
+                allow-list never gets it; the WS handler refuses the turn as well.
+              */}
+              {ai.reason !== "not-whitelisted" &&
+              (ai.enabled || collab.agentTurn) ? (
+                <div className="absolute bottom-16 left-3 z-30 flex justify-start">
+                  <AgentDock
+                    turn={collab.agentTurn}
+                    notice={collab.notice}
+                    onAsk={(prompt) =>
+                      // Where this tab is looking, so the turn is drawn in front of
+                      // the person who asked rather than at the scene origin.
+                      collab.sendAsk(
+                        prompt,
+                        stageRef.current?.visibleBounds() ?? undefined,
+                      )
+                    }
+                    onDismissNotice={collab.dismissNotice}
+                    onUndo={collab.sendRevert}
+                    onStop={collab.sendCancel}
+                    canStop={
+                      collab.agentTurn !== null &&
+                      collab.agentTurn.by === collab.selfUserId
+                    }
+                  />
+                </div>
+              ) : null}
+
+              {!sceneReady && waiting === null && closed === null ? (
+                <p className="sr-only" role="status">
+                  Opening the board
+                </p>
+              ) : null}
+
+              {collab.status === "reconnecting" ? (
+                <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
+                  <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
+                    Connection lost — reconnecting…
+                  </p>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
 
         {waiting ? (
           <JoinWaiting
@@ -672,194 +895,9 @@ export function BoardScreen({
             denied={collab.notice?.code === "join-denied"}
           />
         ) : (
-          <>
-            {/* Pins and their cards sit over the canvas but under the app's
-                chrome, so a pin near a corner cannot cover a control. */}
-            <BoardCommentsLayer
-              stage={stage}
-              comments={collab.comments}
-              placing={commentMode}
-              draft={commentDraft}
-              activeId={activeThreadId}
-              onActiveChange={setActiveThreadId}
-              onDraftChange={setCommentDraft}
-              onCancelPlace={() => setCommentMode(false)}
-              onCreate={createComment}
-              onReply={replyToComment}
-              onResolve={(id, resolved) =>
-                collab.sendResolveComment(id, resolved)
-              }
-              onDelete={(id) => collab.deleteComment(id)}
-            />
-
-            {/*
-              One cluster in the bottom-right corner: the minimap (map, then its
-              toggle) and the shortcut sheet's button, all on the 28px control
-              grid. Excalidraw's own help island is hidden, so this corner is
-              the app's.
-
-              The chat drawer owns the right edge while it is open, so the
-              cluster steps left of it rather than being painted over: the chat
-              toggle stays the way to close it, and the comment and minimap
-              buttons stay reachable. On a screen too narrow to hold both, the
-              drawer is the whole board and the cluster goes with it.
-            */}
-            <div
-              className={`absolute bottom-3 z-30 flex flex-col items-end gap-2 transition-[right] duration-200 ease-out motion-reduce:transition-none ${
-                chatOpen ? "max-[25rem]:hidden" : ""
-              }`}
-              style={{
-                right: chatOpen
-                  ? `calc(${CHAT_PANEL_WIDTH} + 0.75rem)`
-                  : "0.75rem",
-              }}
-            >
-              <ClusterButton
-                active={chatOpen}
-                label={chatLabel}
-                badge={unreadChat}
-                onClick={toggleChat}
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z" />
-                </svg>
-              </ClusterButton>
-
-              <ClusterButton
-                active={false}
-                label="Add a note"
-                onClick={addSticky}
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 4h14v10l-5 5H5z" />
-                  <path d="M14 19v-5h5" />
-                </svg>
-              </ClusterButton>
-
-              <ClusterButton
-                active={commentMode}
-                label={
-                  commentMode
-                    ? "Cancel comment"
-                    : `Leave a comment${
-                        unresolvedComments > 0 ? ` (${unresolvedComments} open)` : ""
-                      }`
-                }
-                onClick={() => {
-                  if (commentMode) setCommentDraft(null);
-                  setCommentMode((on) => !on);
-                  setActiveThreadId(null);
-                }}
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z" />
-                  <circle cx="12" cy="11" r="2" />
-                </svg>
-              </ClusterButton>
-
-              <BoardMinimap
-                stage={stage}
-                open={minimapOpen}
-                onToggle={() => setMinimapOpen(!minimapOpen)}
-              />
-              <BoardHelpButton />
-            </div>
-
-            <BoardOutlinePanel
-              stage={stage}
-              open={outlineOpen}
-              onClose={closeOutline}
-            />
-
-            <BoardChatPanel
-              open={chatOpen}
-              messages={collab.chat}
-              hasOlder={collab.chatHasOlder}
-              loadingOlder={collab.loadingChatHistory}
-              onClose={closeChat}
-              onSend={sendChat}
-              onLoadOlder={loadOlderChat}
-            />
-
-            {/*
-              Docked opposite the minimap and above Excalidraw's own footer, so
-              the two overlays never fight for the same corner.
-
-              The dock is shown while the platform has the agent on, or while a
-              turn is still on screen. A signed-in account outside the
-              allow-list never gets it; the WS handler refuses the turn as well.
-            */}
-            {ai.reason !== "not-whitelisted" &&
-            (ai.enabled || collab.agentTurn) ? (
-              <div className="absolute bottom-16 left-3 z-30 flex justify-start">
-                <AgentDock
-                  turn={collab.agentTurn}
-                  notice={collab.notice}
-                  onAsk={(prompt) =>
-                    // Where this tab is looking, so the turn is drawn in front of
-                    // the person who asked rather than at the scene origin.
-                    collab.sendAsk(
-                      prompt,
-                      stageRef.current?.visibleBounds() ?? undefined,
-                    )
-                  }
-                  onDismissNotice={collab.dismissNotice}
-                  onUndo={collab.sendRevert}
-                  onStop={collab.sendCancel}
-                  canStop={
-                    collab.agentTurn !== null &&
-                    collab.agentTurn.by === collab.selfUserId
-                  }
-                />
-              </div>
-            ) : null}
-
-            {!hasScene ? (
-              <div className="pointer-events-none absolute inset-0 grid place-items-center">
-                <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-                  Joining the board…
-                </p>
-              </div>
-            ) : null}
-
-            {collab.status === "reconnecting" ? (
-              <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
-                <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
-                  Connection lost — reconnecting…
-                </p>
-              </div>
-            ) : null}
-          </>
+          // The placeholder owns its own exit: it is here from the first frame,
+          // and fades out once the board is on the canvas behind it.
+          <BoardSkeleton ready={sceneReady} />
         )}
       </main>
     </div>
