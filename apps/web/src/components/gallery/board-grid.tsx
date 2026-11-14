@@ -78,7 +78,7 @@ export function BoardGrid({ boards }: { boards: BoardListItem[] }) {
         <p className="text-sm font-medium">Nothing pinned yet</p>
         <p className="mx-auto mt-2 max-w-sm text-xs leading-relaxed text-secondary">
           Create a board above, then drop in screenshots, swatches and scribbles.
-          A public board opens for anyone with the link.
+          New boards are private until you invite someone or make one public.
         </p>
       </div>
     );

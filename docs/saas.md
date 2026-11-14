@@ -42,13 +42,14 @@ Three rules, and everything else follows:
 1. **An account owns boards. The gallery lists yours.**
    `boards.owner_id` + a session are enough. No teams, no orgs, no invitations.
 2. **A link lets people in — unless the board is private.** The product's whole
-   point is "send this board to someone", so a board is **public** by default:
-   opening `/b/<id>` stays open to signed-out visitors, who appear as `Guest
+   point is "send this board to someone", so a board can be opened by its link:
+   opening `/b/<id>` then stays open to signed-out visitors, who appear as `Guest
 a1b2` exactly as today — except that on a public board a guest now **knocks**
-   and the owner lets them in (see §6). A board can be switched to **private**,
-   and then only its owner and the accounts in `board_members` can open it. What
-   always requires sign-in is the _gallery_, _creating_ boards, and _changing_ a
-   board's title or visibility.
+   and the owner lets them in (see §6). New boards are **private** by default (a
+   later change to this plan): only the owner and the accounts in
+   `board_members` can open one until it is switched to **public**. What always
+   requires sign-in is the _gallery_, _creating_ boards, and _changing_ a board's
+   title or visibility.
 3. **Identity comes from the session, never from the wire.** For signed-in
    users the server decides `userId` and `name` at the WebSocket handshake
    (cookie is sent with the upgrade). `hello.user` stays in the protocol for
@@ -297,8 +298,8 @@ create index sessions_user_id_idx on sessions (user_id);
 alter table boards add column owner_id uuid references users(id) on delete cascade;
 create index boards_owner_idx on boards (owner_id);
 
-alter table boards add column visibility text not null default 'public'
-  check (visibility in ('public', 'private'));
+alter table boards add column visibility text not null default 'private'
+  check (visibility in ('public', 'private'));  -- private since the default changed; see §2.2
 
 -- An invitation is an account, not a link: a guest has no id to grant.
 create table board_members (

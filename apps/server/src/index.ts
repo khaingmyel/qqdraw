@@ -6,6 +6,7 @@ import { env } from "./env.ts";
 import { roomRegistry } from "./realtime/rooms.ts";
 import { realtime, startHeartbeat } from "./realtime/ws.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { accountRoutes } from "./routes/account.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
 
@@ -22,6 +23,7 @@ const base = new Elysia()
   )
   .use(authRoutes)
   .use(adminRoutes)
+  .use(accountRoutes)
   .use(boardRoutes)
   .use(realtime);
 

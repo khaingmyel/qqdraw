@@ -7,6 +7,7 @@ import {
   type AgentTurn,
   type AgentTurnState,
 } from "@qqdraw/shared";
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
@@ -420,6 +421,21 @@ export function AgentDock({
               {prompt.length}/{MAX_AGENT_PROMPT_LENGTH}
             </span>
           ) : null}
+        </div>
+
+        {/* Said here, not only in the policy: this is the moment the words are
+            about to leave. The sentence is true of the whole turn — text and
+            element labels are sent to the model, image bytes are not. */}
+        <div className="flex items-baseline gap-1.5 border-t border-line px-2.5 py-1">
+          <p className="min-w-0 flex-1 font-mono text-[10px] leading-4 text-muted">
+            Reads this board&rsquo;s text. Images stay here.
+          </p>
+          <Link
+            href="/privacy#the-agent"
+            className="shrink-0 font-mono text-[10px] text-secondary underline underline-offset-2 transition-colors hover:text-ink"
+          >
+            what is sent
+          </Link>
         </div>
 
         {notice ? (

@@ -7,7 +7,7 @@ import type {
   PlatformAdmin,
 } from "@qqdraw/shared";
 import { and, asc, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
-import { isUuid, removeBlobIfUnreferenced } from "../boards/service.ts";
+import { isUuid } from "../boards/service.ts";
 import { db } from "../db/index.ts";
 import {
   boardFiles,
@@ -26,6 +26,10 @@ import { hashPassword, normalizeUsername, toPlatformAdmin } from "./auth.ts";
  * Kept apart from `boards/service.ts` on purpose: this is an operator's view of
  * every account and board, not an owner's view of one. Nothing here is reachable
  * without an administrator session (the routes enforce that).
+ *
+ * The two account-wide operations — listing an owner's boards and deleting an
+ * account — live in `account/service.ts`, because the product's own account page
+ * needs the same code without going through the administrator door.
  *
  * Both lists are paginated in SQL rather than the browser. An operator surface
  * is exactly where "load everything and filter client-side" stops working, so
@@ -227,59 +231,6 @@ export async function listAdminBoards(
     page,
     pageSize,
   };
-}
-
-/**
- * The boards an account owns, so the route can drop their live rooms before the
- * account (and the boards, by cascade) disappear. Without this, a connected
- * client would keep flushing into a room whose rows no longer exist.
- */
-export async function boardIdsOwnedBy(ownerId: string): Promise<string[]> {
-  if (!isUuid(ownerId)) return [];
-
-  const rows = await db
-    .select({ id: boards.id })
-    .from(boards)
-    .where(eq(boards.ownerId, ownerId));
-
-  return rows.map((row) => row.id);
-}
-
-/**
- * Deletes an account and everything that hangs off it.
- *
- * The schema does the cascade for the rows: boards, memberships, bans,
- * invitations, sessions and the `board_files` metadata all reference the row
- * with `on delete cascade` (or `set null` for the invite's actor). The bytes are
- * not a row, though, so they need the same treatment `deleteBoard` gives them —
- * "delete an account and everything it owns" has to mean the images too, or a
- * removed person's pictures stay on the volume for ever with nothing pointing at
- * them.
- */
-export async function deleteAccount(id: string): Promise<boolean> {
-  if (!isUuid(id)) return false;
-
-  // Read the blobs this account's boards named before the cascade takes the rows
-  // that name them: afterwards there is no way to tell which were theirs, and a
-  // blob is shared by content, so only the unreferenced ones may go.
-  const shas = await db
-    .selectDistinct({ sha256: boardFiles.sha256 })
-    .from(boardFiles)
-    .innerJoin(boards, eq(boards.id, boardFiles.boardId))
-    .where(eq(boards.ownerId, id));
-
-  const rows = await db
-    .delete(users)
-    .where(eq(users.id, id))
-    .returning({ id: users.id });
-
-  if (rows.length === 0) return false;
-
-  for (const row of shas) {
-    if (row.sha256) await removeBlobIfUnreferenced(row.sha256);
-  }
-
-  return true;
 }
 
 export async function listPlatformAdmins(): Promise<PlatformAdmin[]> {

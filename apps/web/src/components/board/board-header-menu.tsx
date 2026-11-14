@@ -136,6 +136,20 @@ export function BoardHeaderMenu({
           >
             {outlineOpen ? "Hide sections" : "Sections"}
           </button>
+<div role="separator" className="my-1 h-px bg-line" />
+
+          {/* The current access rule before the control that changes it: a menu
+              that only says "Make public" never states what the board is now. */}
+          <p
+            role="presentation"
+            className="px-2 pt-1 pb-0.5 text-[11px] leading-relaxed text-secondary"
+          >
+            {isPrivate
+              ? canManage
+                ? "Private — only you and invited members can open this."
+                : "Private — only the owner and invited members can open this."
+              : "Public — anyone with the link can open this."}
+          </p>
 
           {canManage ? (
             <button
@@ -150,14 +164,7 @@ export function BoardHeaderMenu({
             >
               Make {isPrivate ? "public" : "private"}
             </button>
-          ) : (
-            <p
-              role="presentation"
-              className="px-2 py-1.5 text-[12px] text-secondary"
-            >
-              {isPrivate ? "Private board" : "Public board"}
-            </p>
-          )}
+          ) : null}
 
           <button
             type="button"

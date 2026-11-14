@@ -18,7 +18,7 @@ closed tab disappears without taking the person with it.
 
 ## Facts
 
-- A board is either public — anyone holding the link may open and edit it — or private — its owner plus the members they invited.
+- A board is either public — anyone holding the link may open and edit it — or private — its owner plus the members they invited. New boards are private by default.
 - Sign-in is with Google. A board account has no password.
 - An owner invites by email address. An address with no account yet still works: the link creates the account at sign-in, and only the address the link was sent to may accept it.
 - `/admin` is a separate door for platform operators (username and password). It is not part of the product and is not indexed.

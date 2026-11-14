@@ -24,8 +24,7 @@ Now:
   `googleSub` (`DevSignInRefusedError` → 403 "That account signs in with
   Google."). The upsert also carries `where isNull(users.googleSub)` as a race
   guard.
-- `AUTH_DEV_EMAILS` is an optional comma-separated allowlist; anything else is
-  403.
+- `AUTH_DEV_EMAILS` is an optional comma-separated allowlist; anything else is 403.
 - Booting with the dev door open prints a warning.
 
 ### No ceiling on who can act
@@ -35,12 +34,12 @@ provider's reputation) and had no bound.
 
 Now, per hour per account, in `platform/limits.ts` (fixed-window, self-pruning):
 
-| Limit | Env | Default |
-| --- | --- | --- |
-| Boards created | `BOARDS_PER_HOUR` | 60 |
-| Invites sent | `INVITES_PER_HOUR` | 30 |
-| Invites per board | `INVITES_PER_BOARD_PER_HOUR` | 20 |
-| Mail sent (per process) | `MAIL_SENDS_PER_HOUR` | 100 |
+| Limit                   | Env                          | Default |
+| ----------------------- | ---------------------------- | ------- |
+| Boards created          | `BOARDS_PER_HOUR`            | 60      |
+| Invites sent            | `INVITES_PER_HOUR`           | 30      |
+| Invites per board       | `INVITES_PER_BOARD_PER_HOUR` | 20      |
+| Mail sent (per process) | `MAIL_SENDS_PER_HOUR`        | 100     |
 
 A refusal is a 429 carrying `retry-after`. The mail budget is checked in
 `mail/index.ts`; when it refuses, the send is logged and the response still
@@ -59,6 +58,30 @@ cannot both pass a "more than one admin" check. It returns
 `"deleted" | "missing" | "last-admin"`, mapped to 200 / 404 / 400.
 `deleteAccount` collects the account's file shas before the cascade and calls
 `removeBlobIfUnreferenced` after, so deleting an account no longer leaks blobs.
+
+### The account's own controls
+
+Deleting an account, exporting it, and ending every session were the operator's
+job — the privacy page used to say there was no delete button. They are now
+routes under `/api/account`, and each answers only for the session that called
+it: no id is accepted from the request, so there is nothing to tamper with.
+
+| Route                                   | What it does                                                                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/account/export`               | JSON attachment: the account, every board it owns (scene, files as data URLs, comments, chat), and its memberships. `no-store`. |
+| `POST /api/account/sign-out-everywhere` | `revokeAllSessions(user.id)`, then clears the cookie.                                                                           |
+| `DELETE /api/account`                   | Drops the owned boards' live rooms, then `deleteAccount` (cascade + unreferenced blobs), then clears the cookie.                |
+
+The account page also clears the cookie itself, because a `Set-Cookie` on the
+API's reply to a Server Action never reaches the browser.
+
+### New boards are private
+
+`boards.visibility` and `platform_settings.default_board_visibility` default to
+`private`, and a board created without an explicit visibility is private. The
+migration changes defaults, not rows: existing boards are untouched, and an
+administrator's stored setting still wins over the deployment default. The
+public-link rule is unchanged once a board is made public.
 
 ## Invitations
 
@@ -146,7 +169,7 @@ image MIME (`IMAGE_MIME_TYPES`) and lowercases it before storing.
 ## Accepted risks
 
 1. **Membership is an account-existence oracle.** `POST
-   /api/boards/:id/members` returns `"member"` for an existing account and
+/api/boards/:id/members` returns `"member"` for an existing account and
    `"invited"` for an unknown one. Auto-adding a known account and telling the
    owner it joined is the documented product behaviour (the smoke test asserts
    it). The invite quotas above bound how often it can be probed. To remove it,

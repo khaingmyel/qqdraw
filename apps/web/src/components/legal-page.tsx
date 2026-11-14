@@ -22,6 +22,7 @@ export function LegalPage({
   title,
   updated,
   lead,
+  eyebrow = "Legal",
   children,
 }: {
   title: string;
@@ -29,6 +30,8 @@ export function LegalPage({
   updated: string;
   /** The one paragraph a reader should leave with if they read nothing else. */
   lead: string;
+  /** The small label above the title. Legal documents keep the default. */
+  eyebrow?: string;
   children: ReactNode;
 }) {
   return (
@@ -68,7 +71,7 @@ export function LegalPage({
 
         <main className="py-14 sm:py-16">
           <p className="font-mono text-[10px] tracking-[0.08em] text-muted uppercase">
-            Legal
+            {eyebrow}
           </p>
           <h1 className="mt-3 text-[clamp(1.8rem,3vw,2.4rem)] leading-[1.05] font-semibold tracking-[-0.03em]">
             {title}

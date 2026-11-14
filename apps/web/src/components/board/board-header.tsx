@@ -321,7 +321,10 @@ export function BoardHeader({
           onDenyGuest={onDenyGuest}
         />
 
-        <div className="hidden lg:block">
+        {/* The access rule is not a menu item: it stays in the header from `sm`
+            up, so "who can open this" is never a guess. Below `sm` the same
+            fact is the first line of the overflow menu, where the width is. */}
+        <div className="hidden sm:block">
           {canManage ? (
             <button
               type="button"
@@ -351,9 +354,13 @@ export function BoardHeader({
           type="button"
           onClick={() => void copyShareLink()}
           title={
-            isPrivate
-              ? "Copy the link — only you and the members you invited can open it"
-              : "Copy a link anyone can open"
+            shareState === "copied"
+              ? isPrivate
+                ? "Copied — only you and invited members can open it"
+                : "Copied — anyone with the link can open it"
+              : isPrivate
+                ? "Copy the link — only you and the members you invited can open it"
+                : "Copy a link anyone can open"
           }
           className="inline-flex h-7 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
@@ -365,7 +372,11 @@ export function BoardHeader({
             {shareState === "copied" ? <CopiedGlyph /> : <ShareGlyph />}
           </span>
           <span className="sr-only sm:hidden">
-            {shareState === "copied" ? "Link copied" : "Share this board"}
+            {shareState === "copied"
+              ? isPrivate
+                ? "Link copied. Only you and invited members can open this board."
+                : "Link copied. Anyone with the link can open this board."
+              : "Share this board"}
           </span>
           <span className="hidden sm:inline">
             {shareState === "copied" ? "Copied" : "Share"}

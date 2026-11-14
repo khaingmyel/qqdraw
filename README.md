@@ -174,12 +174,12 @@ TypeScript source directly (Bun and Turbopack compile workspace packages).
 
 ## How collaboration works
 
-A board's `visibility` decides who gets in. **Public** — the default — is open to
-anyone with the link, guests included. **Private** means the owner plus the
-accounts in `board_members`; everyone else gets the same `404` a missing board
-gets. The owner manages that from the `Members` button in the board header: add
-someone by email and they either join immediately (they already have an account)
-or receive an invitation link.
+A board's `visibility` decides who gets in. **Private** — the default — means
+the owner plus the accounts in `board_members`; everyone else gets the same `404`
+a missing board gets. **Public** is open to anyone with the link, guests
+included. The owner manages access from the `Members` button in the board
+header: add someone by email and they either join immediately (they already have
+an account) or receive an invitation link.
 
 The link opens `/invite/<token>`, which names the board and the address it was
 sent to and asks for the matching account — the token alone grants nothing, and
@@ -598,8 +598,9 @@ From the dashboard an administrator can:
   after the first sign-in). A signed-in account that is not listed is refused at
   `ask` (`ai-not-allowed`) and never sees the dock. Guests are told to sign in
   instead, so the dock stays as the way in.
-- **Default board visibility** — what a newly created board starts as (`public`
-  unless changed). Existing boards keep the visibility they have.
+- **Default board visibility** — what a newly created board starts as (`private`
+  unless an administrator changes it). Existing boards keep the visibility they
+  have.
 - **Boards per account** — `0` (the default) means unlimited, so the free product
   is unchanged; a positive cap refuses new boards with a `403`.
 

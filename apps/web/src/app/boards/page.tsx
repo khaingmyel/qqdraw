@@ -61,7 +61,7 @@ async function Workspace({
     <>
       <Intro
         title="Your boards"
-        body="Boards belong to your account. A public board opens for anyone with the link; a private board opens only for you and the members you invite."
+        body="Boards belong to your account. New boards are private: only you and the people you invite can open them. Making one public puts it behind its link instead."
       />
 
       <CreateBoardForm />
@@ -174,7 +174,7 @@ export default function BoardsPage({ searchParams }: PageProps<"/boards">) {
 
         <SiteFooter
           product={PRODUCT}
-          note="Anyone with the link can join a public board and edit it. Private boards stay with you and your invited members."
+          note="New boards are private. A public board opens for anyone with the link; private boards stay with you and your invited members."
           inset={false}
           className="mt-auto"
         />

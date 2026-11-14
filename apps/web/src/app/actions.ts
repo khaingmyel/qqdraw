@@ -1,6 +1,7 @@
 "use server";
 
 import type { BoardMeta } from "@qqdraw/shared";
+import { isBoardVisibility } from "@qqdraw/shared";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ApiError } from "@/lib/api";
@@ -10,11 +11,18 @@ export async function createBoardAction(formData: FormData): Promise<void> {
   // An unnamed board is a board. Send no title at all rather than an empty
   // string, so the API applies its "Untitled board" default.
   const title = String(formData.get("title") ?? "").trim();
+  // The API defaults to private when this is omitted, which is the same answer
+  // the form's own default gives. Only a value the API understands is sent.
+  const requested = formData.get("visibility");
+  const visibility = isBoardVisibility(requested) ? requested : undefined;
   const api = await serverApi();
 
   let board: BoardMeta;
   try {
-    board = await api.createBoard(title.length > 0 ? title : undefined);
+    board = await api.createBoard(
+      title.length > 0 ? title : undefined,
+      visibility,
+    );
   } catch (error) {
     // The form is only rendered for a signed-in user, so a 401 means the session
     // expired between the render and the submit. Send them to sign in rather

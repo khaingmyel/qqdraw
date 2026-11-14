@@ -106,7 +106,7 @@ export async function countBoardsOwnedBy(ownerId: string): Promise<number> {
 export async function createBoard(
   title: string | undefined,
   ownerId: string,
-  visibility: BoardVisibility = "public",
+  visibility: BoardVisibility = "private",
 ): Promise<BoardMeta> {
   const [row] = await db
     .insert(boards)

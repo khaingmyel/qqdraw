@@ -255,10 +255,25 @@ async function main() {
   const sql = postgres(DATABASE_URL, { max: 2, onnotice: () => {} });
   const sockets: TestSocket[] = [];
   let boardId: string | null = null;
+  let settingsBefore: { default_board_visibility: string } | undefined;
 
   try {
     await waitForServer();
     console.log("• API is up");
+
+    // The product default is private, but a stored settings row — written the
+    // first time an administrator saves anything — wins over it. Pin the row for
+    // the run and put it back in the `finally`, so this suite tests the rule it
+    // is about rather than whatever the developer's database happens to hold.
+    // An absent row needs no write: the deployment default already applies.
+    const settingsRows = (await sql`
+      select default_board_visibility from platform_settings where id = 'global'
+    `) as unknown as { default_board_visibility: string }[];
+    settingsBefore = settingsRows[0];
+    await sql`
+      update platform_settings set default_board_visibility = 'private'
+      where id = 'global'
+    `;
 
     // --- Accounts and ownership -------------------------------------------
     const anonymous = await fetch(`${BASE}/api/boards`);
@@ -431,7 +446,9 @@ async function main() {
         "content-type": "application/json",
         cookie: aliceAccount.cookie,
       },
-      body: JSON.stringify({ title: "Smoke test board" }),
+      // Explicitly public: this board is the one the rest of the suite joins as
+      // a guest. The private-by-default rule has its own board below.
+      body: JSON.stringify({ title: "Smoke test board", visibility: "public" }),
     });
     assert(created.status === 201, `POST /api/boards returned ${created.status}`);
     const board = (await created.json()) as { id: string; title: string };
@@ -537,12 +554,35 @@ async function main() {
     };
     const scopeId = scopeBoard.id;
     assert(
-      scopeBoard.visibility === "public",
-      `new boards default to public, got ${scopeBoard.visibility}`,
+      scopeBoard.visibility === "private",
+      `new boards default to private, got ${scopeBoard.visibility}`,
     );
     assert(
       scopeBoard.ownerId === aliceAccount.user.id,
       "created board carries its owner",
+    );
+
+    // Private answers only its owner, which is the first half of the rule. The
+    // rest of this block is about the public half — the knock queue — so the
+    // board is opened explicitly. That is also proof that the link opens the
+    // board because it was made public, not because of how it was created.
+    const hiddenWhilePrivate = await fetch(`${BASE}/api/boards/${scopeId}`);
+    assert(
+      hiddenWhilePrivate.status === 404,
+      `a default-private board answered a guest (${hiddenWhilePrivate.status})`,
+    );
+
+    const scopeToPublic = await fetch(`${BASE}/api/boards/${scopeId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        cookie: aliceAccount.cookie,
+      },
+      body: JSON.stringify({ visibility: "public" }),
+    });
+    assert(
+      scopeToPublic.status === 200,
+      `opening the default-private board returned ${scopeToPublic.status}`,
     );
 
     const publicGet = await fetch(`${BASE}/api/boards/${scopeId}`);
@@ -1638,15 +1678,112 @@ async function main() {
     );
     console.log("• Sign out revokes the session");
 
+    // --- The account's own door -------------------------------------------
+    const anonymousExport = await fetch(`${BASE}/api/account/export`);
+    assert(
+      anonymousExport.status === 401,
+      `anonymous export returned ${anonymousExport.status}`,
+    );
+
+    const eveAccount = await signIn("eve@smoke.test", "Eve");
+    const eveCreated = await fetch(`${BASE}/api/boards`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: eveAccount.cookie,
+      },
+      // No visibility: the deployment default is what this checks.
+      body: JSON.stringify({ title: "Eve's board" }),
+    });
+    assert(eveCreated.status === 201, `eve board POST ${eveCreated.status}`);
+    const eveBoard = (await eveCreated.json()) as {
+      id: string;
+      visibility: string;
+    };
+    assert(
+      eveBoard.visibility === "private",
+      `a board created without a visibility was ${eveBoard.visibility}`,
+    );
+
+    const exported = await fetch(`${BASE}/api/account/export`, {
+      headers: { cookie: eveAccount.cookie },
+    });
+    assert(exported.status === 200, `export returned ${exported.status}`);
+    assert(
+      (exported.headers.get("content-disposition") ?? "").includes(
+        "attachment",
+      ),
+      "the export is served as a file, not rendered",
+    );
+    const exportedBody = (await exported.json()) as {
+      account: { email: string };
+      boards: { id: string }[];
+    };
+    assert(
+      exportedBody.account.email === "eve@smoke.test",
+      "the export names the account that asked",
+    );
+    assert(
+      exportedBody.boards.some((entry) => entry.id === eveBoard.id),
+      "the export contains the account's own board",
+    );
+
+    const everywhere = await fetch(`${BASE}/api/account/sign-out-everywhere`, {
+      method: "POST",
+      headers: { cookie: eveAccount.cookie },
+    });
+    assert(
+      everywhere.status === 200,
+      `sign out everywhere returned ${everywhere.status}`,
+    );
+    const afterEverywhere = await fetch(`${BASE}/api/boards`, {
+      headers: { cookie: eveAccount.cookie },
+    });
+    assert(
+      afterEverywhere.status === 401,
+      `a revoked session still listed boards: ${afterEverywhere.status}`,
+    );
+
+    // A fresh session, then the account itself.
+    const eveAgain = await signIn("eve@smoke.test", "Eve");
+    const removed = await fetch(`${BASE}/api/account`, {
+      method: "DELETE",
+      headers: { cookie: eveAgain.cookie },
+    });
+    assert(removed.status === 200, `account DELETE returned ${removed.status}`);
+    const afterAccountDelete = await fetch(`${BASE}/api/account/export`, {
+      headers: { cookie: eveAgain.cookie },
+    });
+    assert(
+      afterAccountDelete.status === 401,
+      `a deleted account still exported: ${afterAccountDelete.status}`,
+    );
+    const boardAfterDelete = await fetch(`${BASE}/api/boards/${eveBoard.id}`);
+    assert(
+      boardAfterDelete.status === 404,
+      "deleting an account removes the boards it owned",
+    );
+    console.log("• Account export, sign out everywhere, delete OK");
+
     console.log("\n✓ All smoke checks passed");
   } finally {
     for (const socket of sockets) socket.close();
+
+    // Put the developer's setting back, even after a failed run.
+    if (settingsBefore) {
+      await sql`
+        update platform_settings
+        set default_board_visibility = ${settingsBefore.default_board_visibility}
+        where id = 'global'
+      `.catch(() => {});
+    }
     // Deleting the accounts cascades their sessions and boards, so a failed run
     // cannot leave smoke data (or a half-deleted board) behind.
     for (const email of [
       "alice@smoke.test",
       "bob@smoke.test",
       "newcomer@smoke.test",
+      "eve@smoke.test",
     ]) {
       await sql`delete from users where email = ${email}`.catch(() => {});
     }

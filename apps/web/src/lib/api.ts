@@ -150,6 +150,16 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
       await call<{ ok: true }>("/api/auth/sign-out", { method: "POST" });
     },
 
+    async signOutEverywhere(): Promise<void> {
+      await call<{ ok: true }>("/api/account/sign-out-everywhere", {
+        method: "POST",
+      });
+    },
+
+    async deleteAccount(): Promise<void> {
+      await call<{ ok: true }>("/api/account", { method: "DELETE" });
+    },
+
     async listBoards(): Promise<BoardListItem[]> {
       return call<BoardListItem[]>("/api/boards");
     },
@@ -386,6 +396,16 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
 }
 
 export const clientApi = createClient(publicApiBase);
+
+/**
+ * Where the browser goes to download the account export.
+ *
+ * A navigation rather than a fetch: the API answers with `Content-Disposition`,
+ * so the browser's own download handling names and saves the file.
+ */
+export function accountExportUrl(base: string = publicApiBase): string {
+  return `${base}/api/account/export`;
+}
 
 /**
  * Where the browser goes to start Google sign-in.

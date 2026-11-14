@@ -3,6 +3,13 @@ import type { MeResponse } from "@qqdraw/shared";
 import { serverApi } from "./server-api";
 
 /**
+ * The API's session cookie. Same name as `apps/server/src/auth/session.ts`.
+ * Server Actions clear it locally, because the browser never sees the cookie
+ * header the API sends back to a server-side fetch.
+ */
+export const SESSION_COOKIE = "qqdraw_session";
+
+/**
  * Who is signed in, read once per request.
  *
  * Both the header (account menu) and the page body need it, and React's `cache`

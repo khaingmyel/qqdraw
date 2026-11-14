@@ -75,12 +75,13 @@ export const boards = pgTable(
       onDelete: "cascade",
     }),
     /**
-     * `public` keeps the original rule — the link is the invitation, guests
-     * included. `private` narrows that to the owner and invited members.
+     * `private` is the default: a board starts with only its owner able to open
+     * it, so sharing is always a decision rather than an accident. `public`
+     * keeps the original rule — the link is the invitation, guests included.
      */
     visibility: text("visibility", { enum: ["public", "private"] })
       .notNull()
-      .default("public"),
+      .default("private"),
     /**
      * Full element list, tombstones included. Excalidraw needs the tombstones to
      * converge with clients that still hold a stale copy of a deleted element.
@@ -365,7 +366,7 @@ export const platformSettings = pgTable(
       enum: ["public", "private"],
     })
       .notNull()
-      .default("public"),
+      .default("private"),
     maxBoardsPerAccount: integer("max_boards_per_account")
       .notNull()
       .default(0),

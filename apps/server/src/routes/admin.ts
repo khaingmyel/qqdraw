@@ -19,15 +19,14 @@ import {
 import { adminAnalytics } from "../admin/analytics.ts";
 import {
   adminStats,
-  boardIdsOwnedBy,
   countPlatformAdmins,
   createPlatformAdmin,
-  deleteAccount,
   deletePlatformAdmin,
   listAdminBoards,
   listAdminUsers,
   listPlatformAdmins,
 } from "../admin/service.ts";
+import { boardIdsOwnedBy, deleteAccount } from "../account/service.ts";
 import { readCookie } from "../auth/session.ts";
 import {
   boardAudience,

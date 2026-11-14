@@ -49,7 +49,7 @@ const FAQ = [
   {
     question: "Who can open my board?",
     answer:
-      "A public board opens for anyone holding the link. A private one opens for you and the members you invite, by email address — the invitee doesn't need an account yet; the link creates one at sign-in.",
+      "A new board is private: you and the members you invite, by email address — the invitee doesn't need an account yet; the link creates one at sign-in. Make it public and anyone holding the link can open it, no account needed.",
   },
   {
     question: "Do I need an account?",
@@ -459,16 +459,17 @@ export default function LandingPage() {
 
                   <RevealItem>
                     <p className="mt-5 max-w-[52ch] text-[14px] leading-relaxed text-secondary">
-                      A public board is the invitation. Guests open the link, get
-                      a name and a colour, and draw immediately: no account, no
-                      email, no waiting for someone to accept.
+                      A board starts private: only you and the people you invite
+                      can open it. Make it public and the link becomes the
+                      invitation — guests open it, get a name and a colour, and
+                      draw immediately: no account, no email, no waiting.
                     </p>
                   </RevealItem>
                   <RevealItem>
                     <p className="mt-4 max-w-[52ch] text-[14px] leading-relaxed text-secondary">
-                      Switch a board to private and the link stops being enough:
-                      only you and the people you invite can open it, and the
-                      board answers &ldquo;not found&rdquo; to everyone else.
+                      Leave it private and the link is not enough: only you and
+                      the accounts you invite can open it, and the board answers
+                      &ldquo;not found&rdquo; to everyone else.
                     </p>
                   </RevealItem>
                 </Stagger>
@@ -476,8 +477,8 @@ export default function LandingPage() {
                 <Stagger gap={0.08} delay={0.15} className="lg:col-span-5">
                   <dl className="border-t border-line">
                     {[
+                      ["Private", "the default — owner and invitees"],
                       ["Public", "anyone with the link"],
-                      ["Private", "owner and invited members"],
                       ["Guests", "no account on public boards"],
                     ].map(([term, detail]) => (
                       <RevealItem
@@ -552,7 +553,7 @@ export default function LandingPage() {
               <RevealItem>
                 <p className="mt-6 max-w-[46ch] text-[14px] leading-relaxed opacity-70">
                   It opens in the browser. Everything you draw is saved as you
-                  go, and anyone you send the link to draws in the same room.
+                  go, and the people you invite draw in the same room.
                 </p>
               </RevealItem>
               <RevealItem className="mt-9">

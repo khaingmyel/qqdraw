@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { ConsentControl } from "@/components/analytics/consent-control";
 import { LegalPage } from "@/components/legal-page";
 import { CONTACT_EMAIL, pageMetadata } from "@/lib/site";
@@ -175,7 +176,7 @@ export default function PrivacyPage() {
         it.
       </p>
 
-      <h2>The agent</h2>
+      <h2 id="the-agent">The agent</h2>
       <p>
         The agent does nothing until you ask it something. When you do, the text
         you typed and a list of the elements already on the board — their type
@@ -242,16 +243,20 @@ export default function PrivacyPage() {
         <li>Sessions expire after 30 days. Invitations expire after 7.</li>
         <li>
           Deleting an account removes its sessions, its boards, its memberships
-          and its blocks.
+          and its blocks. You can do it yourself on the{" "}
+          <Link href="/account">account page</Link>; it is immediate, and there
+          is no grace period.
         </li>
         <li>
-          There is no delete button in the product yet. Write to {CONTACT} and
-          it will be done, from your address, without asking why.
+          Copies in the operator&rsquo;s backups are removed on that
+          backup&rsquo;s own schedule. Ask {CONTACT} for the retention period of
+          this deployment.
         </li>
         <li>
-          You can export any board you can open — PNG, SVG or JSON — at any
-          time. That file is yours and does not need this service to keep
-          working.
+          You can export one board as PNG, SVG or JSON from the board itself, or
+          download every board you own from the{" "}
+          <Link href="/account">account page</Link>. Those files are yours and
+          do not need this service to keep working.
         </li>
       </ul>
 
@@ -267,9 +272,18 @@ export default function PrivacyPage() {
           the Analytics section above.
         </li>
         <li>
-          Ask for a copy of what is stored about you, or for it to be deleted.
+          Take a copy of everything, end every session, or delete the account on
+          the <Link href="/account">account page</Link>. Writing to {CONTACT}
+          still works if something there does not.
         </li>
       </ul>
+
+      <h2>How this is protected</h2>
+      <p>
+        The plain-language version — what is encrypted, what is not, who can
+        reach the database, and how to report a problem — is on the{" "}
+        <Link href="/security">security page</Link>.
+      </p>
 
       <h2>Changes</h2>
       <p>

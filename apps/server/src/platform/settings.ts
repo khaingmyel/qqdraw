@@ -31,7 +31,9 @@ const SETTINGS_ID = "global";
 const DEFAULTS: PlatformSettings = {
   aiEnabled: true,
   aiAccess: "everyone",
-  defaultBoardVisibility: "public",
+  // Private unless an administrator decides otherwise: a board whose link has
+  // never left the owner's screen is not on the open web by default.
+  defaultBoardVisibility: "private",
   maxBoardsPerAccount: 0,
   // Null, not the environment value: the row is an administrator's decision, and
   // the default belongs to the deployment. See `askLimitFor`.

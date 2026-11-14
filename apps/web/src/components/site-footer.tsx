@@ -17,6 +17,7 @@ export type FooterLink = { href: string; label: string };
 /** Short labels on purpose: a footer is a map, not a bibliography. */
 const LEGAL: readonly FooterLink[] = [
   { href: "/privacy", label: "Privacy" },
+  { href: "/security", label: "Security" },
   { href: "/terms", label: "Terms" },
 ];
 
