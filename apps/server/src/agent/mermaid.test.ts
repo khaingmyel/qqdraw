@@ -80,6 +80,21 @@ describe("compileMermaid", () => {
     ]);
   });
 
+  test("labels a dotted and a thick arrow too", () => {
+    // "asynchronously, carrying this": the form a cloud answer needs most, and
+    // the one a bare `-.->` would otherwise swallow whole.
+    const plan = planOf(`flowchart TD
+  a -.->|events| b
+  c ==>|telemetry| d
+  e -.-> f`);
+
+    expect(plan.edges).toEqual([
+      { from: "a", to: "b", label: "events" },
+      { from: "c", to: "d", label: "telemetry" },
+      { from: "e", to: "f" },
+    ]);
+  });
+
   test("follows a chain in one statement", () => {
     const plan = planOf("flowchart TD\n  a --> b --> c --> d");
 
@@ -236,17 +251,131 @@ flowchart TD
     if (!result.ok) expect(result.error).toContain("no nodes");
   });
 
-  test("refuses subgraph and says what to draw instead", () => {
+  test("reads a boundary, and the boxes inside it", () => {
+    const plan = planOf(`flowchart TD
+  subgraph vpc[VPC 10.0.0.0/16]
+    api[Orders API]
+    db[(Orders)]
+  end
+  api -->|SQL| db
+  user((Customer)) -->|HTTPS| api`);
+
+    expect(plan.groups).toEqual([
+      { id: "vpc", label: "VPC 10.0.0.0/16", parent: null },
+    ]);
+    // A node outside every boundary and one inside it, in the order written.
+    expect(plan.nodes.map((node) => [node.id, node.group])).toEqual([
+      ["api", "vpc"],
+      ["db", "vpc"],
+      ["user", undefined],
+    ]);
+    // The edge that matters in a network diagram: it crosses the boundary.
+    expect(plan.edges).toEqual([
+      { from: "api", to: "db", label: "SQL" },
+      { from: "user", to: "api", label: "HTTPS" },
+    ]);
+  });
+
+  test("nests boundaries, keeping the parent of each", () => {
+    const plan = planOf(`flowchart TD
+  subgraph region [eu-west-1]
+    subgraph zone [Availability zone a]
+      subgraph subnet [Private subnet]
+        api[Orders API]
+      end
+      worker[Worker]
+    end
+    edge[CDN]
+  end`);
+
+    expect(plan.groups?.map((group) => [group.id, group.parent])).toEqual([
+      ["region", null],
+      ["zone", "region"],
+      ["subnet", "zone"],
+    ]);
+    expect(plan.nodes.map((node) => [node.id, node.group])).toEqual([
+      ["api", "subnet"],
+      ["worker", "zone"],
+      ["edge", "region"],
+    ]);
+  });
+
+  test("reads both ways a boundary may be named", () => {
+    const plan = planOf(`flowchart TD
+  subgraph Bare title
+    a[A]
+  end
+  subgraph vpc["VPC, quoted"]
+    b[B]
+  end`);
+
+    // The bare form is its own id, slugged because an id reaches an element id.
+    expect(plan.groups?.map((group) => [group.id, group.label])).toEqual([
+      ["bare-title", "Bare title"],
+      ["vpc", "VPC, quoted"],
+    ]);
+  });
+
+  test("keeps a box in the first boundary that mentions it", () => {
+    // A thing cannot sit in two places at once, so the second mention is the
+    // one Mermaid ignores, and here too.
+    const plan = planOf(`flowchart TD
+  subgraph left
+    a[A]
+  end
+  subgraph right
+    a
+  end`);
+
+    expect(plan.nodes).toEqual([
+      { id: "a", label: "A", kind: "service", group: "left" },
+    ]);
+  });
+
+  test("gives two boundaries of the same name their own ids", () => {
+    const plan = planOf(`flowchart TD
+  subgraph Subnet
+    a[A]
+  end
+  subgraph Subnet
+    b[B]
+  end`);
+
+    expect(plan.groups?.map((group) => group.id)).toEqual(["subnet", "subnet-2"]);
+    expect(plan.nodes.map((node) => node.group)).toEqual(["subnet", "subnet-2"]);
+  });
+
+  test("forgets a boundary that holds nothing", () => {
+    // Leaving the group out of the layout is the layout's job; the reader keeps
+    // it, because it did read one.
+    const plan = planOf(`flowchart TD
+  subgraph empty
+  end
+  a --> b`);
+
+    expect(plan.groups).toEqual([{ id: "empty", label: "empty", parent: null }]);
+    expect(plan.nodes.every((node) => node.group === undefined)).toBe(true);
+  });
+
+  test("refuses a boundary that is never closed", () => {
     const result = compile(`flowchart TD
   subgraph Checkout
-    a --> b
-  end`);
+    a --> b`);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain("line 2");
-      expect(result.error).toContain("subgraph");
-      expect(result.error).toContain("region");
+      expect(result.error).toContain("never closed");
+    }
+  });
+
+  test("refuses an end that closes nothing", () => {
+    const result = compile("flowchart TD\n  a --> b\n  end");
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("line 3");
+      expect(result.error).toContain("none is open");
     }
   });
 

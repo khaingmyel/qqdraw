@@ -2,6 +2,7 @@ import {
   isMarkerKind,
   type DiagramPlan,
   type PlanEdge,
+  type PlanGroup,
   type PlanNode,
   type PlanNodeKind,
 } from "./plan.ts";
@@ -41,11 +42,31 @@ export type RoutePoint = { x: number; y: number };
  */
 export type LaidOutEdge = PlanEdge & { points: RoutePoint[] };
 
+/**
+ * A boundary and the box it is drawn in, in artifact coordinates.
+ *
+ * `depth` is how many boundaries are outside this one: 0 is the outermost. The
+ * builder uses it to draw a nested boundary more lightly than its parent, and the
+ * label inset depends on it, so the two never collide.
+ */
+export type LaidOutGroup = PlanGroup & {
+  depth: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type LaidOutPlan = {
   title: string;
   /** In draw order: top rank first, left to right, so a reveal reads downwards. */
   nodes: LaidOutNode[];
   edges: LaidOutEdge[];
+  /**
+   * Boundaries, outermost first, so a container is drawn before its contents.
+   * Empty when the diagram is not about where things run.
+   */
+  groups: LaidOutGroup[];
   /** The artifact's size, which is how the supervisor reserves space for it. */
   width: number;
   height: number;
@@ -86,6 +107,34 @@ export const HEADER_HEIGHT = 52;
 
 /** Distance between two regions' frames. Wide enough to read as separate work. */
 export const FRAME_GAP = 96;
+
+/** Clearance between a boundary's edge and the things inside it. */
+export const GROUP_PAD = 28;
+/**
+ * How much less room each level inwards leaves its contents.
+ *
+ * The outermost boundary pads the most, so a parent's rectangle always encloses
+ * its children's with clearance left over — the nesting is then visible rather
+ * than implied by two lines sharing an edge.
+ */
+const GROUP_INSET_STEP = 7;
+/** Below this a boundary's margin stops shrinking: a border needs a border. */
+const MIN_GROUP_PAD = 8;
+/** Room inside a boundary's top edge for the words that name it. */
+export const GROUP_HEADER = 26;
+
+/**
+ * Extra room between two columns that sit in different boundaries.
+ *
+ * `NODE_GAP` is enough between two boxes, but not between two rectangles drawn
+ * round them: each pushes out by its own padding, so a gap that looks right for
+ * the boxes makes the boundaries overlap. Two paddings is the distance at which
+ * they do not.
+ */
+const GROUP_GUTTER = GROUP_PAD * 2;
+
+/** Extra room between two ranks when the diagram has boundaries in it. */
+const GROUP_ROW_GUTTER = 26;
 
 /** Packed regions wrap at about this width, so one turn does not run off-screen. */
 export const PACK_MAX_WIDTH = 1_600;
@@ -401,56 +450,202 @@ function routeEdge(
 export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const ids = plan.nodes.map((node) => node.id);
+  const groups = plan.groups ?? [];
+  const parentOf = new Map(groups.map((group) => [group.id, group.parent]));
   const rank = assignRanks(ids, plan.edges);
-  const columns = orderColumns(ids, plan.edges, rank);
+  const columns = clusterByGroup(
+    orderColumns(ids, plan.edges, rank),
+    byId,
+    parentOf,
+  );
 
   const sizes = new Map(
     plan.nodes.map((node) => [node.id, measureNode(node.label, node.kind)]),
   );
 
-  const rankWidths = new Map<number, number>();
-  for (const [at, list] of columns) {
-    const total =
-      list.reduce((sum, id) => sum + sizes.get(id)!.width, 0) +
-      NODE_GAP * Math.max(0, list.length - 1);
-    rankWidths.set(at, total);
+  const ranks = [...columns.keys()].sort((a, b) => a - b);
+  const hasLoose = plan.nodes.some((node) => node.group === undefined);
+  const bandIds: (string | null)[] = [
+    null,
+    ...(hasLoose ? [LOOSE] : []),
+    ...groups.map((group) => group.id),
+  ];
+  const keyOf = (item: BandItem): string => `${item.kind}:${item.id}`;
+
+  // Two boxes inside one boundary need only the usual gap; anything involving a
+  // boundary needs room for both rectangles between them.
+  const gapBetween = (a: BandItem, b: BandItem): number =>
+    a.kind === "node" && b.kind === "node" ? NODE_GAP : NODE_GAP + GROUP_GUTTER;
+
+  const widths = new Map<string | null, number>();
+  const itemWidth = (item: BandItem): number =>
+    item.kind === "node" ? sizes.get(item.id)!.width : widths.get(item.id)!;
+
+  const rowWidth = (items: readonly BandItem[]): number => {
+    let total = 0;
+    items.forEach((item, index) => {
+      total += itemWidth(item);
+      if (index > 0) total += gapBetween(items[index - 1]!, item);
+    });
+    return total;
+  };
+
+  /**
+   * Every direct item of a band, in one order for the whole diagram.
+   *
+   * Boxes come before the boundaries nested in them, which is the order the bands
+   * themselves sort in — so a boundary's slot and a rank's own order never
+   * disagree about what comes first.
+   */
+  const childrenCache = new Map<string | null, BandItem[]>();
+  const childrenOf = (band: string | null): BandItem[] => {
+    const cached = childrenCache.get(band);
+    if (cached) return cached;
+
+    const seen = new Set<string>();
+    const items: BandItem[] = [];
+    for (const at of ranks) {
+      for (const item of itemsIn(band, columns.get(at)!, byId, parentOf)) {
+        if (seen.has(keyOf(item))) continue;
+        seen.add(keyOf(item));
+        items.push(item);
+      }
+    }
+
+    const ordered = [
+      ...items.filter((item) => item.kind === "node"),
+      ...items.filter((item) => item.kind === "group"),
+    ];
+    childrenCache.set(band, ordered);
+    return ordered;
+  };
+
+  // Deepest first, because a boundary's width is the sum of its children's.
+  const deepestFirst = [...bandIds].sort(
+    (a, b) => bandDepth(b, parentOf) - bandDepth(a, parentOf),
+  );
+
+  for (const band of deepestFirst) {
+    const children = childrenOf(band);
+    let width = 0;
+
+    for (const at of ranks) {
+      const present = new Set(
+        itemsIn(band, columns.get(at)!, byId, parentOf).map(keyOf),
+      );
+      width = Math.max(
+        width,
+        rowWidth(children.filter((child) => present.has(keyOf(child)))),
+      );
+    }
+
+    widths.set(band, width);
   }
 
-  const contentWidth = Math.max(...rankWidths.values());
-  const ranks = [...columns.keys()].sort((a, b) => a - b);
+  const contentWidth = widths.get(null)!;
 
   const nodes: LaidOutNode[] = [];
   let y = ARTIFACT_PADDING + HEADER_HEIGHT;
+  // A boundary pushes out past its contents, so ranks sit further apart when
+  // there are any: the alternative is two sibling boundaries touching.
+  const rankGap = groups.length > 0 ? RANK_GAP + GROUP_ROW_GUTTER : RANK_GAP;
 
   for (const at of ranks) {
     const list = columns.get(at)!;
     const rowHeight = Math.max(...list.map((id) => sizes.get(id)!.height));
-    let x = ARTIFACT_PADDING + (contentWidth - rankWidths.get(at)!) / 2;
 
-    for (const id of list) {
-      const size = sizes.get(id)!;
-      const node = byId.get(id)!;
+    const place = (band: string | null, x: number): void => {
+      const children = childrenOf(band);
+      const present = itemsIn(band, list, byId, parentOf);
+      if (children.length === 0 || present.length === 0) return;
 
-      nodes.push({
-        ...node,
-        x: Math.round(x),
-        // Centre shorter boxes against the tallest in their rank.
-        y: Math.round(y + (rowHeight - size.height) / 2),
-        width: size.width,
-        height: size.height,
-        rank: at,
+      const emit = (item: BandItem, atX: number): void => {
+        if (item.kind === "group") {
+          place(item.id, atX);
+          return;
+        }
+
+        const size = sizes.get(item.id)!;
+        nodes.push({
+          ...byId.get(item.id)!,
+          x: Math.round(atX),
+          // Centre shorter boxes against the tallest in their rank.
+          y: Math.round(y + (rowHeight - size.height) / 2),
+          width: size.width,
+          height: size.height,
+          rank: at,
+        });
+      };
+
+      // A boundary keeps its slot whether or not it reaches this rank. A slot
+      // that closed up would put a boundary in one place on one rank and
+      // somewhere else on the next, and two sibling boundaries would then cross.
+      if (children.some((child) => child.kind === "group")) {
+        const presentKeys = new Set(present.map(keyOf));
+        let cursor = x;
+
+        children.forEach((child, index) => {
+          if (index > 0) cursor += gapBetween(children[index - 1]!, child);
+          if (presentKeys.has(keyOf(child))) emit(child, cursor);
+          cursor += itemWidth(child);
+        });
+
+        return;
+      }
+
+      // Boxes only, so the rank is centred in its slot and the diagram still
+      // reads as a pyramid rather than hugging the left edge.
+      let cursor = x + (widths.get(band)! - rowWidth(present)) / 2;
+
+      present.forEach((child, index) => {
+        if (index > 0) cursor += gapBetween(present[index - 1]!, child);
+        emit(child, cursor);
+        cursor += itemWidth(child);
       });
+    };
 
-      x += size.width + NODE_GAP;
-    }
-
-    y += rowHeight + RANK_GAP;
+    place(null, ARTIFACT_PADDING);
+    y += rowHeight + rankGap;
   }
 
-  const lastBottom = Math.max(ARTIFACT_PADDING, y - RANK_GAP);
-  const baseRight = nodes.reduce(
-    (right, node) => Math.max(right, node.x + node.width),
-    ARTIFACT_PADDING,
+  const lastBottom = Math.max(ARTIFACT_PADDING, y - rankGap);
+
+  // Boundaries are measured after their contents, because a boundary is drawn
+  // around them: a parent takes in its children's rectangles as one thing.
+  const groupBoxes = placeGroups(groups, parentOf, nodes);
+
+  // A boundary sticks out past what it holds, so the artifact shifts to leave it
+  // the same margin a node gets. Both offsets are zero without boundaries,
+  // because the nodes already start at the padding.
+  const boxes = [...groupBoxes.values()];
+  const dx = Math.max(
+    0,
+    ARTIFACT_PADDING - Math.min(ARTIFACT_PADDING, ...boxes.map((box) => box.x)),
+  );
+  const dy = Math.max(
+    0,
+    ARTIFACT_PADDING +
+      HEADER_HEIGHT -
+      Math.min(ARTIFACT_PADDING + HEADER_HEIGHT, ...boxes.map((box) => box.y)),
+  );
+
+  if (dx !== 0 || dy !== 0) {
+    for (const node of nodes) {
+      node.x += dx;
+      node.y += dy;
+    }
+    for (const box of groupBoxes.values()) {
+      box.x += dx;
+      box.y += dy;
+    }
+  }
+
+  const baseRight = boxes.reduce(
+    (right, box) => Math.max(right, box.x + box.width),
+    nodes.reduce(
+      (right, node) => Math.max(right, node.x + node.width),
+      ARTIFACT_PADDING,
+    ),
   );
 
   // A channel per edge that has to go around the outside, so two back-edges do
@@ -477,13 +672,17 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
   );
   const maxBottom = routePoints.reduce(
     (bottom, point) => Math.max(bottom, point.y),
-    lastBottom,
+    boxes.reduce(
+      (bottom, box) => Math.max(bottom, box.y + box.height),
+      lastBottom,
+    ),
   );
 
   return {
     title: plan.title,
     nodes,
     edges,
+    groups: [...groupBoxes.values()],
     // A channel sits past the boxes, so the artifact grows to hold it rather than
     // letting the arrow hang outside its own frame.
     width: Math.max(
@@ -492,6 +691,234 @@ export function layoutPlan(plan: DiagramPlan): LaidOutPlan {
     ),
     height: maxBottom + ARTIFACT_PADDING,
   };
+}
+
+/**
+ * One thing at a level of the boundary tree: a box, or a boundary holding more.
+ *
+ * The layout places boxes by descending this tree rather than by walking a flat
+ * rank: it is what gives a boundary one column range for the whole diagram, so
+ * two sibling boundaries can never cross.
+ */
+type BandItem = { kind: "node"; id: string } | { kind: "group"; id: string };
+
+/**
+ * The band holding everything that is inside no boundary.
+ *
+ * Empty on purpose: a group id is never empty, so the one id that cannot name a
+ * boundary is the one that means "outside them all". Without it every ungrouped
+ * box would take a column of its own, and a diagram whose only outsiders are a
+ * customer and an API would be two thirds empty space.
+ */
+const LOOSE = "";
+
+/** How many boundaries sit outside this one. The root band is -1, so it sorts
+ *  last: its width is the sum of everything, which must be known first. */
+function bandDepth(
+  band: string | null,
+  parentOf: ReadonlyMap<string, string | null>,
+): number {
+  if (band === null) return -1;
+  if (band === LOOSE) return 0;
+
+  let depth = 0;
+  let cursor = parentOf.get(band) ?? null;
+  while (cursor !== null && depth < 32) {
+    depth++;
+    cursor = parentOf.get(cursor) ?? null;
+  }
+  return depth;
+}
+
+/**
+ * Which of `band`'s direct children holds this node, if any.
+ *
+ * The root band holds every ungrouped node and every outermost boundary; a
+ * boundary holds its own boxes and the boundaries nested in it.
+ */
+function itemUnder(
+  nodeId: string,
+  band: string | null,
+  byId: ReadonlyMap<string, PlanNode>,
+  parentOf: ReadonlyMap<string, string | null>,
+): BandItem | undefined {
+  const group = byId.get(nodeId)?.group ?? null;
+
+  if (group === null) {
+    if (band === null) return { kind: "group", id: LOOSE };
+    return band === LOOSE ? { kind: "node", id: nodeId } : undefined;
+  }
+
+  // A box belongs to its innermost boundary, so that is the first case: the
+  // boundary we are asking about is the one it names.
+  if (group === band) return { kind: "node", id: nodeId };
+
+  let cursor: string | null = group;
+  while (cursor !== null) {
+    const parent: string | null = parentOf.get(cursor) ?? null;
+    if (parent === band) return { kind: "group", id: cursor };
+    cursor = parent;
+  }
+
+  return undefined;
+}
+
+/** One band's direct items in one rank, left to right, each listed once. */
+function itemsIn(
+  band: string | null,
+  list: readonly string[],
+  byId: ReadonlyMap<string, PlanNode>,
+  parentOf: ReadonlyMap<string, string | null>,
+): BandItem[] {
+  const items: BandItem[] = [];
+  const seen = new Set<string>();
+
+  for (const id of list) {
+    const item = itemUnder(id, band, byId, parentOf);
+    if (!item) continue;
+
+    const key = `${item.kind}:${item.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(item);
+  }
+
+  return items;
+}
+
+/**
+ * Groups each rank's boxes by the boundary they sit in.
+ *
+ * A rank's order comes from crossing reduction, which knows nothing about
+ * boundaries. Left alone it will happily interleave two subnets, and a rectangle
+ * drawn round each would then have to cross the other — the picture would claim
+ * one box is inside both. So after ordering, each rank is refined by boundary:
+ * a group's boxes become contiguous, and nested groups cluster inside parents.
+ *
+ * The band of a box is the chain of boundaries it sits in, numbered by first
+ * appearance, so siblings cluster in the order they were first met and the
+ * comparison stays stable. A box in no boundary has the empty band, which sorts
+ * before any boundary, and never splits one in two.
+ */
+function clusterByGroup(
+  columns: Map<number, string[]>,
+  byId: ReadonlyMap<string, PlanNode>,
+  parentOf: ReadonlyMap<string, string | null>,
+): Map<number, string[]> {
+  const ranks = [...columns.keys()].sort((a, b) => a - b);
+  const sibling = new Map<string, number>();
+  const nextSibling = new Map<string | null, number>();
+
+  // Numbered by first appearance, walking each box's chain from the root down, so
+  // a parent always has its slot before its children are numbered under it.
+  for (const at of ranks) {
+    for (const id of columns.get(at)!) {
+      const chain: string[] = [];
+      let cursor = byId.get(id)?.group ?? null;
+      while (cursor !== null) {
+        chain.push(cursor);
+        cursor = parentOf.get(cursor) ?? null;
+      }
+
+      for (const group of chain.reverse()) {
+        if (sibling.has(group)) continue;
+        const parent = parentOf.get(group) ?? null;
+        const next = nextSibling.get(parent) ?? 0;
+        sibling.set(group, next);
+        nextSibling.set(parent, next + 1);
+      }
+    }
+  }
+
+  const bandOf = (id: string): number[] => {
+    const band: number[] = [];
+    let cursor = byId.get(id)?.group ?? null;
+    while (cursor !== null) {
+      band.unshift(sibling.get(cursor) ?? 0);
+      cursor = parentOf.get(cursor) ?? null;
+    }
+    return band;
+  };
+
+  const clustered = new Map<number, string[]>();
+  for (const [at, list] of columns) {
+    const bands = new Map(list.map((id) => [id, bandOf(id)]));
+    clustered.set(
+      at,
+      // Stable, so boxes inside one band keep the order crossing reduction found.
+      [...list].sort((a, b) => compareBands(bands.get(a)!, bands.get(b)!)),
+    );
+  }
+
+  return clustered;
+}
+
+function compareBands(a: readonly number[], b: readonly number[]): number {
+  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+    if (a[index] !== b[index]) return a[index]! - b[index]!;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * The box around each boundary's contents, deepest first.
+ *
+ * A boundary with nothing in it is dropped rather than drawn: an empty rectangle
+ * claims a place on the board and says nothing, and a model that opens one and
+ * forgets to fill it should cost a border, not a region.
+ */
+function placeGroups(
+  groups: readonly PlanGroup[],
+  parentOf: ReadonlyMap<string, string | null>,
+  nodes: readonly LaidOutNode[],
+): Map<string, LaidOutGroup> {
+  const boxes = new Map<string, LaidOutGroup>();
+  const deepestFirst = [...groups].sort(
+    (a, b) => bandDepth(b.id, parentOf) - bandDepth(a.id, parentOf),
+  );
+
+  for (const group of deepestFirst) {
+    const depth = bandDepth(group.id, parentOf);
+    const pad = Math.max(MIN_GROUP_PAD, GROUP_PAD - depth * GROUP_INSET_STEP);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let filled = false;
+
+    const include = (box: { x: number; y: number; width: number; height: number }) => {
+      minX = Math.min(minX, box.x);
+      minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.width);
+      maxY = Math.max(maxY, box.y + box.height);
+      filled = true;
+    };
+
+    for (const node of nodes) if (node.group === group.id) include(node);
+    for (const box of boxes.values()) {
+      if (box.parent === group.id) include(box);
+    }
+
+    if (!filled) continue;
+
+    boxes.set(group.id, {
+      ...group,
+      depth,
+      x: Math.round(minX - pad),
+      y: Math.round(minY - pad - GROUP_HEADER),
+      width: Math.round(maxX - minX + pad * 2),
+      height: Math.round(maxY - minY + pad * 2 + GROUP_HEADER),
+    });
+  }
+
+  // Outermost first, which is also painter's order: a container behind its parts.
+  return new Map(
+    [...boxes.entries()].sort(
+      (a, b) =>
+        a[1].depth - b[1].depth || a[1].y - b[1].y || a[1].x - b[1].x,
+    ),
+  );
 }
 
 /** Anything a frame can be built around: a diagram or a sequence layout. */

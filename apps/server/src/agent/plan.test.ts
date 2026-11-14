@@ -141,4 +141,106 @@ describe("parsePlan", () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.plan.edges).toEqual([]);
   });
+
+  test("reads boundaries and the boxes inside them", () => {
+    const result = parsePlan(
+      plan({
+        nodes: [
+          { id: "api", label: "Orders API", group: "subnet" },
+          { id: "user", label: "Customer" },
+        ],
+        edges: [{ from: "user", to: "api" }],
+        groups: [
+          { id: "vpc", label: "VPC" },
+          { id: "subnet", label: "Private subnet", parent: "vpc" },
+        ],
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.plan.groups).toEqual([
+      { id: "vpc", label: "VPC", parent: null },
+      { id: "subnet", label: "Private subnet", parent: "vpc" },
+    ]);
+    expect(result.plan.nodes.map((node) => [node.id, node.group])).toEqual([
+      ["api", "subnet"],
+      ["user", undefined],
+    ]);
+  });
+
+  test("leaves the groups key off a plan that has none", () => {
+    // The key is absent rather than empty so a diagram that is not about where
+    // things run is byte-for-byte the plan it was before boundaries existed.
+    const result = parsePlan(plan());
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect("groups" in result.plan).toBe(false);
+  });
+
+  test("accepts a group written before the one it sits in", () => {
+    const result = parsePlan(
+      plan({
+        nodes: [{ id: "api", label: "API", group: "subnet" }],
+        edges: [],
+        groups: [
+          { id: "subnet", label: "Subnet", parent: "vpc" },
+          { id: "vpc", label: "VPC" },
+        ],
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.plan.groups?.[0]!.parent).toBe("vpc");
+  });
+
+  test("refuses a boundary around nothing, or around itself", () => {
+    const unknown = parsePlan(
+      plan({ groups: [{ id: "vpc", label: "VPC", parent: "nowhere" }] }),
+    );
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.error).toContain("unknown group");
+
+    const loop = parsePlan(
+      plan({
+        nodes: [{ id: "a", label: "A", group: "one" }],
+        edges: [],
+        groups: [
+          { id: "one", label: "One", parent: "two" },
+          { id: "two", label: "Two", parent: "one" },
+        ],
+      }),
+    );
+    expect(loop.ok).toBe(false);
+    if (!loop.ok) expect(loop.error).toContain("inside itself");
+  });
+
+  test("refuses a node in a boundary nobody declared", () => {
+    const result = parsePlan(
+      plan({ nodes: [{ id: "a", label: "A", group: "vpc" }], edges: [] }),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("nodes[0].group");
+  });
+
+  test("refuses a boundary nested deeper than a diagram can read", () => {
+    const result = parsePlan(
+      plan({
+        nodes: [{ id: "a", label: "A", group: "four" }],
+        edges: [],
+        groups: [
+          { id: "one", label: "One" },
+          { id: "two", label: "Two", parent: "one" },
+          { id: "three", label: "Three", parent: "two" },
+          { id: "four", label: "Four", parent: "three" },
+          { id: "five", label: "Five", parent: "four" },
+        ],
+      }),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("nests deeper");
+  });
 });

@@ -561,3 +561,93 @@ describe("buildMath", () => {
     });
   });
 });
+
+describe("boundaries", () => {
+  function draw() {
+    const parsed = parsePlan({
+      title: "Orders, deployed",
+      nodes: [
+        { id: "user", label: "Customer" },
+        { id: "api", label: "Orders API", group: "vpc" },
+        { id: "db", label: "Postgres", kind: "store", group: "vpc" },
+      ],
+      edges: [
+        { from: "user", to: "api", label: "HTTPS" },
+        { from: "api", to: "db", label: "SQL" },
+      ],
+      groups: [{ id: "vpc", label: "VPC 10.0.0.0/16" }],
+    });
+
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const layout = layoutPlan(parsed.plan);
+    return { layout, elements: buildDiagram(layout, OPTIONS) };
+  }
+
+  test("draws the boundary before what it holds", () => {
+    const { elements } = draw();
+    const index = (id: string) =>
+      elements.findIndex((element) => element.id === id);
+
+    // A rectangle is opaque to the painter, so a boundary drawn after its boxes
+    // would cover them.
+    expect(index("req-1-checkout-g-vpc")).toBeGreaterThan(-1);
+    expect(index("req-1-checkout-g-vpc")).toBeLessThan(
+      index("req-1-checkout-n-api"),
+    );
+  });
+
+  test("names the boundary in words, as a caption rather than a label", () => {
+    const { elements } = draw();
+    const label = find(elements, "req-1-checkout-g-vpc-t");
+
+    expect(label.type).toBe("text");
+    expect(label.text).toBe("VPC 10.0.0.0/16");
+    // A boundary's words name a place; they are not part of a shape.
+    expect(label.containerId).toBeNull();
+    expect(readAgentProvenance(label)?.workerId).toBe("checkout");
+  });
+
+  test("draws a nested boundary lighter than the one round it", () => {
+    const parsed = parsePlan({
+      title: "Orders, deployed",
+      nodes: [{ id: "api", label: "Orders API", group: "zone" }],
+      edges: [],
+      groups: [
+        { id: "region", label: "eu-west-1" },
+        { id: "zone", label: "Availability zone a", parent: "region" },
+      ],
+    });
+
+    if (!parsed.ok) throw new Error(parsed.error);
+    const elements = buildDiagram(layoutPlan(parsed.plan), OPTIONS);
+
+    const outer = find(elements, "req-1-checkout-g-region");
+    const inner = find(elements, "req-1-checkout-g-zone");
+
+    expect(outer.strokeStyle).toBe("solid");
+    // Two solid borders a few units apart read as a mistake.
+    expect(inner.strokeStyle).toBe("dashed");
+  });
+
+  test("lands a boundary as one stop, before its contents", () => {
+    const { layout } = draw();
+    const stops = artifactStops(
+      { kind: "diagram", layout },
+      { ...OPTIONS, part: "contents" },
+    );
+
+    const boundary = stops.findIndex((stop) =>
+      stop.elements.some((element) => element.id === "req-1-checkout-g-vpc"),
+    );
+    const box = stops.findIndex((stop) =>
+      stop.elements.some((element) => element.id === "req-1-checkout-n-api"),
+    );
+
+    expect(boundary).toBeGreaterThan(-1);
+    expect(boundary).toBeLessThan(box);
+    // The rectangle and its words are one thing being drawn, not two.
+    expect(stops[boundary]!.elements).toHaveLength(2);
+    expect(stops[boundary]!.drawables).toBe(1);
+  });
+});

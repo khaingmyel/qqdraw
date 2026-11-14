@@ -13,14 +13,17 @@ function plan(
     id: string;
     label: string;
     kind?: DiagramPlan["nodes"][number]["kind"];
+    group?: string;
   }[],
   edges: DiagramPlan["edges"] = [],
+  groups?: DiagramPlan["groups"],
 ): DiagramPlan {
   // Most tests do not care about the shape, so a plain card is the default.
   return {
     title: "Board",
     nodes: nodes.map((node) => ({ kind: "service" as const, ...node })),
     edges,
+    ...(groups === undefined ? {} : { groups }),
   };
 }
 
@@ -141,6 +144,217 @@ describe("layoutPlan", () => {
     );
 
     expect(result.nodes).toHaveLength(2);
+  });
+});
+
+describe("boundaries", () => {
+  function contains(
+    outer: { x: number; y: number; width: number; height: number },
+    inner: { x: number; y: number; width: number; height: number },
+  ): boolean {
+    return (
+      outer.x <= inner.x &&
+      outer.y <= inner.y &&
+      outer.x + outer.width >= inner.x + inner.width &&
+      outer.y + outer.height >= inner.y + inner.height
+    );
+  }
+
+  const byId = (result: ReturnType<typeof layoutPlan>, id: string) =>
+    result.nodes.find((node) => node.id === id)!;
+
+  test("wraps a boundary round what is inside it, and nothing else", () => {
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "user", label: "Customer" },
+          { id: "api", label: "Orders API", group: "vpc" },
+          { id: "db", label: "Orders", kind: "store", group: "vpc" },
+        ],
+        [
+          { from: "user", to: "api" },
+          { from: "api", to: "db" },
+        ],
+        [{ id: "vpc", label: "VPC 10.0.0.0/16", parent: null }],
+      ),
+    );
+
+    expect(result.groups).toHaveLength(1);
+    const vpc = result.groups[0]!;
+
+    expect(contains(vpc, byId(result, "api"))).toBe(true);
+    expect(contains(vpc, byId(result, "db"))).toBe(true);
+    // The customer is outside the network, and the boundary has to say so.
+    expect(contains(vpc, byId(result, "user"))).toBe(false);
+  });
+
+  test("keeps two boundaries apart even when the edges would interleave them", () => {
+    // a → b and c → d, with a and d in one boundary and b and c in the other. A
+    // crossing-reduced order stacks b under a and d under c, and the two
+    // rectangles would then cross each also claiming the same columns.
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A", group: "left" },
+          { id: "c", label: "C", group: "right" },
+          { id: "b", label: "B", group: "right" },
+          { id: "d", label: "D", group: "left" },
+        ],
+        [
+          { from: "a", to: "b" },
+          { from: "c", to: "d" },
+        ],
+        [
+          { id: "left", label: "Left", parent: null },
+          { id: "right", label: "Right", parent: null },
+        ],
+      ),
+    );
+
+    const [left, right] = result.groups;
+    expect(left).toBeDefined();
+    expect(right).toBeDefined();
+    expect(overlaps(left!, right!)).toBe(false);
+
+    // And each one still holds both of its own boxes.
+    for (const id of ["a", "d"]) {
+      expect(contains(left!, byId(result, id))).toBe(true);
+    }
+    for (const id of ["b", "c"]) {
+      expect(contains(right!, byId(result, id))).toBe(true);
+    }
+  });
+
+  test("nests a boundary inside its parent, with room between the lines", () => {
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "api", label: "Orders API", group: "zone" },
+          { id: "worker", label: "Worker", group: "zone" },
+          { id: "cdn", label: "CDN", group: "region" },
+        ],
+        [{ from: "cdn", to: "api" }],
+        [
+          { id: "region", label: "eu-west-1", parent: null },
+          { id: "zone", label: "Availability zone a", parent: "region" },
+        ],
+      ),
+    );
+
+    const region = result.groups.find((group) => group.id === "region")!;
+    const zone = result.groups.find((group) => group.id === "zone")!;
+
+    expect(contains(region, zone)).toBe(true);
+    // A parent's line does not sit on its child's.
+    expect(zone.x).toBeGreaterThan(region.x);
+    expect(zone.y).toBeGreaterThan(region.y);
+    expect(region.depth).toBe(0);
+    expect(zone.depth).toBe(1);
+  });
+
+  test("drops a boundary that holds nothing", () => {
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "a", label: "A", group: "filled" },
+          { id: "b", label: "B" },
+        ],
+        [],
+        [
+          { id: "filled", label: "Filled", parent: null },
+          { id: "empty", label: "Empty", parent: null },
+        ],
+      ),
+    );
+
+    expect(result.groups.map((group) => group.id)).toEqual(["filled"]);
+  });
+
+  test("grows the artifact to hold its boundaries", () => {
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "api", label: "Orders API", group: "vpc" },
+          { id: "worker", label: "Worker", group: "vpc" },
+        ],
+        [],
+        [{ id: "vpc", label: "VPC", parent: null }],
+      ),
+    );
+
+    for (const group of result.groups) {
+      expect(group.x).toBeGreaterThanOrEqual(0);
+      expect(group.y).toBeGreaterThanOrEqual(0);
+      expect(group.x + group.width).toBeLessThanOrEqual(result.width);
+      expect(group.y + group.height).toBeLessThanOrEqual(result.height);
+    }
+  });
+
+  test("is the same on every run", () => {
+    const drawn = plan(
+      [{ id: "a", label: "A", group: "vpc" }],
+      [],
+      [{ id: "vpc", label: "VPC", parent: null }],
+    );
+
+    expect(layoutPlan(drawn)).toEqual(layoutPlan(drawn));
+  });
+
+  test("crosses nothing: boxes stay in their boundary, boundaries never cross", () => {
+    // The shape of a real answer: an outer region, three subnets inside it, one
+    // box outside every boundary, and flows that cross between subnets.
+    const result = layoutPlan(
+      plan(
+        [
+          { id: "user", label: "Customer" },
+          { id: "alb", label: "Load balancer", kind: "decision", group: "public" },
+          { id: "nat", label: "NAT gateway", group: "public" },
+          { id: "api", label: "Orders API", group: "private" },
+          { id: "worker", label: "Worker", group: "private" },
+          { id: "redis", label: "Redis", kind: "store", group: "private" },
+          { id: "rds", label: "Postgres", kind: "store", group: "data" },
+          { id: "bucket", label: "S3 bucket", kind: "store", group: "data" },
+          { id: "payments", label: "Stripe API" },
+        ],
+        [
+          { from: "user", to: "alb", label: "HTTPS" },
+          { from: "alb", to: "api" },
+          { from: "api", to: "rds", label: "SQL" },
+          { from: "api", to: "redis" },
+          { from: "api", to: "worker", label: "events" },
+          { from: "worker", to: "bucket" },
+          { from: "api", to: "payments" },
+          { from: "nat", to: "api" },
+        ],
+        [
+          { id: "region", label: "eu-west-1", parent: null },
+          { id: "public", label: "Public subnet", parent: "region" },
+          { id: "private", label: "Private subnet", parent: "region" },
+          { id: "data", label: "Data subnet", parent: "region" },
+        ],
+      ),
+    );
+
+    for (const [index, left] of result.nodes.entries()) {
+      for (const right of result.nodes.slice(index + 1)) {
+        expect(overlaps(left, right)).toBe(false);
+      }
+    }
+
+    // A box never sticks out of the boundary it was put in.
+    for (const node of result.nodes) {
+      if (node.group === undefined) continue;
+      const own = result.groups.find((group) => group.id === node.group)!;
+      expect(contains(own, node)).toBe(true);
+    }
+
+    // Two boundaries either nest or stay apart — never cross.
+    for (const [index, left] of result.groups.entries()) {
+      for (const right of result.groups.slice(index + 1)) {
+        if (!overlaps(left, right)) continue;
+        expect(contains(left, right) || contains(right, left)).toBe(true);
+      }
+    }
   });
 });
 
