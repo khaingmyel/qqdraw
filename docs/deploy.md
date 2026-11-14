@@ -42,8 +42,13 @@ it is why `NEXT_PUBLIC_API_URL` is an origin rather than an `api.` subdomain.
 
 ### Analytics
 
-The measurement id is the `G-…` value from a GA4 web data stream. With it
-compiled in, the site asks once, and until the answer is yes it loads nothing
+The measurement id is the `G-…` value from a GA4 web data stream, set in
+`.env.production` on the build machine: `scripts/deployment.sh` passes it to the
+image the same way it passes the two origins, and refuses a value that is not a
+GA4 id rather than shipping a tag that never reports. Leaving it empty is
+the default and ships no analytics at all.
+
+With it compiled in, the site asks once, and until the answer is yes it loads nothing
 from Google: no tag, no cookie, no banner for people who already answered. A yes
 sends page views with the route only — a board is `/b/:id`, an invitation is
 `/invite/:token`, and `/admin` is not measured at all. The answer lives in the

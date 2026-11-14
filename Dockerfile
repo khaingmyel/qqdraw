@@ -44,10 +44,17 @@ COPY . .
 # build time and cannot be changed at runtime, which is why these are build
 # arguments rather than runtime env: an image built with a loopback value is
 # broken for every real browser, so deployment.sh refuses to build one.
+#
+# Analytics is the third one and is optional: empty ships no tag at all, no
+# cookie and no consent banner, which is the default. A value cannot be added to
+# a running image, so it belongs here with the origins rather than in the
+# server's runtime env.
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WS_URL
+ARG NEXT_PUBLIC_GA_MEASUREMENT_ID=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
+ENV NEXT_PUBLIC_GA_MEASUREMENT_ID=$NEXT_PUBLIC_GA_MEASUREMENT_ID
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN --mount=type=cache,target=/app/apps/web/.next/cache \

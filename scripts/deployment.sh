@@ -121,6 +121,18 @@ require_public_url NEXT_PUBLIC_WS_URL wss
 NEXT_PUBLIC_API_URL="$(env_value NEXT_PUBLIC_API_URL)"
 NEXT_PUBLIC_WS_URL="$(env_value NEXT_PUBLIC_WS_URL)"
 
+# Analytics is optional, and empty is the normal case: an image built without a
+# measurement id ships no tag, no cookie and no consent banner. A value that is
+# not a GA4 measurement id would ship a tag that loads and never reports, which
+# is only discoverable in the Realtime report — so it is refused here instead.
+NEXT_PUBLIC_GA_MEASUREMENT_ID="$(env_value NEXT_PUBLIC_GA_MEASUREMENT_ID)"
+if [ -n "$NEXT_PUBLIC_GA_MEASUREMENT_ID" ] &&
+  ! printf '%s' "$NEXT_PUBLIC_GA_MEASUREMENT_ID" | grep -Eq '^G-[A-Z0-9]+$'; then
+  echo "error: NEXT_PUBLIC_GA_MEASUREMENT_ID must be a GA4 measurement id (G-XXXXXXXXXX), got '$NEXT_PUBLIC_GA_MEASUREMENT_ID'" >&2
+  echo "  (a UA- id is Universal Analytics, which is retired; GA4 ids start with G-)" >&2
+  exit 1
+fi
+
 # --- The canvas artifact ---------------------------------------------------
 #
 # packages/canvas/dist is gitignored: the fork is its own repository with its own
@@ -164,6 +176,7 @@ echo "==> Building $FULL_IMAGE"
 echo "    platform : $PLATFORM"
 echo "    api url  : $NEXT_PUBLIC_API_URL"
 echo "    ws  url  : $NEXT_PUBLIC_WS_URL"
+echo "    analytics: ${NEXT_PUBLIC_GA_MEASUREMENT_ID:-off}"
 echo "    commit   : $(git rev-parse HEAD 2>/dev/null || echo "not a git checkout")"
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -177,6 +190,7 @@ docker build \
   --file Dockerfile \
   --build-arg "NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL" \
   --build-arg "NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL" \
+  --build-arg "NEXT_PUBLIC_GA_MEASUREMENT_ID=$NEXT_PUBLIC_GA_MEASUREMENT_ID" \
   --tag "$FULL_IMAGE" \
   .
 
