@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import type { ExportFormat } from "./excalidraw-stage";
+import { BoardHeaderMenu } from "./board-header-menu";
 import { ExportMenu } from "./export-menu";
 import { MembersPanel } from "./members-panel";
 import { TemplateGallery } from "./template-gallery";
@@ -74,6 +75,43 @@ function GlobeGlyph() {
     >
       <circle cx="12" cy="12" r="8" />
       <path d="M4 12h16M12 4c2.2 2.4 3.3 5.1 3.3 8s-1.1 5.6-3.3 8c-2.2-2.4-3.3-5.1-3.3-8S9.8 6.4 12 4z" />
+    </svg>
+  );
+}
+
+function ShareGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" />
+      <path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" />
+    </svg>
+  );
+}
+
+function CopiedGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
     </svg>
   );
 }
@@ -228,7 +266,10 @@ export function BoardHeader({
               statusCopy.live ? "bg-ink" : "bg-muted"
             }`}
           />
-          {statusCopy.label}
+          {/* On a phone the square is the whole pill; the word is for screens
+              wide enough to afford it, and for a screen reader either way. */}
+          <span className="hidden sm:inline">{statusCopy.label}</span>
+          <span className="sr-only">{statusCopy.label}</span>
         </span>
       </div>
 
@@ -238,20 +279,29 @@ export function BoardHeader({
             row is about who may see it. */}
         <TemplateGallery busy={agentBusy} onPick={onPickTemplate} />
 
-        <button
-          type="button"
-          onClick={onToggleOutline}
-          aria-pressed={outlineOpen}
-          title="Sections on this board"
-          className={`inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors ${
-            outlineOpen ? "bg-surface-active text-ink" : "hover:bg-surface-active"
-          }`}
-        >
-          <ListGlyph />
-          <span className="hidden md:inline">Sections</span>
-        </button>
+        {/* Sections moves into the overflow menu below md, where the header
+            needs the width for the title more than it needs the button. */}
+        <div className="hidden md:block">
+          <button
+            type="button"
+            onClick={onToggleOutline}
+            aria-pressed={outlineOpen}
+            title="Sections on this board"
+            className={`inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors ${
+              outlineOpen ? "bg-surface-active text-ink" : "hover:bg-surface-active"
+            }`}
+          >
+            <ListGlyph />
+            <span className="hidden md:inline">Sections</span>
+          </button>
+        </div>
 
-        <ExportMenu onExport={onExport} />
+        {/* Below lg these three fold into the overflow menu: they are about the
+            file and the account rather than the drawing, and on a phone they
+            were squeezing the title down to a sliver. */}
+        <div className="hidden lg:block">
+          <ExportMenu onExport={onExport} />
+        </div>
 
         {/* Presence and access live in one panel: the header keeps its space. */}
         <MembersPanel
@@ -270,29 +320,31 @@ export function BoardHeader({
           onDenyGuest={onDenyGuest}
         />
 
-        {canManage ? (
-          <button
-            type="button"
-            onClick={onToggleVisibility}
-            disabled={visibilityPending}
-            aria-pressed={isPrivate}
-            title={`${visibilityCopy.hint}. Click to make this board ${
-              isPrivate ? "public" : "private"
-            }.`}
-            className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50"
-          >
-            {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
-            <span className="hidden sm:inline">{visibilityCopy.label}</span>
-          </button>
-        ) : (
-          <span
-            className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 font-mono text-[11px] text-secondary"
-            title={visibilityCopy.hint}
-          >
-            {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
-            <span className="hidden sm:inline">{visibilityCopy.label}</span>
-          </span>
-        )}
+        <div className="hidden lg:block">
+          {canManage ? (
+            <button
+              type="button"
+              onClick={onToggleVisibility}
+              disabled={visibilityPending}
+              aria-pressed={isPrivate}
+              title={`${visibilityCopy.hint}. Click to make this board ${
+                isPrivate ? "public" : "private"
+              }.`}
+              className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active disabled:opacity-50"
+            >
+              {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
+              <span className="hidden sm:inline">{visibilityCopy.label}</span>
+            </button>
+          ) : (
+            <span
+              className="inline-flex h-7 items-center gap-1.5 rounded-control border border-line px-2.5 font-mono text-[11px] text-secondary"
+              title={visibilityCopy.hint}
+            >
+              {isPrivate ? <LockGlyph /> : <GlobeGlyph />}
+              <span className="hidden sm:inline">{visibilityCopy.label}</span>
+            </span>
+          )}
+        </div>
 
         <button
           type="button"
@@ -302,11 +354,32 @@ export function BoardHeader({
               ? "Copy the link — only you and the members you invited can open it"
               : "Copy a link anyone can open"
           }
-          className="h-7 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
+          aria-label={shareState === "copied" ? "Link copied" : "Copy a link to this board"}
+          className="inline-flex h-7 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
-          {shareState === "copied" ? "Copied" : "Share"}
+          <span className="sm:hidden" aria-hidden="true">
+            {shareState === "copied" ? <CopiedGlyph /> : <ShareGlyph />}
+          </span>
+          <span className="hidden sm:inline">
+            {shareState === "copied" ? "Copied" : "Share"}
+          </span>
         </button>
-        <ThemeToggle />
+
+        <div className="hidden lg:block">
+          <ThemeToggle />
+        </div>
+
+        <div className="lg:hidden">
+          <BoardHeaderMenu
+            visibility={visibility}
+            canManage={canManage}
+            visibilityPending={visibilityPending}
+            onToggleVisibility={onToggleVisibility}
+            onExport={onExport}
+            outlineOpen={outlineOpen}
+            onToggleOutline={onToggleOutline}
+          />
+        </div>
       </div>
     </header>
   );

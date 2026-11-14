@@ -221,7 +221,7 @@ export function AgentDock({
       rail.state === "reverted");
 
   return (
-    <div className="pointer-events-auto flex w-[min(30rem,calc(100%-2rem))] flex-col items-stretch gap-2">
+    <div className="pointer-events-auto flex w-[min(30rem,calc(100%-2rem))] flex-col items-stretch gap-2 max-sm:w-full">
       {rail ? (
         <div className="agent-rail-in overflow-hidden rounded-panel border border-line bg-glass shadow-floating backdrop-blur-md">
           <div className="flex items-center gap-2 border-b border-line px-2.5 py-1.5">

@@ -110,7 +110,7 @@ export function TemplateGallery({
         <div
           role="dialog"
           aria-label="Templates"
-          className="absolute top-9 right-0 z-30 max-h-[calc(100dvh-4rem)] w-[480px] overflow-y-auto rounded-panel border border-line bg-surface p-3 shadow-floating"
+          className="absolute top-9 right-0 z-30 max-h-[calc(100dvh-4rem)] w-[480px] overflow-y-auto rounded-panel border border-line bg-surface p-3 shadow-floating max-lg:fixed max-lg:top-[3.25rem] max-lg:right-3 max-lg:w-[min(480px,calc(100vw-1.5rem))] max-lg:max-h-[calc(100dvh-4.5rem)]"
         >
           <div className="flex items-baseline justify-between">
             <p className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">

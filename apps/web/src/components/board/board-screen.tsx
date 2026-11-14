@@ -765,7 +765,7 @@ export function BoardScreen({
                 drawer is the whole board and the cluster goes with it.
               */}
               <div
-                className={`absolute bottom-3 z-30 flex flex-col items-end gap-2 transition-[right] duration-200 ease-out motion-reduce:transition-none ${
+                className={`absolute bottom-3 z-30 flex flex-col items-end gap-2 transition-[right] duration-200 ease-out motion-reduce:transition-none max-sm:bottom-[5.5rem] [@media(max-height:34rem)]:bottom-[5.5rem] [@media(max-height:34rem)]:flex-row [@media(max-height:34rem)]:items-center ${
                   chatOpen ? "max-[25rem]:hidden" : ""
                 }`}
                 style={{
@@ -847,12 +847,23 @@ export function BoardScreen({
                   </svg>
                 </ClusterButton>
 
-                <BoardMinimap
-                  stage={stage}
-                  open={minimapOpen}
-                  onToggle={() => setMinimapOpen(!minimapOpen)}
-                />
-                <BoardHelpButton />
+                {/* No minimap on a phone, or on any short viewport: Excalidraw's
+                    mobile toolbar runs along the bottom edge there, and the
+                    preview is 174px of canvas that is already scarce. The board
+                    is its own map at that size. */}
+                <div className="hidden sm:block [@media(max-height:34rem)]:hidden">
+                  <BoardMinimap
+                    stage={stage}
+                    open={minimapOpen}
+                    onToggle={() => setMinimapOpen(!minimapOpen)}
+                  />
+                </div>
+                {/* Off on anything you cannot type on: this opens the
+                    keyboard-shortcut sheet. It also buys the agent dock the
+                    height it needs above Excalidraw's own toolbar. */}
+                <div className="hidden sm:block [@media(pointer:coarse)]:hidden">
+                  <BoardHelpButton />
+                </div>
               </div>
 
               <BoardOutlinePanel
@@ -881,7 +892,7 @@ export function BoardScreen({
               */}
               {ai.reason !== "not-whitelisted" &&
               (ai.enabled || collab.agentTurn) ? (
-                <div className="absolute bottom-16 left-3 z-30 flex justify-start">
+                <div className="absolute bottom-16 left-3 z-30 flex justify-start max-sm:right-12 max-sm:bottom-[5.5rem] [@media(max-height:34rem)]:bottom-[5.5rem]">
                   <AgentDock
                     turn={collab.agentTurn}
                     notice={collab.notice}
@@ -911,7 +922,7 @@ export function BoardScreen({
               ) : null}
 
               {collab.status === "reconnecting" ? (
-                <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
+                <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 max-sm:top-[3.5rem] max-sm:bottom-auto">
                   <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
                     Connection lost — reconnecting…
                   </p>
