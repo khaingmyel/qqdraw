@@ -93,7 +93,10 @@ export function BoardHeaderMenu({
           aria-label="More board actions"
           className="absolute top-9 right-0 z-30 w-[240px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-panel border border-line bg-surface p-1 shadow-floating"
         >
-          <p className="px-2 py-1 font-mono text-[10px] tracking-[0.08em] text-muted uppercase">
+          <p
+            role="presentation"
+            className="px-2 py-1 font-mono text-[10px] tracking-[0.08em] text-muted uppercase"
+          >
             Download
           </p>
 
@@ -118,7 +121,7 @@ export function BoardHeaderMenu({
             </button>
           ))}
 
-          <div className="my-1 h-px bg-line" />
+          <div role="separator" className="my-1 h-px bg-line" />
 
           {/* The sections panel belongs to the board, not to this menu, so it
               can be reached from here without the panel closing behind it. */}
@@ -148,7 +151,10 @@ export function BoardHeaderMenu({
               Make {isPrivate ? "public" : "private"}
             </button>
           ) : (
-            <p className="px-2 py-1.5 text-[12px] text-secondary">
+            <p
+              role="presentation"
+              className="px-2 py-1.5 text-[12px] text-secondary"
+            >
               {isPrivate ? "Private board" : "Public board"}
             </p>
           )}

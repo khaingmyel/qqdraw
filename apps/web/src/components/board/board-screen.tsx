@@ -892,7 +892,17 @@ export function BoardScreen({
               */}
               {ai.reason !== "not-whitelisted" &&
               (ai.enabled || collab.agentTurn) ? (
-                <div className="absolute bottom-16 left-3 z-30 flex justify-start max-sm:right-12 max-sm:bottom-[5.5rem] [@media(max-height:34rem)]:bottom-[5.5rem]">
+                // The chat drawer is 22rem of the right edge and the dock is up
+                // to 30rem from the left, so below about 54rem the two cannot
+                // share the canvas — the drawer is the whole board there, and
+                // the dock would otherwise float over it (it is painted last at
+                // the same z-index, so it would win). The cluster steps aside
+                // instead of hiding because it is only 28px wide.
+                <div
+                  className={`absolute bottom-16 left-3 z-30 flex justify-start max-sm:right-12 max-sm:bottom-[5.5rem] [@media(max-height:34rem)]:bottom-[5.5rem] ${
+                    chatOpen ? "max-[54rem]:hidden" : ""
+                  }`}
+                >
                   <AgentDock
                     turn={collab.agentTurn}
                     notice={collab.notice}
@@ -922,7 +932,7 @@ export function BoardScreen({
               ) : null}
 
               {collab.status === "reconnecting" ? (
-                <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 max-sm:top-[3.5rem] max-sm:bottom-auto">
+                <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 max-sm:top-[6.5rem] max-sm:bottom-auto [@media(max-height:34rem)]:top-[6.5rem] [@media(max-height:34rem)]:bottom-auto">
                   <p className="rounded-panel border border-line bg-glass px-3 py-1.5 font-mono text-[11px] text-secondary shadow-floating backdrop-blur-md">
                     Connection lost — reconnecting…
                   </p>

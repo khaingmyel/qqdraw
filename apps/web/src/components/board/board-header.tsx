@@ -266,10 +266,11 @@ export function BoardHeader({
               statusCopy.live ? "bg-ink" : "bg-muted"
             }`}
           />
-          {/* On a phone the square is the whole pill; the word is for screens
-              wide enough to afford it, and for a screen reader either way. */}
+          {/* On a phone the square is the whole pill, so the word has to come
+              from somewhere; from sm up the visible word is the name, and
+              repeating it in an sr-only span would announce it twice. */}
           <span className="hidden sm:inline">{statusCopy.label}</span>
-          <span className="sr-only">{statusCopy.label}</span>
+          <span className="sr-only sm:hidden">{statusCopy.label}</span>
         </span>
       </div>
 
@@ -354,11 +355,17 @@ export function BoardHeader({
               ? "Copy the link — only you and the members you invited can open it"
               : "Copy a link anyone can open"
           }
-          aria-label={shareState === "copied" ? "Link copied" : "Copy a link to this board"}
           className="inline-flex h-7 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
+          {/* Below sm the button is only a glyph, so its name comes from a
+              label beside it. From sm up the visible word is the name — and it
+              has to *be* "Share", not a longer phrase that hides it, because
+              that is what a voice-control user will say. */}
           <span className="sm:hidden" aria-hidden="true">
             {shareState === "copied" ? <CopiedGlyph /> : <ShareGlyph />}
+          </span>
+          <span className="sr-only sm:hidden">
+            {shareState === "copied" ? "Link copied" : "Share this board"}
           </span>
           <span className="hidden sm:inline">
             {shareState === "copied" ? "Copied" : "Share"}
