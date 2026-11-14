@@ -940,11 +940,14 @@
 }
 
 /* Empty state: one quiet line and its hint — the system's waiting-at-the-door
-   voice, not a headline. */
+   voice, not a headline. Left aligned like every other label in the panel: the
+   header above it is gone when the palette is empty, so centring had nothing to
+   sit under. */
 .excalidraw .library-menu-items__no-items {
   color: var(--ds-text-secondary);
   font-size: 12px;
   line-height: 1.5;
+  text-align: left;
 }
 
 .excalidraw .library-menu-items__no-items__label {
@@ -977,6 +980,52 @@
 .excalidraw .layer-ui__library .dropdown-menu .dropdown-menu-container {
   border-radius: 8px;
   padding: 4px;
+}
+
+/* The kebab itself is a control like any other: 28px, a hairline, and the
+   panel's own surface — not upstream's 32px tinted square. */
+.excalidraw .layer-ui__library .dropdown-menu-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ds-border);
+  border-radius: 4px;
+  background-color: var(--ds-surface);
+  color: var(--ds-text-secondary);
+}
+
+.excalidraw .layer-ui__library .dropdown-menu-button:hover {
+  border-color: var(--ds-border-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+
+/* The empty palette's one action. A named button, because the only thing it
+   can do is open a library file — a menu for a single item looked like an
+   unlabelled control that had failed to render. */
+.excalidraw .library-menu-import-button {
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--ds-border);
+  border-radius: 4px;
+  background-color: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.excalidraw .library-menu-import-button:hover {
+  border-color: var(--ds-border-strong);
+  background-color: var(--ds-surface-subtle);
+}
+
+.excalidraw .library-menu-import-button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ds-selection) 35%, transparent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .excalidraw .layer-ui__library .library-menu-dropdown-container--in-heading {
