@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SceneElement, SceneFile } from "@qqdraw/shared";
 import { BoardCanvas } from "@/components/board/board-canvas";
@@ -48,8 +47,6 @@ export function LocalBoard({
   /** Set when returning from sign-in: the drawing should go to a new board. */
   keepRequested: boolean;
 }) {
-  const router = useRouter();
-
   /** The scene as stored, kept in memory so a flush is a read-modify-write. */
   const elementsRef = useRef<SceneElement[]>([]);
   /** Batches that arrived since the last flush, latest version per id. */
@@ -158,8 +155,10 @@ export function LocalBoard({
       const board = await clientApi.createBoard();
       claimLocalBoard(board.id);
       // Replace, so going back does not land on `?keep=1` and start a second
-      // board for a scene that has already been handed over.
-      router.replace(`/b/${board.id}`);
+      // board for a scene that has already been handed over. A whole document
+      // rather than a router move, because the board's address carries its id
+      // and analytics must not be loaded in the page that opens it.
+      window.location.replace(`/b/${board.id}`);
     } catch (cause) {
       setError(
         cause instanceof ApiError
@@ -168,7 +167,7 @@ export function LocalBoard({
       );
       setBusy(false);
     }
-  }, [flush, router]);
+  }, [flush]);
 
   // Back from sign-in: the person already said "keep it", so do not ask again.
   useEffect(() => {

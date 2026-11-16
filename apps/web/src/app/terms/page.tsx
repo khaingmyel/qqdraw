@@ -16,7 +16,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of use"
-      updated="14 November 2026"
+      updated="16 November 2026"
       lead="qqdraw is a shared whiteboard that is still being built. These are the rules for using it, in the order you are likely to need them."
     >
       <h2>What this service is</h2>
@@ -84,6 +84,29 @@ export default function TermsPage() {
         The agent draws from a model. It is confident and sometimes wrong, so
         check what it produced before you rely on it. Turns are limited because
         each one costs money, and the operator may change or switch it off.
+      </p>
+
+      <h2>Analytics</h2>
+      <p>
+        When the operator configures a Google Analytics measurement id, this
+        site measures how its pages are used on every visit, without asking
+        first. Using the service means accepting that measurement as part of
+        these terms.
+      </p>
+      <p>
+        Google Analytics 4 receives the address of the page it is running on, the
+        browser and device, an approximate location worked out from your IP
+        address, and page views. It is not loaded on a board, on an invitation
+        or in the admin console, so those addresses are never sent. It does not
+        receive your account id, your email address, your name, the contents of
+        a board, any board id or any invitation token. It is not used for
+        advertising, and Google Signals is off.
+      </p>
+      <p>
+        It sets the <code>_ga</code> cookies, which last up to two years. You
+        can block or delete them in your browser; the product still works, and
+        the <Link href="/privacy">privacy policy</Link> describes the same
+        things in more detail.
       </p>
 
       <h2>Availability and data loss</h2>

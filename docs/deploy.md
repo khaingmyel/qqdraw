@@ -48,16 +48,21 @@ image the same way it passes the two origins, and refuses a value that is not a
 GA4 id rather than shipping a tag that never reports. Leaving it empty is
 the default and ships no analytics at all.
 
-With it compiled in, the site asks once, and until the answer is yes it loads nothing
-from Google: no tag, no cookie, no banner for people who already answered. A yes
-sends page views with the route only — a board is `/b/:id`, an invitation is
-`/invite/:token`, and `/admin` is not measured at all. The answer lives in the
-visitor's local storage and can be reversed from `/privacy`.
+With it compiled in, the tag loads on the pages it is allowed to measure; there
+is no consent prompt. The operator's decision is disclosed in `/terms` and
+`/privacy`. The measured pages are listed in `MEASURED_ROUTES`
+(`apps/web/src/lib/analytics.ts`): the landing page, the boards list, the local
+surface, the account page, the policy pages. Everything else — a board
+(`/b/:id`), an invitation (`/invite/:token`), the admin console — loads no tag
+and sets no cookie, because gtag reports the address it is running on and those
+addresses are the secrets that make them reachable. `board-grid` and the local
+board therefore open a board with a whole document load: a client-side step
+would leave the tag running in a page whose address it must not report.
 
-To check a release, open the site in a fresh profile, accept the banner, and
-look for the page view in GA4's Realtime report. Declining and reloading should
-leave the Network panel free of `googletagmanager.com` and `document.cookie`
-free of `_ga`.
+If those lists change, check the result rather than the code: a fresh profile on
+a board should show no `googletagmanager.com` request and an empty
+`document.cookie`, and a fresh profile on `/` should show one page view in GA4's
+Realtime report, one `collect` request, and the `_ga` cookie.
 
 `apps/server/src/env.ts` validates the runtime half and refuses to start on a
 value that cannot mean what it says — a missing `DATABASE_URL`, a bad

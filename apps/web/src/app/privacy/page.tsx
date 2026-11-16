@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ConsentControl } from "@/components/analytics/consent-control";
 import { LegalPage } from "@/components/legal-page";
 import { CONTACT_EMAIL, pageMetadata } from "@/lib/site";
 
 export const metadata: Metadata = pageMetadata({
   title: "Privacy policy — qqdraw",
   description:
-    "What qqdraw stores, why, who else sees it, and how to get it deleted. Analytics only if you allow it, no advertising, no tracking pixels.",
+    "What qqdraw stores, why, who else sees it, and how to get it deleted. Page-level analytics, no advertising, no tracking pixels.",
   path: "/privacy",
 });
 
@@ -17,7 +16,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      updated="14 November 2026"
+      updated="16 November 2026"
       lead="qqdraw is a small shared whiteboard. This page lists what the service stores, why it stores it, who else sees it, and how to get rid of it. It describes what the running service does — if you find a gap between this page and the product, that is a bug worth reporting."
     >
       <h2>Who runs this</h2>
@@ -77,10 +76,10 @@ export default function PrivacyPage() {
           application does not link them to an account.
         </li>
         <li>
-          No advertising, no tracking pixels, no cross-site identifiers. Nothing
-          is measured until you allow it, and until you answer no analytics
-          script is requested at all. Before that, the only scripts loaded from
-          outside this site are Google&rsquo;s, and only on the sign-in surface.
+          No advertising, no tracking pixels, nothing sold or shared for
+          advertising. The third-party scripts are Google Analytics, when this
+          deployment configures it, and Google&rsquo;s sign-in script on the
+          sign-in surface.
         </li>
         <li>
           Cursors, selections and the viewport are live only: they are passed
@@ -91,8 +90,8 @@ export default function PrivacyPage() {
 
       <h2>Cookies</h2>
       <p>
-        Three for signing in and staying signed in, and a fourth pair only if
-        you allow analytics.
+        Three for signing in and staying signed in, and two set by Google
+        Analytics when the deployment measures usage.
       </p>
       <ul>
         <li>
@@ -111,28 +110,28 @@ export default function PrivacyPage() {
         </li>
         <li>
           <code>_ga</code> and <code>_ga_&lt;id&gt;</code> — set by Google
-          Analytics, and only if you allowed it. They tell one browser from
-          another and expire after two years. Declining never sets them, and
-          turning analytics off deletes them.
+          Analytics on the first page load when the deployment measures usage.
+          They tell one browser from another and expire after two years. They
+          are not used to sign you in, and the site works without them.
         </li>
       </ul>
 
       <h2>Analytics</h2>
       <p>
-        If this deployment has a Google Analytics measurement id configured,
-        qqdraw can measure which pages are used — so the work goes where people
-        actually are. It is off until you allow it, and nothing about analytics
-        is loaded before that: no request to <code>googletagmanager.com</code>,
-        no cookie, nothing to opt out of.
+        When this deployment has a Google Analytics measurement id configured,
+        the site measures which pages are used on every visit. There is no
+        prompt and no in-product switch: the operator&rsquo;s decision, set out
+        here and in the <Link href="/terms">terms</Link>, is that usage is
+        measured so the work goes where people actually are. A deployment
+        without an id loads nothing from Google.
       </p>
-      <p>When it is on, Google Analytics 4 receives:</p>
+      <p>Google Analytics 4 receives:</p>
       <ul>
         <li>
-          <strong>The page you are on</strong>, as a route rather than an
-          address. A board is recorded as <code>/b/:id</code> and an invitation
-          as <code>/invite/:token</code> — the id and the token are dropped
-          before anything is sent, because those are the secrets that make a
-          board reachable.
+          <strong>The page you are on</strong>, as the address of that page. Only
+          the pages outside a board are measured at all: the landing page, the
+          boards list, the local drawing surface, the account page and these
+          policy pages.
         </li>
         <li>
           <strong>The browser and device</strong>, read from the user-agent
@@ -141,26 +140,25 @@ export default function PrivacyPage() {
           Analytics.
         </li>
         <li>
-          <strong>What you clicked</strong>, in the aggregate sense every
-          analytics tool means: a page view, not a recording of the canvas.
+          <strong>Page views</strong> and the interactions Google measures by
+          default — not a recording of the canvas.
         </li>
       </ul>
       <p>
         Not sent: your account id, your email address, your display name, the
-        contents of any board, or any board id or invitation token. qqdraw never
-        sets a user id on the tag, never enables Google Signals and never turns
-        on advertising features. The admin console is not measured at all.
+        contents of any board, or any board id or invitation token. A board and
+        an invitation are not measured at all — no tag, no cookie, no request —
+        because their address is the thing that makes them reachable, and
+        Google&rsquo;s tag reports the address it is running on. The admin
+        console is left out the same way. qqdraw never sets a user id on the
+        tag, never enables Google Signals and never turns on advertising
+        features.
       </p>
       <p>
-        Your answer is kept in this browser&rsquo;s local storage, under
-        <code> qqdraw.analytics.consent.v1</code>. It is not a cookie and it is
-        never sent to the server, so clearing site data asks you again.
+        The <code>_ga</code> cookies are set on the first page load. You can
+        block or clear them in your browser; the product works the same without
+        them, and blocking them does not change what you can do here.
       </p>
-      <p>
-        You can change your mind here at any time — turning analytics off also
-        deletes the <code>_ga</code> cookies:
-      </p>
-      <ConsentControl />
 
       <h2>Public boards are public</h2>
       <p>
@@ -222,9 +220,8 @@ export default function PrivacyPage() {
           as described above.
         </li>
         <li>
-          <strong>Google</strong>, and only if you allowed analytics, as
-          described above — page routes and the browser, never a board or an
-          account.
+          <strong>Google</strong>, as described above — page routes, the browser
+          and an approximate location, never a board or an account.
         </li>
       </ul>
       <p>
@@ -268,8 +265,9 @@ export default function PrivacyPage() {
         </li>
         <li>Sign out whenever you like; the session cookie goes with it.</li>
         <li>
-          Allow or refuse analytics on this browser, and take it back later, in
-          the Analytics section above.
+          Block or clear the <code>_ga</code> cookies in your browser if you do
+          not want to be measured. Analytics is not used for advertising, and
+          blocking it does not change what you can do here.
         </li>
         <li>
           Take a copy of everything, end every session, or delete the account on

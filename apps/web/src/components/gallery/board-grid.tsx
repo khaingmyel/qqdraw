@@ -1,5 +1,4 @@
 import type { BoardListItem } from "@qqdraw/shared";
-import Link from "next/link";
 import { deleteBoardAction } from "@/app/actions";
 import { Skeleton } from "@/components/skeleton";
 import { formatRelativeTime } from "@/lib/format";
@@ -7,7 +6,13 @@ import { formatRelativeTime } from "@/lib/format";
 function BoardCard({ board }: { board: BoardListItem }) {
   return (
     <li className="group relative">
-      <Link
+      {/*
+        A plain anchor, not `Link`: opening a board is a fresh document on
+        purpose. The board's address carries its id, and analytics never run
+        there, which only holds if the tag is not already loaded in the page
+        being navigated away from. One extra load keeps that promise.
+      */}
+      <a
         href={`/b/${board.id}`}
         className="flex h-full flex-col justify-between gap-8 rounded-card border border-line bg-surface p-4 shadow-card transition-colors hover:border-line-strong"
       >
@@ -47,7 +52,7 @@ function BoardCard({ board }: { board: BoardListItem }) {
           </span>
           <span>{formatRelativeTime(board.updatedAt)}</span>
         </div>
-      </Link>
+      </a>
 
       <form action={deleteBoardAction} className="absolute top-3 right-3">
         <input type="hidden" name="id" value={board.id} />

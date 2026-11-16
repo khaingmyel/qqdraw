@@ -122,9 +122,9 @@ NEXT_PUBLIC_API_URL="$(env_value NEXT_PUBLIC_API_URL)"
 NEXT_PUBLIC_WS_URL="$(env_value NEXT_PUBLIC_WS_URL)"
 
 # Analytics is optional, and empty is the normal case: an image built without a
-# measurement id ships no tag, no cookie and no consent banner. A value that is
-# not a GA4 measurement id would ship a tag that loads and never reports, which
-# is only discoverable in the Realtime report — so it is refused here instead.
+# measurement id ships no tag and sets no cookie. A value that is not a GA4
+# measurement id would ship a tag that loads and never reports, which is only
+# discoverable in the Realtime report — so it is refused here instead.
 NEXT_PUBLIC_GA_MEASUREMENT_ID="$(env_value NEXT_PUBLIC_GA_MEASUREMENT_ID)"
 if [ -n "$NEXT_PUBLIC_GA_MEASUREMENT_ID" ] &&
   ! printf '%s' "$NEXT_PUBLIC_GA_MEASUREMENT_ID" | grep -Eq '^G-[A-Z0-9]+$'; then
