@@ -9,6 +9,7 @@ import type {
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CollabStatus } from "@/lib/collab/connection";
+import { shareLink } from "@/lib/share";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import type { ExportFormat } from "./excalidraw-stage";
 import { BoardHeaderMenu } from "./board-header-menu";
@@ -39,6 +40,21 @@ const VISIBILITY_COPY: Record<
     label: "Private",
     hint: "Private — only you and invited members can open this board",
   },
+};
+
+/**
+ * What the share button says while it is saying it.
+ *
+ * `label` is the one word on the button, `done` is the sentence a screen reader
+ * gets once the link has left — null while the button is still an offer.
+ */
+const SHARE_COPY: Record<
+  "idle" | "copied" | "shared",
+  { label: string; done: string | null }
+> = {
+  idle: { label: "Share", done: null },
+  copied: { label: "Copied", done: "Link copied" },
+  shared: { label: "Shared", done: "Shared" },
 };
 
 function LockGlyph() {
@@ -194,27 +210,49 @@ export function BoardHeader({
   onToggleOutline: () => void;
   onExport: (format: ExportFormat) => void;
 }) {
-  const [shareState, setShareState] = useState<"idle" | "copied">("idle");
+  const [shareState, setShareState] = useState<"idle" | "copied" | "shared">(
+    "idle",
+  );
   const statusCopy = waiting
     ? { label: "Waiting", live: false }
     : STATUS_COPY[status];
   const visibilityCopy = VISIBILITY_COPY[visibility];
   const isPrivate = visibility === "private";
+  const shareCopy = SHARE_COPY[shareState];
+  /** Who can open the board, said the way the share button says it. */
+  const accessNote = isPrivate
+    ? "only you and invited members can open this board"
+    : "anyone with the link can open this board";
+  /** The same rule as its own sentence, for after the link has left. */
+  const accessSentence = isPrivate
+    ? "Only you and invited members can open this board."
+    : "Anyone with the link can open this board.";
 
   useEffect(() => {
-    if (shareState !== "copied") return;
+    if (shareState === "idle") return;
     const timer = window.setTimeout(() => setShareState("idle"), 1600);
     return () => window.clearTimeout(timer);
   }, [shareState]);
 
-  async function copyShareLink() {
+  /**
+   * Sends the board link to the share sheet, which is the only way off the page
+   * and into another app on a phone. Without a sheet the same click copies the
+   * link, so the button is never dead.
+   */
+  async function shareBoard() {
     const url = `${window.location.origin}/b/${boardId}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setShareState("copied");
-    } catch {
+    const result = await shareLink({
+      url,
+      title: title.trim() || "Untitled board",
+    });
+
+    if (result === "manual") {
       window.prompt("Copy this board link", url);
+      return;
     }
+    // Closing the sheet is not an event worth confirming.
+    if (result === "dismissed") return;
+    setShareState(result);
   }
 
   return (
@@ -352,16 +390,8 @@ export function BoardHeader({
 
         <button
           type="button"
-          onClick={() => void copyShareLink()}
-          title={
-            shareState === "copied"
-              ? isPrivate
-                ? "Copied — only you and invited members can open it"
-                : "Copied — anyone with the link can open it"
-              : isPrivate
-                ? "Copy the link — only you and the members you invited can open it"
-                : "Copy a link anyone can open"
-          }
+          onClick={() => void shareBoard()}
+          title={`${shareCopy.label} — ${accessNote}`}
           className="inline-flex h-7 items-center justify-center gap-1.5 rounded-control border border-line px-2.5 text-xs font-medium transition-colors hover:bg-surface-active"
         >
           {/* Below sm the button is only a glyph, so its name comes from a
@@ -369,18 +399,14 @@ export function BoardHeader({
               has to *be* "Share", not a longer phrase that hides it, because
               that is what a voice-control user will say. */}
           <span className="sm:hidden" aria-hidden="true">
-            {shareState === "copied" ? <CopiedGlyph /> : <ShareGlyph />}
+            {shareState === "idle" ? <ShareGlyph /> : <CopiedGlyph />}
           </span>
           <span className="sr-only sm:hidden">
-            {shareState === "copied"
-              ? isPrivate
-                ? "Link copied. Only you and invited members can open this board."
-                : "Link copied. Anyone with the link can open this board."
+            {shareCopy.done
+              ? `${shareCopy.done}. ${accessSentence}`
               : "Share this board"}
           </span>
-          <span className="hidden sm:inline">
-            {shareState === "copied" ? "Copied" : "Share"}
-          </span>
+          <span className="hidden sm:inline">{shareCopy.label}</span>
         </button>
 
         <div className="hidden lg:block">

@@ -11,6 +11,7 @@ import {
 } from "@qqdraw/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, clientApi } from "@/lib/api";
+import { shareLink } from "@/lib/share";
 
 function PeopleGlyph() {
   return (
@@ -105,7 +106,9 @@ export function MembersPanel({
     email: string;
     delivered: boolean;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [linkState, setLinkState] = useState<"idle" | "copied" | "shared">(
+    "idle",
+  );
   /** Two-step confirm, so a ban is never one stray click. */
   const [banTarget, setBanTarget] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -161,6 +164,12 @@ export function MembersPanel({
   useEffect(() => {
     if (renaming) nameRef.current?.select();
   }, [renaming]);
+
+  useEffect(() => {
+    if (linkState === "idle") return;
+    const timer = window.setTimeout(() => setLinkState("idle"), 1600);
+    return () => window.clearTimeout(timer);
+  }, [linkState]);
 
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -221,15 +230,19 @@ export function MembersPanel({
     }
   }
 
-  async function copyInviteLink() {
-    if (!lastInvite) return;
-    try {
-      await navigator.clipboard.writeText(lastInvite.url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      window.prompt("Copy this invite link", lastInvite.url);
+  /** The invite token only travels by share sheet where there is one. */
+  async function shareInviteLink() {
+    const invite = lastInvite;
+    if (!invite) return;
+
+    const result = await shareLink({ url: invite.url });
+
+    if (result === "manual") {
+      window.prompt("Copy this invite link", invite.url);
+      return;
     }
+    if (result === "dismissed") return;
+    setLinkState(result);
   }
 
   async function kick(userId: string) {
@@ -771,10 +784,15 @@ export function MembersPanel({
                 />
                 <button
                   type="button"
-                  onClick={() => void copyInviteLink()}
+                  onClick={() => void shareInviteLink()}
+                  title="Send this invite — opens your share sheet, or copies the link"
                   className="h-6 shrink-0 rounded-control border border-line px-1.5 text-[10px] font-medium transition-colors hover:bg-surface-active"
                 >
-                  {copied ? "Copied" : "Copy"}
+                  {linkState === "idle"
+                    ? "Share"
+                    : linkState === "copied"
+                      ? "Copied"
+                      : "Shared"}
                 </button>
               </div>
             </div>
