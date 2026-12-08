@@ -6,8 +6,10 @@ import {
   Excalidraw,
   exportToBlob,
   exportToSvg,
+  getCommonBounds,
   reconcileElements,
   serializeAsJSON,
+  viewportCoordsToSceneCoords,
   zoomToFitBounds,
 } from "@excalidraw/excalidraw";
 import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconcile";
@@ -24,7 +26,12 @@ import {
   colorForPeer,
   elementSignature,
   frameOutline,
+  graphCustomData,
+  graphSpecFromCustomData,
+  MAX_RECOGNITION_SOURCE_ELEMENTS,
   POINTER_TOOLS,
+  renderGraph,
+  type GraphSpec,
   type PeerKind,
   type PointerTool,
   type PresenceState,
@@ -32,8 +39,9 @@ import {
   type SceneFile,
   type ViewportBounds,
 } from "@qqdraw/shared";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, type MouseEvent } from "react";
 import { useTheme } from "@/components/theme/theme-provider";
+import { svgDataUrl } from "@/lib/artifact/graph";
 import {
   boxSpread,
   ElementMotion,
@@ -100,6 +108,31 @@ export type StageViewport = {
 /** What a board can be downloaded as. */
 export type ExportFormat = "png" | "svg" | "json";
 
+/**
+ * What is selected right now, reduced to what chrome needs.
+ *
+ * Rebuilt from the imperative API rather than kept as a second source of truth:
+ * the canvas owns the selection, and a copy here would be one more thing to keep
+ * in step with the scene.
+ */
+export type StageSelection = {
+  elementIds: string[];
+  bounds: { x: number; y: number; width: number; height: number };
+  /** Every selected element is a stroke the blackboard may read. */
+  readable: boolean;
+};
+
+/** A rendered crop of the selection, ready to leave the tab. */
+export type StageCrop = { image: string; selection: StageSelection };
+
+/** A plot artifact opened for editing, with the spec its element carries. */
+export type StageGraph = {
+  elementId: string;
+  spec: GraphSpec;
+  /** The TeX line the curve is titled with, so a preview matches the commit. */
+  latex?: string;
+};
+
 export type StageHandle = {
   /** Full server snapshot: reconcile, then push anything the server is missing. */
   applyWelcome(scene: {
@@ -159,6 +192,27 @@ export type StageHandle = {
    * equivalent of — there is no file for it to hand back.
    */
   exportScene(format: ExportFormat): Promise<Blob | null>;
+  /** What is selected, or `null` when nothing is. */
+  selection(): StageSelection | null;
+  /**
+   * Feeds the selection action: called immediately with the current selection,
+   * then whenever it changes. Returns an unsubscribe.
+   */
+  subscribeSelection(
+    listener: (selection: StageSelection | null) => void,
+  ): () => void;
+  /** Renders the selected strokes, or `null` when they are not readable. */
+  cropSelection(): Promise<StageCrop | null>;
+  /** Replaces strokes with recognised elements as one undoable, broadcast edit. */
+  replaceElements(
+    removeIds: string[],
+    add: SceneElement[],
+    files?: SceneFile[],
+  ): void;
+  /** Feeds the graph editor: a double-clicked plot element, or null when closed. */
+  subscribeGraph(listener: (graph: StageGraph | null) => void): () => void;
+  /** Re-draws a plot element from new values, as one undoable, broadcast edit. */
+  commitGraph(elementId: string, spec: GraphSpec): void;
 };
 
 export type StageTransport = {
@@ -187,6 +241,187 @@ const FLUSH_FALLBACK_MS = 120;
 const GEOMETRY_SNAP_PX = 240;
 /** Close enough that the element counts as arrived. */
 const GEOMETRY_SETTLE_PX = 0.5;
+
+/**
+ * What recognition may read: strokes only. A selected text element, shape or
+ * image would be destroyed by the swap and could not be regenerated from a
+ * photograph of itself, so it makes the whole selection unreadable instead.
+ * The ceiling is the shared one, because the route enforces it too.
+ */
+function isReadableSelection(
+  elements: readonly { type: string }[],
+): boolean {
+  return (
+    elements.length > 0 &&
+    elements.length <= MAX_RECOGNITION_SOURCE_ELEMENTS &&
+    elements.every(
+      (element) => element.type === "freedraw" || element.type === "line",
+    )
+  );
+}
+
+/** Enough pixels for OCR, four times smaller on the wire than a retina crop. */
+const MAX_CROP_EDGE = 1280;
+const CROP_QUALITY = 0.9;
+
+/** The parts a consumer draws: which strokes, where they are, and readability. */
+function sameSelection(
+  a: StageSelection | null,
+  b: StageSelection | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+
+  return (
+    a.readable === b.readable &&
+    a.bounds.x === b.bounds.x &&
+    a.bounds.y === b.bounds.y &&
+    a.bounds.width === b.bounds.width &&
+    a.bounds.height === b.bounds.height &&
+    a.elementIds.length === b.elementIds.length &&
+    a.elementIds.every((id, index) => id === b.elementIds[index])
+  );
+}
+
+/**
+ * A newer version of an element, with the nonce that lets a merge pick it.
+ *
+ * The swap is a local edit, so it has to look like one: a bumped version and a
+ * fresh nonce are what make the tombstone win over the copy the server holds
+ * and what let undo re-create the stroke as a newer element rather than replay
+ * an old one.
+ */
+function bump(
+  element: OrderedExcalidrawElement,
+  now: number,
+): OrderedExcalidrawElement {
+  return {
+    ...element,
+    version: element.version + 1,
+    versionNonce: Math.floor(Math.random() * 2 ** 31),
+    updated: now,
+  };
+}
+
+/** A tombstone: the element stays in the scene so undo can bring it back. */
+function removed(
+  element: OrderedExcalidrawElement,
+  now: number,
+): OrderedExcalidrawElement {
+  return { ...bump(element, now), isDeleted: true };
+}
+
+/**
+ * The one `SceneFile` → `BinaryFileData` mapping.
+ *
+ * Both the remote-file path and the recognition swap hand bytes to
+ * `api.addFiles`, and the canvas's file type is a superset of ours, so the cast
+ * is unavoidable. Keeping it in one place is what stops the two installs from
+ * drifting apart.
+ */
+function toBinaryFile(file: SceneFile): BinaryFileData {
+  return {
+    id: file.id,
+    mimeType: file.mimeType,
+    dataURL: file.dataURL,
+    created: file.created,
+    version: file.version,
+  } as unknown as BinaryFileData;
+}
+
+/** The TeX line a plot element was drawn for, so a commit keeps its title. */
+function latexOf(customData: unknown): string | undefined {
+  if (typeof customData !== "object" || customData === null) return undefined;
+  const qqdraw = (customData as { qqdraw?: unknown }).qqdraw;
+  if (typeof qqdraw !== "object" || qqdraw === null) return undefined;
+  const recognition = (qqdraw as { recognition?: unknown }).recognition;
+  if (typeof recognition !== "object" || recognition === null) return undefined;
+  const latex = (recognition as { latex?: unknown }).latex;
+  return typeof latex === "string" && latex.length > 0 ? latex : undefined;
+}
+
+/**
+ * Decodes a blob into something `drawImage` accepts, keeping the size and how to
+ * release it with it. `createImageBitmap` is preferred (it decodes off the main
+ * thread); an `Image` element is the fallback for browsers that lack it on a
+ * blob, and the object URL it needs is revoked when the caller is done.
+ */
+async function decodeCrop(blob: Blob): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  release(): void;
+}> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        release: () => bitmap.close(),
+      };
+    } catch {
+      // A format this build cannot decode as a bitmap; try the element path.
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("crop decode failed"));
+      element.src = url;
+    });
+    return {
+      source: image,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      release: () => URL.revokeObjectURL(url),
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+/**
+ * Downscales a rendered crop to the OCR ceiling and encodes it.
+ *
+ * WebP first, because it is what makes the crop small enough to post; a browser
+ * that cannot encode it returns a PNG data URL instead of a WebP one, and the
+ * prefix says which. `null` means this tab could not produce an image at all.
+ */
+async function encodeCrop(blob: Blob): Promise<string | null> {
+  const decoded = await decodeCrop(blob);
+
+  try {
+    if (decoded.width <= 0 || decoded.height <= 0) return null;
+
+    const scale = Math.min(
+      1,
+      MAX_CROP_EDGE / Math.max(decoded.width, decoded.height),
+    );
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(decoded.source, 0, 0, width, height);
+
+    const webp = canvas.toDataURL("image/webp", CROP_QUALITY);
+    return webp.startsWith("data:image/webp")
+      ? webp
+      : canvas.toDataURL("image/png");
+  } finally {
+    decoded.release();
+  }
+}
 
 /**
  * Presence can only carry a tool the other side knows how to draw. Anything
@@ -240,6 +475,19 @@ export function ExcalidrawStage({
   const viewportListenersRef = useRef(
     new Set<(viewport: StageViewport) => void>(),
   );
+  /** Selection-action subscribers. Empty unless a selection surface is mounted. */
+  const selectionListenersRef = useRef(
+    new Set<(selection: StageSelection | null) => void>(),
+  );
+  /** Graph-editor subscribers. Empty unless the editor is mounted. */
+  const graphListenersRef = useRef(
+    new Set<(graph: StageGraph | null) => void>(),
+  );
+  /**
+   * The selection every subscriber has last been told about, so a change that
+   * only moved the pointer or an unrelated element does not wake them.
+   */
+  const selectionSnapshotRef = useRef<StageSelection | null>(null);
   const overviewFrameRef = useRef<number | null>(null);
   const overviewTimerRef = useRef<number | null>(null);
   const loggedCursorsRef = useRef("");
@@ -762,6 +1010,327 @@ export function ExcalidrawStage({
     [],
   );
 
+    /**
+     * Reads the selection out of the canvas: the selected ids, the box around
+     * them, and whether recognition may consume them.
+     *
+     * The box comes from `getCommonBounds`, not from `x`/`y`/`width`/`height`.
+     * For the two types recognition reads, `x`/`y` is the *first point* of the
+     * stroke, not its top-left: a freedraw's later points are routinely negative,
+     * and a line is required to start at `[0,0]`. The exporter uses
+     * `getCommonBounds` too, so this is also what makes the crop's pixels and the
+     * box the server maps into the same rectangle.
+     *
+     * The scene is walked in z-order so the ids come out in a stable order, and
+     * ids that no longer name a live element are dropped — a remote delete can
+     * leave a stale id in `selectedElementIds`.
+     */
+    const readSelection = useCallback((): StageSelection | null => {
+      const api = apiRef.current;
+      if (!api) return null;
+
+      const selected = new Set(Object.keys(api.getAppState().selectedElementIds));
+      if (selected.size === 0) return null;
+
+      const elements = api
+        .getSceneElements()
+        .filter((element) => selected.has(element.id));
+      if (elements.length === 0) return null;
+
+      const [minX, minY, maxX, maxY] = getCommonBounds(elements);
+
+      return {
+        elementIds: elements.map((element) => element.id),
+        bounds: {
+          x: minX,
+          y: minY,
+          width: maxX - minX,
+          height: maxY - minY,
+        },
+        readable: isReadableSelection(elements),
+      };
+    }, []);
+
+  /**
+   * Tells the selection surface what is selected, but only when it changed.
+   * `onChange` fires for every frame of a drag, so the comparison — not the
+   * caller — is what keeps this from being a per-pointer-move render.
+   */
+  const publishSelection = useCallback(() => {
+    const listeners = selectionListenersRef.current;
+    if (listeners.size === 0) return;
+
+    const next = readSelection();
+    if (sameSelection(next, selectionSnapshotRef.current)) return;
+
+    selectionSnapshotRef.current = next;
+    for (const listener of listeners) listener(next);
+  }, [readSelection]);
+
+  const subscribeSelection = useCallback(
+    (listener: (selection: StageSelection | null) => void) => {
+      selectionListenersRef.current.add(listener);
+      const current = readSelection();
+      selectionSnapshotRef.current = current;
+      listener(current);
+
+      return () => {
+        selectionListenersRef.current.delete(listener);
+      };
+    },
+    [readSelection],
+  );
+
+  const subscribeGraph = useCallback(
+    (listener: (graph: StageGraph | null) => void) => {
+      graphListenersRef.current.add(listener);
+      return () => {
+        graphListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  /**
+   * Opens the editor for a plot the person double-clicked.
+   *
+   * Hit-testing is done here rather than through an Excalidraw hook because the
+   * canvas has no "element activated" event; the scene point and the image's
+   * own bounds are enough, and topmost wins.
+   */
+  const handleDoubleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const api = apiRef.current;
+    if (!api) return;
+    // UI chrome (toolbars, buttons) shares this subtree; only the canvas is a
+    // board gesture. Without this, double-clicking a control over an artifact
+    // would open the editor.
+    if (!(event.target instanceof HTMLCanvasElement)) return;
+
+    const point = viewportCoordsToSceneCoords(
+      { clientX: event.clientX, clientY: event.clientY },
+      api.getAppState(),
+    );
+    const elements = api.getSceneElements();
+
+    for (let index = elements.length - 1; index >= 0; index -= 1) {
+      const element = elements[index]!;
+      if (element.type !== "image") continue;
+
+      const spec = graphSpecFromCustomData(element.customData);
+      if (spec === null) continue;
+
+      const inside =
+        point.x >= element.x &&
+        point.x <= element.x + element.width &&
+        point.y >= element.y &&
+        point.y <= element.y + element.height;
+      if (!inside) continue;
+
+      // The canvas treats a double-click on a selected image as "crop this".
+      // This is a board gesture on an artifact, so it must win.
+      event.preventDefault();
+      event.stopPropagation();
+
+      for (const listener of graphListenersRef.current) {
+        listener({
+          elementId: element.id,
+          spec,
+          latex: latexOf(element.customData),
+        });
+      }
+      return;
+    }
+  }, []);
+
+  /**
+   * Writes the edited curve back as one ordinary element update.
+   *
+   * The file is installed before the element that points at it, and only the
+   * element's own version and nonce move — so collaborators see the same graph
+   * change rather than a second one appear, and undo steps back one value.
+   */
+  const commitGraph = useCallback(
+    (elementId: string, spec: GraphSpec) => {
+      const api = apiRef.current;
+      if (!api) return;
+
+      const current = api
+        .getSceneElementsIncludingDeleted()
+        .find((element) => element.id === elementId);
+      if (!current) return;
+
+      const drawn = renderGraph(spec, { title: latexOf(current.customData) });
+      if (drawn === null) return;
+
+      const now = Date.now();
+      const fileId = `${elementId}-graph-${now}`;
+      const file: SceneFile = {
+        id: fileId,
+        mimeType: "image/svg+xml",
+        dataURL: svgDataUrl(drawn.svg),
+        created: now,
+        version: 1,
+      };
+      api.addFiles([toBinaryFile(file)]);
+
+      const elements = api.getSceneElementsIncludingDeleted().map((element) => {
+        if (element.id !== elementId) return element;
+
+        return {
+          ...bump(element, now),
+          fileId,
+          width: drawn.width,
+          height: drawn.height,
+          customData: graphCustomData(element.customData, spec),
+        } as unknown as OrderedExcalidrawElement;
+      });
+
+      api.updateScene({
+        elements,
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+
+      scanLocalChanges(api.getSceneElementsIncludingDeleted(), api.getFiles());
+      scheduleOverview();
+    },
+    [scanLocalChanges, scheduleOverview],
+  );
+
+  /**
+   * Renders the selected strokes as a crop the server can read.
+   *
+   * Authored light for the same reason an export is: recognition should see the
+   * drawing, not this tab's theme. `null` covers every "nothing to send" case —
+   * no selection, a selection the blackboard must not touch, a selection too
+   * small to be a sketch, or a renderer that failed.
+   */
+  const cropSelection = useCallback(async (): Promise<StageCrop | null> => {
+    const api = apiRef.current;
+    if (!api) return null;
+
+    const selection = readSelection();
+    if (!selection?.readable) return null;
+    if (selection.bounds.width < 2 || selection.bounds.height < 2) return null;
+
+    const wanted = new Set(selection.elementIds);
+    const elements = api
+      .getSceneElements()
+      .filter((element) => wanted.has(element.id));
+    if (elements.length === 0) return null;
+
+    const files = api.getFiles();
+    const style = {
+      ...api.getAppState(),
+      exportBackground: true,
+      viewBackgroundColor: SCENE_BACKGROUND.light,
+      exportWithDarkMode: false,
+    };
+
+    try {
+      const blob = await exportToBlob({
+        elements,
+        appState: style,
+        files,
+        mimeType: "image/png",
+        // Zero, because the server maps normalised vertices into `bounds`: a
+        // default export margin would put the pixels outside the box they are
+        // measured against, and every recognised corner would sit a few units
+        // off its ink.
+        exportPadding: 0,
+      });
+
+      const image = await encodeCrop(blob);
+      if (!image) return null;
+
+      return { image, selection };
+    } catch (error) {
+      console.error("board recognition crop failed", error);
+      return null;
+    }
+  }, [readSelection]);
+
+  /**
+   * Swaps the source strokes for recognised elements, in one edit.
+   *
+   * The removed elements are tombstoned rather than spliced out, because that is
+   * what lets `Cmd+Z` bring the ink back, and the update is captured so the undo
+   * stack sees one step. The scan afterwards is the same one `addElements` makes:
+   * it is what carries the swap to the rest of the room as an ordinary edit.
+   *
+   * `files` carry the bytes an equation's SVG image needs. They are installed
+   * before the elements land, but deliberately not added to `sentFilesRef`: the
+   * scan below must still find them unsent and carry them to the room.
+   */
+  const replaceElements = useCallback(
+    (removeIds: string[], add: SceneElement[], files?: SceneFile[]) => {
+      const api = apiRef.current;
+      if (!api) return;
+
+      const remove = new Set(removeIds);
+      const now = Date.now();
+
+      const elements = api
+        .getSceneElementsIncludingDeleted()
+        .map((element) => {
+          if (remove.has(element.id)) return removed(element, now);
+
+          // A label bound to a deleted container, or an arrow attached to it,
+          // would otherwise survive the swap pointing at nothing. The canvas's
+          // own delete action removes both; this is the same repair, without
+          // pulling a second element into the selection's tombstone range.
+          if (
+            element.type === "text" &&
+            element.containerId &&
+            remove.has(element.containerId)
+          ) {
+            return removed(element, now);
+          }
+
+          if (element.type === "arrow") {
+            const start = element.startBinding;
+            const end = element.endBinding;
+            const detachStart = start ? remove.has(start.elementId) : false;
+            const detachEnd = end ? remove.has(end.elementId) : false;
+            if (detachStart || detachEnd) {
+              return {
+                ...bump(element, now),
+                startBinding: detachStart ? null : start,
+                endBinding: detachEnd ? null : end,
+              };
+            }
+          }
+
+          return element;
+        });
+
+      // The builder already produced canvas-ready shapes — the same cast
+      // `addElements` makes for the same reason.
+      const added = add as unknown as OrderedExcalidrawElement[];
+
+      // An equation's image element is nothing without its SVG bytes. Install
+      // them first so the canvas never paints a broken image; the scan below
+      // still sends them because they are not yet in `sentFilesRef`.
+      if (files && files.length > 0) {
+        api.addFiles(files.map(toBinaryFile));
+      }
+
+      api.updateScene({
+        elements: [...elements, ...added],
+        appState: { selectedElementIds: {} },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+
+      scanLocalChanges(api.getSceneElementsIncludingDeleted(), api.getFiles());
+      scheduleOverview();
+
+      // The source strokes are gone, so the selection is now empty. `onChange`
+      // may or may not arrive for an imperative update, and the surface would
+      // otherwise keep offering to clean up elements that no longer exist.
+      publishSelection();
+    },
+    [scanLocalChanges, scheduleOverview, publishSelection],
+  );
+
   const applyRemoteElements = useCallback(
     (incoming: SceneElement[]) => {
       if (incoming.length === 0) return;
@@ -900,18 +1469,7 @@ export function ExcalidrawStage({
       return;
     }
 
-    api.addFiles(
-      incoming.map(
-        (file) =>
-          ({
-            id: file.id,
-            mimeType: file.mimeType,
-            dataURL: file.dataURL,
-            created: file.created,
-            version: file.version,
-          }) as unknown as BinaryFileData,
-      ),
-    );
+    api.addFiles(incoming.map(toBinaryFile));
   }, []);
 
   /**
@@ -1190,6 +1748,11 @@ export function ExcalidrawStage({
         sendPresenceNow();
       }
 
+      // The selection surface (clean up / recognise) follows the same signal, but
+      // is told only when the derived selection actually differs: `onChange`
+      // also fires for every frame of a drag.
+      publishSelection();
+
       // Local edits and zoom keep the minimap honest. Remote edits go through
       // `applyRemoteElements`, which does not fire `onChange`.
       scheduleOverview();
@@ -1211,7 +1774,7 @@ export function ExcalidrawStage({
         writeStoredCanvasGrid(grid);
       }
     },
-    [scanLocalChanges, sendPresenceNow, scheduleOverview],
+    [scanLocalChanges, sendPresenceNow, scheduleOverview, publishSelection],
   );
 
   const handlePointerUpdate = useCallback(
@@ -1288,6 +1851,12 @@ export function ExcalidrawStage({
       addElements,
       frameContent,
       exportScene,
+      selection: readSelection,
+      subscribeSelection,
+      cropSelection,
+      replaceElements,
+      subscribeGraph,
+      commitGraph,
     }),
     [
       applyRemoteElements,
@@ -1298,10 +1867,16 @@ export function ExcalidrawStage({
       frameContent,
       publishViewport,
       readOverview,
+      readSelection,
       scanLocalChanges,
       setCollaborators,
       subscribeOverview,
       subscribeViewport,
+      subscribeSelection,
+      cropSelection,
+      replaceElements,
+      subscribeGraph,
+      commitGraph,
       centerOn,
     ],
   );
@@ -1393,7 +1968,7 @@ export function ExcalidrawStage({
   }, [sceneBackground]);
 
   return (
-    <div className="h-full w-full">
+    <div className="h-full w-full" onDoubleClickCapture={handleDoubleClick}>
       <Excalidraw
         excalidrawAPI={attachApi}
         isCollaborating

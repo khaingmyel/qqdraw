@@ -19,6 +19,8 @@ import type {
   PendingInvite,
   PlatformAdmin,
   PlatformSettings,
+  RecognitionRequest,
+  RecognitionResponse,
 } from "@qqdraw/shared";
 
 /**
@@ -195,6 +197,22 @@ export function createClient(base: string, defaultHeaders?: HeadersInit) {
 
     async deleteBoard(id: string): Promise<void> {
       await call<{ ok: true }>(`/api/boards/${id}`, { method: "DELETE" });
+    },
+
+    /**
+     * Turns a crop of selected strokes into board content.
+     *
+     * Server-side by design: the answer is elements built by the same builder the
+     * agent uses, so this tab learns no second element vocabulary.
+     */
+    async recognize(
+      boardId: string,
+      input: RecognitionRequest,
+    ): Promise<RecognitionResponse> {
+      return call<RecognitionResponse>(`/api/boards/${boardId}/recognize`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
     },
 
     async listBoardMembers(id: string): Promise<BoardMember[]> {

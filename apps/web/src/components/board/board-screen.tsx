@@ -40,9 +40,11 @@ import { BoardMinimap } from "./board-minimap";
 import { BoardOutlinePanel } from "./board-outline-panel";
 import { BoardSkeleton } from "./board-skeleton";
 import { BoardHelpButton } from "./board-help-button";
+import { SelectionActions } from "./selection-actions";
+import { GraphEditor } from "./graph-editor";
 import { BoardClosed } from "./board-closed";
 import { JoinWaiting } from "./join-waiting";
-import type { CollaboratorView, ExportFormat, StageHandle } from "./excalidraw-stage";
+import type { CollaboratorView, ExportFormat, StageGraph, StageHandle } from "./excalidraw-stage";
 
 type SceneMessage =
   | { kind: "welcome"; message: WelcomeMessage }
@@ -147,6 +149,8 @@ export function BoardScreen({
   /** The stage handle, held in state so the minimap can subscribe to it. */
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [minimapOpen, setMinimapOpen] = useStoredFlag("qqdraw-minimap", true);
+  /** The plot a double-click opened, if any. */
+  const [graph, setGraph] = useState<StageGraph | null>(null);
   /** Whether the section list is open. A panel over the canvas, not a route. */
   const [outlineOpen, setOutlineOpen] = useState(false);
   /** Whether the next canvas click drops a comment pin. */
@@ -480,6 +484,12 @@ export function BoardScreen({
     stageRef.current?.setFollowers([]);
     pushCollaborators();
   }, [collab.status, pushCollaborators]);
+
+  // A double-clicked plot opens the editor; a new stage re-subscribes.
+  useEffect(() => {
+    if (!stage) return;
+    return stage.subscribeGraph(setGraph);
+  }, [stage]);
 
   const handleReady = useCallback(
     (stage: StageHandle) => {
@@ -865,6 +875,32 @@ export function BoardScreen({
                   <BoardHelpButton />
                 </div>
               </div>
+
+              {/*
+                The selection action, rendered only while it can act (see the
+                component). The gate is stricter than the dock's: the dock also
+                shows for a guest `reason: "sign-in"` as the way in, but a clean
+                up spends a model call with no prompt to explain itself, so it
+                needs a signed-in account the platform actually allows
+                (`reason === null`). The server re-gates the call regardless.
+              */}
+              <SelectionActions
+                stage={stage}
+                boardId={board.id}
+                enabled={ai.reason === null}
+              />
+
+              {graph !== null ? (
+                <GraphEditor
+                  key={graph.elementId}
+                  graph={graph}
+                  onClose={() => setGraph(null)}
+                  onCommit={(spec) => {
+                    stage?.commitGraph(graph.elementId, spec);
+                    setGraph(null);
+                  }}
+                />
+              ) : null}
 
               <BoardOutlinePanel
                 stage={stage}
