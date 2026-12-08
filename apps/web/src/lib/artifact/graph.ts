@@ -1,4 +1,4 @@
-import { renderGraph, type GraphSpec } from "@qqdraw/shared";
+import { renderGraph, type GraphSpec, type PlotView } from "@qqdraw/shared";
 
 /**
  * Drawing a graph in this tab.
@@ -15,6 +15,13 @@ export type GraphPreview = {
   dataUrl: string;
   width: number;
   height: number;
+  /**
+   * The window the picture was drawn in, after fitting.
+   *
+   * The editor maps a pointer to a scene point against it: the spec only says
+   * which x range was asked for, and the y range is the fitter's answer.
+   */
+  view: PlotView;
 };
 
 /** A picture of the curve at these values, or null when there is no curve. */
@@ -29,6 +36,7 @@ export function graphPreview(
     dataUrl: svgDataUrl(drawn.svg),
     width: drawn.width,
     height: drawn.height,
+    view: drawn.view,
   };
 }
 
