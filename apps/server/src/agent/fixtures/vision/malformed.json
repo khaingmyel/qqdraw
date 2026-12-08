@@ -1,0 +1,9 @@
+{
+  "name": "malformed",
+  "prompt": "",
+  "model": "hand-written",
+  "recordedAt": null,
+  "response": "I can see a triangle, but I cannot answer in the requested format.",
+  "expect": null,
+  "note": "Hand-written: prose instead of JSON, pinning the parser's refusal until a real recording replaces it."
+}

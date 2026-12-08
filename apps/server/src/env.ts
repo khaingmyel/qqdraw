@@ -154,6 +154,47 @@ const agentLlmApiKey = process.env.AGENT_LLM_API_KEY?.trim() ?? "";
 const agentLlmModel = process.env.AGENT_LLM_MODEL?.trim() || "gpt-4o-mini";
 
 /**
+ * The model that reads crop images.
+ *
+ * Separate from the planner so a deployment can recognise sketches with a
+ * vision model and still plan with a text-only one; left unset it follows the
+ * planner's model, which is the common case — one key, one endpoint, one model
+ * that can do both.
+ */
+const agentVisionModel =
+  process.env.AGENT_VISION_MODEL?.trim() || agentLlmModel;
+
+/**
+ * Whether recognition is available at all.
+ *
+ * Follows the key by default, and `0` turns it off without removing the key —
+ * the same escape hatch `AGENT_PLANNER` has, so a vision outage is a restart
+ * rather than a redeploy. `1` without a key is a configuration mistake, not a
+ * silent no-op, because a switch that promises vision and cannot reach a model
+ * is worse than one that is plainly off.
+ */
+const rawVisionEnabled =
+  process.env.AGENT_VISION_ENABLED?.trim().toLowerCase() ?? "";
+if (
+  rawVisionEnabled !== "" &&
+  rawVisionEnabled !== "0" &&
+  rawVisionEnabled !== "1"
+) {
+  throw new Error(
+    `Invalid AGENT_VISION_ENABLED: ${rawVisionEnabled} (expected "0" or "1")`,
+  );
+}
+if (rawVisionEnabled === "1" && agentLlmApiKey === "") {
+  throw new Error(
+    "AGENT_VISION_ENABLED=1 needs AGENT_LLM_API_KEY; omit it to follow the key.",
+  );
+}
+const agentVisionEnabled =
+  rawVisionEnabled === ""
+    ? agentLlmApiKey !== ""
+    : rawVisionEnabled === "1";
+
+/**
  * Which planner a turn uses.
  *
  * `stub` draws a fixed diagram so the wave can be watched with no model at all;
@@ -367,6 +408,12 @@ export const env = {
   agentLlmApiKey,
   agentLlmBaseUrl,
   agentLlmModel,
+  /**
+   * Recognition: the model that reads crops, and whether it is on. The feature
+   * is refused, not degraded, when this is false — see docs/blackboard.md §3.
+   */
+  agentVisionModel,
+  agentVisionEnabled,
   agentAsksPerHour: rawAsksPerHour,
   agentDelayScale,
 

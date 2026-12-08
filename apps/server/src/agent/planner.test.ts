@@ -158,7 +158,7 @@ describe("createLlmPlanner", () => {
       signal: new AbortController().signal,
     });
 
-    const example = requests[0]!.messages[0]!.content
+    const example = (requests[0]!.messages[0]!.content as string)
       .split("\n")
       .find((line) => line.startsWith('{"mode":"diagram"'));
     expect(example).toBeDefined();
@@ -182,7 +182,7 @@ describe("createLlmPlanner", () => {
       signal: new AbortController().signal,
     });
 
-    const examples = requests[0]!.messages[0]!.content
+    const examples = (requests[0]!.messages[0]!.content as string)
       .split("\n")
       .filter((line) => line.startsWith('{"mode":"diagram"'));
     expect(examples).toHaveLength(5);
@@ -212,7 +212,7 @@ describe("createLlmPlanner", () => {
       signal: new AbortController().signal,
     });
 
-    const examples = requests[0]!.messages[0]!.content
+    const examples = (requests[0]!.messages[0]!.content as string)
       .split("\n")
       .filter((line) => line.startsWith('{"mode":"diagram"'));
 
@@ -251,7 +251,7 @@ describe("createLlmPlanner", () => {
       signal: new AbortController().signal,
     });
 
-    const examples = requests[0]!.messages[0]!.content
+    const examples = (requests[0]!.messages[0]!.content as string)
       .split("\n")
       .filter((line) => line.startsWith('{"mode":"diagram"'));
 
@@ -285,7 +285,7 @@ describe("createLlmPlanner", () => {
       signal: new AbortController().signal,
     });
 
-    const examples = requests[0]!.messages[0]!.content
+    const examples = (requests[0]!.messages[0]!.content as string)
       .split("\n")
       .filter((line) => line.startsWith('{"mode":"diagram"'));
 
@@ -333,7 +333,7 @@ describe("createLlmPlanner", () => {
 
     const user = requests[0]!.messages[1]!;
     // The words the person wrote come first, exactly as written.
-    expect(user.content.startsWith("what happens when a user signs in")).toBe(true);
+    expect((user.content as string).startsWith("what happens when a user signs in")).toBe(true);
     expect(user.content).toContain("Drawing hint: this reads as a sequence diagram");
   });
 
@@ -652,6 +652,34 @@ describe("fetchChatTransport", () => {
       }),
     ).rejects.toThrow(/nothing/);
   });
+
+  test("keeps a text-only request and the partition schema as they were", async () => {
+    const { calls, doFetch } = fakeFetch(() => answer(DRAWABLE));
+    const transport = fetchChatTransport({
+      baseUrl: "https://model.example/v1",
+      apiKey: "secret",
+      fetch: doFetch,
+    });
+
+    await transport.complete({
+      model: "test-model",
+      messages: [{ role: "user", content: "hi" }],
+    });
+
+    const body = calls[0]!.body;
+    const messages = body.messages as { content: unknown }[];
+    expect(messages[0]!.content).toBe("hi");
+
+    const format = body.response_format as {
+      json_schema: { name: string; strict: boolean; schema: { type?: string } };
+    };
+    expect(format.json_schema.name).toBe("partition");
+    // The default is the partition contract, not an empty one: a request that
+    // says nothing about structure must still ask for the schema the planner
+    // has always asked for.
+    expect(format.json_schema.strict).toBe(false);
+    expect(format.json_schema.schema.type).toBe("object");
+  });
 });
 
 describe("createPlanner", () => {
@@ -705,7 +733,7 @@ describe("the judged brief", () => {
     // The request is still the request: the section shapes the vocabulary, it
     // does not become part of what was asked. The tool hint rides beside it, and
     // the cloud section does not leak into the user's turn.
-    const user = requests[0]!.messages[1]!.content;
+    const user = requests[0]!.messages[1]!.content as string;
     expect(user.startsWith("where do the orders run")).toBe(true);
     expect(user).not.toContain("deployed infrastructure");
     expect(user).not.toContain("subgraph");

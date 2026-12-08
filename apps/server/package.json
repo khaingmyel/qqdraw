@@ -12,6 +12,7 @@
     "admin:smoke": "bun scripts/admin-smoke.ts",
     "agent:probe": "bun scripts/probe-agent.ts",
     "agent:draw": "bun scripts/agent-draw.ts",
+    "vision:probe": "bun scripts/vision-probe.ts",
     "repair:indices": "bun scripts/repair-indices.ts",
     "repair:tombstones": "bun scripts/prune-tombstones.ts",
     "repair:files": "bun scripts/repair-files.ts",

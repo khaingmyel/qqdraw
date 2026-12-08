@@ -1,0 +1,9 @@
+{
+  "name": "equation",
+  "prompt": "",
+  "model": "hand-written",
+  "recordedAt": null,
+  "response": "{\"kind\":\"equation\",\"confidence\":0.88}",
+  "expect": { "kind": "equation", "confidence": 0.88 },
+  "note": "Hand-written: a clean equation reading, pinning the parser until a real recording replaces it."
+}

@@ -158,6 +158,7 @@ docker/
   entrypoint.sh         migrations, then the API and the web app
   nginx/qqdraw.conf     the host's TLS site: / → web, /api and /ws → API
 docs/
+  blackboard.md         recognised sketches, geometry and graphs (the plan)
   design-system.md      tokens, typography, components, implementation map
   deploy.md             the deployment: topology, first setup, releases, rollback
   fork.md               fork operations, decisions, merge runbook
@@ -715,10 +716,21 @@ so deployment/platform env always wins over the file.
 | `TYPESAFE_API_KEY`                 | server  | unset — the agent's judge: tool, strategy, template, dialect, domain |
 | `TYPESAFE_MODEL`                   | server  | `jev-latest` — pin a version once thresholds are tuned               |
 | `TYPESAFE_SYSTEM_ONE_URL`          | server  | `https://api.typesafe.ai/v1/systemone` — full endpoint               |
+| `AGENT_LLM_BASE_URL`               | server  | `https://api.openai.com/v1` — the planner, OpenAI-compatible         |
+| `AGENT_LLM_MODEL`                  | server  | `gpt-4o-mini` — the planner's model                                  |
+| `AGENT_LLM_API_KEY`                | server  | unset — a key enables the planner; without one it draws the stub     |
+| `AGENT_VISION_MODEL`               | server  | follows `AGENT_LLM_MODEL` — the model that reads sketch crops        |
+| `AGENT_VISION_ENABLED`             | server  | follows the key — `0` turns recognition off without removing it      |
 
 `AGENT_ASKS_PER_HOUR` is the turn budget's deployment default; the `/admin`
 settings page overrides it without a redeploy, and accounts on the agent
 allow-list are exempt (unlimited turns).
+
+The vision switch follows the planner's key, and `AGENT_VISION_ENABLED=1`
+without `AGENT_LLM_API_KEY` is a boot error rather than a silent no-op.
+`bun run --cwd apps/server vision:probe <png>` sends one crop and prints the
+model, the reading, the raw answer and the elapsed time; `--record <name>` keeps
+that answer as a parser fixture. See [docs/blackboard.md](docs/blackboard.md).
 
 The web app talks to the API directly rather than through Next rewrites:
 rewrites are HTTP-only, and WebSocket upgrades do not survive them. In

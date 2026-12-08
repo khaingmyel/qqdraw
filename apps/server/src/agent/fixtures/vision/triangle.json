@@ -1,0 +1,9 @@
+{
+  "name": "triangle",
+  "prompt": "",
+  "model": "hand-written",
+  "recordedAt": null,
+  "response": "{\"kind\":\"geometry\",\"confidence\":0.93}",
+  "expect": { "kind": "geometry", "confidence": 0.93 },
+  "note": "Hand-written: a clean triangle reading, pinning the parser until a real recording replaces it."
+}

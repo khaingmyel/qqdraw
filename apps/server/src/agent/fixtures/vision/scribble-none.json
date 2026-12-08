@@ -1,0 +1,9 @@
+{
+  "name": "scribble-none",
+  "prompt": "",
+  "model": "hand-written",
+  "recordedAt": null,
+  "response": "{\"kind\":\"none\",\"confidence\":0.71}",
+  "expect": { "kind": "none", "confidence": 0.71 },
+  "note": "Hand-written: a declined scribble, pinning the parser until a real recording replaces it."
+}

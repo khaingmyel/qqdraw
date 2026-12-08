@@ -51,15 +51,35 @@ import type { Planner } from "./run.ts";
  * positions produces overlapping boxes.
  */
 
+/**
+ * One piece of a message that is not plain text.
+ *
+ * Recognition sends a crop beside its instructions, and an OpenAI-compatible
+ * endpoint expects that as an `image_url` part rather than appended to the
+ * prompt. Text stays a bare string on the wire, so the planner's body does not
+ * change just because this type exists.
+ */
+export type ChatContentPart =
+  | { type: "text"; text: string }
+  | {
+      type: "image_url";
+      image_url: { url: string; detail?: "auto" | "low" | "high" };
+    };
+
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | ChatContentPart[];
 };
 
 export type ChatRequest = {
   model: string;
   messages: ChatMessage[];
   signal?: AbortSignal;
+  /**
+   * The structured-output contract this request wants; defaults to the partition
+   * schema the planner has always used.
+   */
+  responseSchema?: { name: string; schema: unknown };
 };
 
 export type ChatTransport = {
@@ -653,6 +673,11 @@ export function fetchChatTransport(options: {
       ? AbortSignal.any([request.signal, timeout])
       : timeout;
 
+    const responseSchema = request.responseSchema ?? {
+      name: "partition",
+      schema: PARTITION_SCHEMA,
+    };
+
     const response = await doFetch(`${options.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -674,9 +699,9 @@ export function fetchChatTransport(options: {
                   ? {
                       type: "json_schema",
                       json_schema: {
-                        name: "partition",
+                        name: responseSchema.name,
                         strict: false,
-                        schema: PARTITION_SCHEMA,
+                        schema: responseSchema.schema,
                       },
                     }
                   : { type: "json_object" },
