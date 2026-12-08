@@ -4,10 +4,13 @@ import {
   defaultGraphValues,
   graphCustomData,
   graphSpecFromCustomData,
+  graphValueAt,
+  panGraphWindow,
   renderGraph,
+  zoomGraphWindow,
   type GraphSpec,
 } from "./graph";
-import { PLOT_SIZE } from "./plot";
+import { PLOT_SIZE, type PlotView } from "./plot";
 
 function spec(overrides: Partial<GraphSpec> = {}): GraphSpec {
   return {
@@ -18,6 +21,16 @@ function spec(overrides: Partial<GraphSpec> = {}): GraphSpec {
     xMax: GRAPH_VIEW.xMax,
     ...overrides,
   };
+}
+
+/** The `view` a commit actually stored on the element. */
+function storedView(customData: unknown): Record<string, number> {
+  const view = (
+    customData as {
+      qqdraw: { recognition: { view: Record<string, number> } };
+    }
+  ).qqdraw.recognition.view;
+  return view;
 }
 
 describe("defaultGraphValues", () => {
@@ -63,6 +76,118 @@ describe("renderGraph", () => {
   });
 });
 
+describe("a zoomed window", () => {
+  test("is drawn instead of being re-fitted", () => {
+    const fitted = renderGraph(spec({ expression: "x" }));
+    const zoomed = renderGraph(spec({ expression: "x", yMin: -1, yMax: 1 }));
+
+    expect(zoomed?.view).toEqual({ xMin: -10, xMax: 10, yMin: -1, yMax: 1 });
+    expect(zoomed?.svg).not.toBe(fitted?.svg);
+  });
+
+  test("half of one is fitted, not clipped to a guess", () => {
+    const drawn = renderGraph(spec({ expression: "x", yMin: -1 }));
+
+    expect(drawn?.view.yMin).toBeLessThan(-1);
+    expect(drawn?.view.yMax).toBeGreaterThan(1);
+  });
+
+  test("an empty one is not a window", () => {
+    const drawn = renderGraph(spec({ expression: "x", yMin: 2, yMax: 2 }));
+
+    expect(drawn?.view.yMax).toBeGreaterThan(2);
+  });
+});
+
+describe("panGraphWindow", () => {
+  const view: PlotView = { xMin: -10, xMax: 10, yMin: -5, yMax: 5 };
+
+  test("moves the window without resizing it", () => {
+    expect(panGraphWindow(view, 2, -1)).toEqual({
+      xMin: -8,
+      xMax: 12,
+      yMin: -6,
+      yMax: 4,
+    });
+  });
+
+  test("a drag that is not a number changes nothing", () => {
+    expect(panGraphWindow(view, Number.NaN, 0)).toBe(view);
+  });
+
+  test("cannot be panned into numbers a tick cannot show", () => {
+    const far = panGraphWindow(view, 1e12, 0);
+
+    expect(Number.isFinite(far.xMin)).toBe(true);
+    expect(far.xMax - far.xMin).toBe(20);
+  });
+});
+
+describe("zoomGraphWindow", () => {
+  const view: PlotView = { xMin: -10, xMax: 10, yMin: -10, yMax: 10 };
+
+  test("keeps the point it zooms about where it was", () => {
+    expect(zoomGraphWindow(view, 2, { x: 0, y: 0 })).toEqual({
+      xMin: -5,
+      xMax: 5,
+      yMin: -5,
+      yMax: 5,
+    });
+  });
+
+  test("zooms about a corner by moving only the far edges", () => {
+    expect(zoomGraphWindow(view, 2, { x: -10, y: 10 })).toEqual({
+      xMin: -10,
+      xMax: 0,
+      yMin: 0,
+      yMax: 10,
+    });
+  });
+
+  test("an anchor outside the window does not drag it", () => {
+    const zoomed = zoomGraphWindow(view, 2, { x: 1e6, y: 0 });
+
+    expect(zoomed.xMin).toBe(0);
+    expect(zoomed.xMax).toBe(10);
+  });
+
+  test("a factor that is not positive leaves the window alone", () => {
+    expect(zoomGraphWindow(view, 0, { x: 0, y: 0 })).toBe(view);
+  });
+
+  test("stops before the span stops meaning anything", () => {
+    let zoomed = view;
+    for (let index = 0; index < 1000; index += 1) {
+      zoomed = zoomGraphWindow(zoomed, 2, { x: 0, y: 0 });
+    }
+
+    const span = zoomed.xMax - zoomed.xMin;
+    expect(span).toBeGreaterThan(0);
+    expect(span).toBeLessThan(1);
+  });
+});
+
+describe("graphValueAt", () => {
+  test("reads the point the curve is drawn through", () => {
+    expect(graphValueAt(spec({ expression: "2*x + 3" }), 2)).toBe(7);
+  });
+
+  test("uses the current parameter values", () => {
+    const curve = spec({
+      expression: "a*x",
+      variables: ["a"],
+      values: { a: 3 },
+    });
+
+    expect(graphValueAt(curve, 2)).toBe(6);
+  });
+
+  test("no value where the curve has none", () => {
+    expect(graphValueAt(spec({ expression: "sqrt(-abs(x)-1)" }), 0)).toBeNull();
+    expect(graphValueAt(spec({ expression: "1/x" }), 0)).toBeNull();
+  });
+});
+
 describe("graphCustomData", () => {
   test("rewrites the slider state and keeps the rest of the recognition", () => {
     const before = {
@@ -98,6 +223,27 @@ describe("graphCustomData", () => {
       },
     });
   });
+
+  test("stores a zoomed window and drops it when the view is fitted again", () => {
+    const before = {
+      qqdraw: { recognition: { kind: "equation", role: "plot" } },
+    };
+
+    const zoomed = graphCustomData(
+      before,
+      spec({ expression: "x", xMin: -2, xMax: 2, yMin: -1, yMax: 1 }),
+    );
+    expect(storedView(zoomed)).toEqual({
+      xMin: -2,
+      xMax: 2,
+      yMin: -1,
+      yMax: 1,
+    });
+
+    // No y keys at all: their absence is what asks for a fit.
+    const fitted = graphCustomData(before, spec({ expression: "x", xMin: -2, xMax: 2 }));
+    expect(storedView(fitted)).toEqual({ xMin: -2, xMax: 2 });
+  });
 });
 
 describe("graphSpecFromCustomData", () => {
@@ -122,6 +268,40 @@ describe("graphSpecFromCustomData", () => {
       xMin: -4,
       xMax: 4,
     });
+  });
+
+  test("restores the window a pan or zoom left", () => {
+    expect(
+      graphSpecFromCustomData({
+        qqdraw: {
+          recognition: {
+            kind: "equation",
+            role: "plot",
+            expression: "x",
+            variables: [],
+            view: { xMin: -2, xMax: 2, yMin: -1, yMax: 1 },
+          },
+        },
+      }),
+    ).toMatchObject({ xMin: -2, xMax: 2, yMin: -1, yMax: 1 });
+  });
+
+  test("half a stored y window is ignored", () => {
+    const restored = graphSpecFromCustomData({
+      qqdraw: {
+        recognition: {
+          kind: "equation",
+          role: "plot",
+          expression: "x",
+          variables: [],
+          view: { xMin: -2, xMax: 2, yMin: -1 },
+        },
+      },
+    });
+
+    expect(restored).not.toBeNull();
+    expect(restored?.yMin).toBeUndefined();
+    expect(restored?.yMax).toBeUndefined();
   });
 
   test("an element written before sliders still opens with defaults", () => {

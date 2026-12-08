@@ -35,7 +35,13 @@ const SPLIT_FRACTION = 0.75;
 /** Anything past this is a model's arithmetic going wrong, not a real value. */
 const Y_LIMIT = 1e6;
 
-const PADDING = 28;
+/**
+ * Margin between the plot's edge and its axes, in SVG units.
+ *
+ * Exported because a pointer has to be read against the same box the curve was
+ * drawn in: the graph editor maps a cursor to an (x, y) with it.
+ */
+export const PLOT_PADDING = 28;
 const TICK_DIVISIONS = 6;
 
 const INK = "#1e1e1e";
@@ -194,10 +200,10 @@ export function plotSvg(
   const height = dimension(size.height, PLOT_SIZE.height);
   const domain = normaliseView(view);
 
-  const plotLeft = PADDING;
-  const plotTop = PADDING;
-  const plotWidth = Math.max(1, width - PADDING * 2);
-  const plotHeight = Math.max(1, height - PADDING * 2);
+  const plotLeft = PLOT_PADDING;
+  const plotTop = PLOT_PADDING;
+  const plotWidth = Math.max(1, width - PLOT_PADDING * 2);
+  const plotHeight = Math.max(1, height - PLOT_PADDING * 2);
 
   const xAt = (x: number): number =>
     plotLeft +
