@@ -8,6 +8,11 @@ export * from "./agent";
 export * from "./scaffold-catalog";
 export * from "./sticky";
 export * from "./outline";
+export * from "./artifact";
+export * from "./geometry";
+export * from "./plot";
+export * from "./expression";
+export * from "./graph";
 
 import type { PeerKind } from "./protocol";
 

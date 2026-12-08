@@ -15,5 +15,8 @@
   "devDependencies": {
     "@types/bun": "^1.4.4",
     "typescript": "^5"
+  },
+  "dependencies": {
+    "mathjs": "^15.3.0"
   }
 }
