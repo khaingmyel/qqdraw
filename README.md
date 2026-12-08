@@ -687,7 +687,7 @@ so deployment/platform env always wins over the file.
 | ---------------------------------- | ------- | -------------------------------------------------------------------- |
 | `DATABASE_URL`                     | server  | `postgres://qqdraw:qqdraw@localhost:5432/qqdraw`                     |
 | `PORT`                             | server  | `3001`                                                               |
-| `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (CORS)                 |
+| `WEB_ORIGINS`                      | server  | `http://localhost:3000,http://127.0.0.1:3000` (HTTP + websocket)     |
 | `ROOM_IDLE_MS`                     | server  | `60000` — idle time before a room is evicted                         |
 | `SCENE_FLUSH_MS`                   | server  | `1500` — snapshot debounce                                           |
 | `MAX_BOARD_ELEMENTS`               | server  | `20000` — elements one board may hold                                |
@@ -721,6 +721,20 @@ so deployment/platform env always wins over the file.
 | `AGENT_LLM_API_KEY`                | server  | unset — a key enables the planner; without one it draws the stub     |
 | `AGENT_VISION_MODEL`               | server  | follows `AGENT_LLM_MODEL` — the model that reads sketch crops        |
 | `AGENT_VISION_ENABLED`             | server  | follows the key — `0` turns recognition off without removing it      |
+
+`WEB_ORIGINS` gates both the browser's `fetch` calls and the board's websocket
+upgrade: a websocket never triggers CORS, so the API checks `Origin` itself and
+closes anything that is not listed. `next dev` takes the next free port, so if
+something already holds 3000 the web runs on 3002 — the page still server-renders,
+but every board then says "You no longer have access to this board" until that
+origin is added too:
+
+```dotenv
+WEB_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:3002,http://127.0.0.1:3002
+```
+
+A refused upgrade is logged by the API as `[ws] refused origin …`, which is the
+only difference a 4403 makes between a lost share and a missing origin.
 
 `AGENT_ASKS_PER_HOUR` is the turn budget's deployment default; the `/admin`
 settings page overrides it without a redeploy, and accounts on the agent
