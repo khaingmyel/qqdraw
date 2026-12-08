@@ -14,10 +14,11 @@ lands. It is written to be executed in phases that each leave the app working.
 
 > **Status:** Phases 1–4 are code-complete: the vision transport and its
 > harness, the geometry path, equations with static plots, and the graph editor
-> with parameter sliders. The graph editor is app-level (double-click the plot)
-> and commits on Apply, not per tick. Phases 5–6 are not started. There is still
-> no live-model or browser end-to-end test: the route is exercised with scripted
-> stubs and hand-written fixtures until a key and a browser are available.
+> with parameter sliders over a plot you can pan, zoom and read a point from.
+> The graph editor is app-level (double-click the plot) and commits on Apply, not
+> per tick. Phases 5–6 are not started. There is still no live-model or browser
+> end-to-end test: the route is exercised with scripted stubs and hand-written
+> fixtures until a key and a browser are available.
 > §9 is the order of work; §10 is what this deliberately does not attempt.
 
 ---
@@ -375,6 +376,17 @@ Double-click the plot image → `graph-editor.tsx`:
   so collaborators see the curve move rather than a second graph appear, and
   undo steps back one value.
 
+The plot is also the window: drag it to pan, scroll to zoom about the pointer,
+and double-click to reset. `−`, `+` and `fit` do the same without a trackpad, and
+`fit` asks the fitter to run again. A pan or zoom stores `view.xMin/xMax` and,
+for the first time, `view.yMin/yMax` — an element with no y range is one nobody
+has zoomed, which is what keeps the first draw, and every element written before
+this, auto-fitting instead of clipping a curve to a window it never chose. The
+controls are `PLOT_PADDING`-aware, so a hovered pointer maps to the same scene
+point the curve was drawn through; the readout evaluates through `graphValueAt`
+for the same reason a slider uses `renderGraph` — the number under the pointer
+and the line under it cannot disagree.
+
 The set equation image stays as written (`y = a x^2 + b`); only the curve and the
 stored `values` change. Substituting the numbers into the typeset line would
 mean a browser-side TeX renderer, which is deferred.
@@ -403,7 +415,7 @@ variables, values, view, … }`. Reopening reads them back through
 | Selection crop + request/apply                     | `apps/web/src/lib/recognition.ts`                     |
 | Selection action (Clean up, Graph, preview)        | `apps/web/src/components/board/selection-actions.tsx` |
 | Graph preview + SVG data URL                       | `apps/web/src/lib/artifact/graph.ts`                  |
-| Graph editor (sliders, live curve, commit)         | `apps/web/src/components/board/graph-editor.tsx`      |
+| Graph editor (sliders, pan/zoom, hover, commit)    | `apps/web/src/components/board/graph-editor.tsx`      |
 | 3D projection + hit-testing                        | `apps/web/src/lib/artifact/solid.ts`                  |
 | 3D editor                                          | `apps/web/src/components/board/artifact-3d.tsx`       |
 | Env (vision model override)                        | `apps/server/src/env.ts`                              |
@@ -484,14 +496,16 @@ end-to-end path against a real model is untested.
 `customData`, the graph editor with sliders, commit on Apply.
 
 **Status: code-complete.** Double-clicking a plot opens `graph-editor.tsx`; the
-curve re-samples in the tab while a slider moves, and only Apply writes a new
-element version and file. The route-level harness stubs the model, so the
-slider-to-broadcast path is typechecked and unit-tested but not driven in a
-browser.
+curve re-samples in the tab while a slider moves or the window is panned, and
+only Apply writes a new element version and file. The route-level harness stubs
+the model, so the slider-to-broadcast path is typechecked and unit-tested but not
+driven in a browser.
 
 - **Accept:** reopening a graph restores its expression, parameter values and
   view; dragging `a` and pressing Apply writes one new version, not sixty;
-  another tab sees the curve move; export contains the committed snapshot.
+  another tab sees the curve move; export contains the committed snapshot. A pan
+  or zoom is part of that view: it survives reopen and arrives as the same one
+  update, and `fit` returns the graph to auto-fitting.
 - **Deferred:** inferring a slider's range from the equation's other constants;
   substituting the values into the typeset equation line (needs a browser TeX
   renderer).
