@@ -233,6 +233,12 @@ export const realtime = new Elysia({ name: "realtime" }).ws("/ws", {
     // client) and there is no cookie for a hostile page to borrow.
     const origin = ws.data.request.headers.get("origin");
     if (origin !== null && !env.allowedOrigins.includes(origin)) {
+      // The browser cannot tell this apart from a revoked share — both are 4403
+      // — so this line is the only place the real cause is visible. In practice
+      // it is a dev server that landed on a port missing from WEB_ORIGINS.
+      console.warn(
+        `[ws] refused origin ${origin} (allowed: ${env.allowedOrigins.join(", ")})`,
+      );
       closeQuietly({ raw: toTransport(ws.raw) }, 4403, "Origin not allowed");
       return;
     }
