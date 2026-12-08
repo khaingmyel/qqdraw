@@ -220,7 +220,7 @@ function assignIndices(
   }
 }
 
-type ElementBase = {
+export type ElementBase = {
   id: string;
   type: string;
   x: number;
@@ -237,7 +237,7 @@ type ElementBase = {
   now: number;
 };
 
-function element(base: ElementBase): SceneElement {
+export function element(base: ElementBase): SceneElement {
   return {
     id: base.id,
     type: base.type,
@@ -312,7 +312,7 @@ function wrappedLines(label: string, width: number): number {
     );
 }
 
-type TextInput = {
+export type TextInput = {
   id: string;
   x: number;
   y: number;
@@ -334,9 +334,9 @@ type TextInput = {
  * follows from that — a bound label that is allowed to resize would drag its box
  * out of shape the moment someone edits the words.
  */
-function textElement(
+export function textElement(
   input: TextInput,
-  frameId: string,
+  frameId: string | null,
   customData: Record<string, unknown>,
   now: number,
 ): SceneElement {
@@ -1255,7 +1255,7 @@ function mathFileName(
  * paints rather than showing the placeholder it uses while an upload is in
  * flight.
  */
-function imageElement(base: {
+export function imageElement(base: {
   id: string;
   x: number;
   y: number;

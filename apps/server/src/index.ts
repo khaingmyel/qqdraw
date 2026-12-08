@@ -9,6 +9,7 @@ import { adminRoutes } from "./routes/admin.ts";
 import { accountRoutes } from "./routes/account.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { boardRoutes } from "./routes/boards.ts";
+import { recognitionRoutes } from "./routes/recognize.ts";
 
 const base = new Elysia()
   .use(
@@ -25,6 +26,7 @@ const base = new Elysia()
   .use(adminRoutes)
   .use(accountRoutes)
   .use(boardRoutes)
+  .use(recognitionRoutes)
   .use(realtime);
 
 /**
