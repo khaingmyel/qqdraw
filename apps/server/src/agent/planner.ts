@@ -1,4 +1,5 @@
 import { env } from "../env.ts";
+import { MAX_EQUATION_VARIABLES, MAX_EXPRESSION_LENGTH } from "@qqdraw/shared";
 import {
   briefGuidance,
   briefHintText,
@@ -115,6 +116,7 @@ Answer with sketch.actions, in the order you would draw them:
 - A shape with straight sides is that same line with points: a triangle, a pentagon, a hexagon, an octagon, a star, a chevron, an arrowhead. One point per corner, and the first point repeated at the end to close it. A hexagon is {"op":"line","points":[{"x":0,"y":-0.35},{"x":0.3,"y":-0.17},{"x":0.3,"y":0.17},{"x":0,"y":0.35},{"x":-0.3,"y":0.17},{"x":-0.3,"y":-0.17},{"x":0,"y":-0.35}]}.
 - { "op": "freedraw", "points": [...] } — a hand-drawn stroke: a scribble, a circle drawn round something, a freehand curve, an arrow you draw yourself. The points are offsets from "at" between -1 and 1, in the order a hand moves. "size" sets how heavy the stroke is. Every stroke is smoothed into curves, so a polygon is never a freedraw: its straight sides would come out as a blob.
 - { "op": "grid", "id": "t1", "columns": 18, "rows": 7, "cells": [{ "c": 1, "r": 1, "label": "H" }, ...] } — a table.
+- { "op": "plot", "expression": "A*sin(x)+B", "variables": ["A", "B"] } — a graph of a function, and the only way to draw one. Use it for "graph y = A sin x + B", "plot x^2 - 3", "what does a sine wave look like": the plotter draws the axes, the ticks and the curve, and every name in "variables" becomes a slider the person can move afterwards. Write the right-hand side alone in plain maths, as a function of x — no "y =", no TeX, no backslashes, multiplication always written with "*" — and keep the person's own letters for the parameters (A and B, not a and b). "title" is the caption over the curve and defaults to the expression. Never draw a graph as axes plus a stroke: a plot is the graph, and a drawn one cannot be moved.
 - { "op": "connect", "from": "h1", "to": "b1", "label": "..." } — an arrow between two shapes you named.
 
 A grid is how a table is drawn: a timetable, a calendar, a seating chart, a scoreboard, a periodic table. "columns" and "rows" are the extent, "cells" lists only the cells that have something in them — c is the column from the left and r the row from the top, both starting at 1. "columns" and "rows" put nothing in the table: a grid draws only the cells you list, so list every entry and an empty grid draws nothing at all. Put the entry itself in "label". Leave a cell out to leave it blank. Do not draw the same table as a row of shapes, and never answer a table with a few boxes that merely name its parts: four boxes labelled "s block" and "p block" are not a periodic table, one grid of cells is.
@@ -126,6 +128,8 @@ Give a shape a "label" only when those words belong inside the shape.
 A "note" is a sticky note: a pale square with the words written in the middle, which the person can type into afterwards. Use it when someone asks for a sticky, a post-it, a note on the board, or words that should sit as a note rather than as a caption. "add a sticky saying buy milk" is one note, labelled "buy milk" — not a rectangle plus a text. A note takes no style: it is a note.
 
 Draw the thing, not a diagram of it. Asked for a circle, answer with one ellipse — not three boxes and two arrows. Compose when the picture needs it: a cat is a circle for the head, two diamonds for the ears, an ellipse for the body, two small ellipses for eyes. Parts you place must not overlap unless the picture means them to. Add nothing nobody asked for — no frame, no legend, no heading. A sketch is capped at ${MAX_SKETCH_ACTIONS} actions; a good drawing rarely needs more than a dozen.
+
+A function of x is a plot, not a picture of one: no axes made of lines, no curve made of freedraw, no "y" and "x" written at the ends of them. The plotter knows where the axes go, and a curve drawn by hand cannot be explored. A worked solution is still a region with math steps — a plot says what a function looks like, a working says how it is solved.
 
 A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses. A closed shape with straight sides — triangle, hexagon, star — is a line with points, never a freedraw.
 
@@ -365,6 +369,26 @@ export const ACTION_SCHEMA = {
         },
         size: { type: "string", enum: [...SKETCH_SIZES] },
         style: STYLE_SCHEMA,
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      // A plot without an expression is the empty answer this op exists to
+      // prevent, so it is required here as well as in the parser.
+      required: ["op", "expression"],
+      properties: {
+        op: { type: "string", enum: ["plot"] },
+        id: { type: "string", maxLength: 32 },
+        at: PLACEMENT_SCHEMA,
+        expression: { type: "string", maxLength: MAX_EXPRESSION_LENGTH },
+        variables: {
+          type: "array",
+          maxItems: MAX_EQUATION_VARIABLES,
+          items: { type: "string", maxLength: 24 },
+        },
+        title: { type: "string", maxLength: 80 },
+        size: { type: "string", enum: [...SKETCH_SIZES] },
       },
     },
     {

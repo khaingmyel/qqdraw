@@ -1,14 +1,31 @@
 import { generateNKeysBetween } from "fractional-indexing";
 import {
+  GRAPH_VIEW,
+  ExpressionError,
+  MAX_EQUATION_VARIABLES,
+  MAX_EXPRESSION_LENGTH,
   STICKY_FILL,
   STICKY_FONT,
   STICKY_INSET,
   STICKY_STROKE,
+  compileExpression,
+  defaultGraphValues,
+  graphCustomData,
+  isVariableName,
   noteElements,
   rebaseLinearPoints,
+  renderGraph,
+  type GraphSpec,
   type SceneElement,
+  type SceneFile,
 } from "@qqdraw/shared";
-import { elementsExtent, frameIdFor, frameIndexFor } from "./build.ts";
+import {
+  elementsExtent,
+  frameIdFor,
+  frameIndexFor,
+  imageElement,
+  svgFile,
+} from "./build.ts";
 import type { Point } from "./run.ts";
 
 /**
@@ -59,6 +76,8 @@ export const MAX_SKETCH_ACTIONS = 60;
 const MAX_SKETCH_TEXT = 200;
 const MAX_SKETCH_LABEL = 64;
 const MAX_SKETCH_ID = 32;
+/** A sketch's title goes on the frame, so it is a heading, not a sentence. */
+const MAX_SKETCH_TITLE = 80;
 /** A freehand stroke is a gesture, not a path trace; this bounds the model's answer. */
 export const MAX_SKETCH_POINTS = 64;
 /**
@@ -179,6 +198,18 @@ export type SketchAction =
       points: { x: number; y: number }[];
       size?: SketchSize;
       style?: SketchStyle;
+    }
+  | {
+      op: "plot";
+      id: string;
+      at?: SketchPlacement;
+      /** The right-hand side, in the shared expression language. */
+      expression: string;
+      /** The names the person moves, in the order they would turn them. */
+      variables: string[];
+      /** The caption over the curve; the expression when none was given. */
+      title?: string;
+      size?: SketchSize;
     };
 
 export type Sketch = {
@@ -273,6 +304,40 @@ function wholeNumber(value: unknown, min: number, max: number): number | undefin
     : undefined;
 }
 
+/**
+ * The parameters a plot was given, or null when one of them is not a name.
+ *
+ * `x` is refused by name rather than filtered out: it is the variable being
+ * plotted, so asking for a slider on it means the model misread what a parameter
+ * is, and the repair attempt should hear that instead of drawing a curve whose
+ * sliders do nothing.
+ */
+function plotVariables(value: unknown): string[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_EQUATION_VARIABLES) return null;
+
+  const names: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !isVariableName(entry) || entry === "x") {
+      return null;
+    }
+    names.push(entry);
+  }
+
+  return names;
+}
+
+/** The spec a plot is drawn and later edited from, at the starting values. */
+function graphSpecOf(expression: string, variables: readonly string[]): GraphSpec {
+  return {
+    expression,
+    variables: [...variables],
+    values: defaultGraphValues(variables),
+    xMin: GRAPH_VIEW.xMin,
+    xMax: GRAPH_VIEW.xMax,
+  };
+}
+
 export function placementOf(value: unknown): SketchPlacement | undefined {
   if (!isRecord(value)) return undefined;
 
@@ -353,11 +418,12 @@ export function parseSketch(value: unknown): SketchParse {
       op !== "grid" &&
       op !== "connect" &&
       op !== "line" &&
-      op !== "freedraw"
+      op !== "freedraw" &&
+      op !== "plot"
     ) {
       return {
         ok: false,
-        error: `actions[${index}].op must be "shape", "text", "grid", "connect", "line" or "freedraw"`,
+        error: `actions[${index}].op must be "shape", "text", "grid", "connect", "line", "freedraw" or "plot"`,
       };
     }
 
@@ -387,7 +453,8 @@ export function parseSketch(value: unknown): SketchParse {
       | "grid"
       | "connect"
       | "line"
-      | "freedraw";
+      | "freedraw"
+      | "plot";
     const id = ids[index]!;
     const style = styleOf(record.style);
     const at = placementOf(record.at);
@@ -594,6 +661,83 @@ export function parseSketch(value: unknown): SketchParse {
       continue;
     }
 
+    if (op === "plot") {
+      const expression = text(record.expression, MAX_EXPRESSION_LENGTH);
+      if (!expression) {
+        return {
+          ok: false,
+          error:
+            `actions[${index}].expression must be a function of x up to ${MAX_EXPRESSION_LENGTH} characters — ` +
+            `for example {"op":"plot","expression":"A*sin(x)+B","variables":["A","B"]}`,
+        };
+      }
+
+      const declared = plotVariables(record.variables);
+      if (declared === null) {
+        return {
+          ok: false,
+          error:
+            `actions[${index}].variables must be up to ${MAX_EQUATION_VARIABLES} names like a or x1 — ` +
+            `x is the plotted variable, and the parameters are the other names`,
+        };
+      }
+
+      // Compiling here refuses a token the plotter will not evaluate before an
+      // element exists, and naming it is what lets the one repair attempt fix
+      // the answer instead of repeating it.
+      let compiled: ReturnType<typeof compileExpression>;
+      try {
+        compiled = compileExpression(expression, declared);
+      } catch (error) {
+        const token = error instanceof ExpressionError ? error.token : expression;
+        return {
+          ok: false,
+          error: `actions[${index}].expression uses ${token}, which this build does not plot`,
+        };
+      }
+      if (compiled === null) {
+        return {
+          ok: false,
+          error: `actions[${index}].expression must be a function of x, and "${expression}" names no x`,
+        };
+      }
+
+      // Only what the expression mentions gets a slider; a declared name it never
+      // uses would be a slider that moves nothing.
+      const variables = compiled.parameters;
+
+      // A curve with no value anywhere is a picture of nothing: refusing it here
+      // is a sentence the model can act on, where an empty box is not.
+      if (renderGraph(graphSpecOf(expression, variables)) === null) {
+        return {
+          ok: false,
+          error:
+            `actions[${index}].expression has no curve between x = ${GRAPH_VIEW.xMin} and x = ${GRAPH_VIEW.xMax} — ` +
+            `check the domain at the starting values`,
+        };
+      }
+
+      const title =
+        record.title === undefined ? undefined : text(record.title, MAX_SKETCH_TITLE);
+      if (record.title !== undefined && title === null) {
+        return {
+          ok: false,
+          error: `actions[${index}].title must be non-empty text up to ${MAX_SKETCH_TITLE} characters`,
+        };
+      }
+
+      actions.push({
+        op: "plot",
+        id,
+        expression,
+        variables,
+        ...(title ? { title } : {}),
+        ...(at ? { at } : {}),
+        ...(size ? { size } : {}),
+      });
+      continue;
+    }
+
     if (op === "freedraw") {
       const points = pointsOf(record.points);
       if (!points) {
@@ -656,7 +800,9 @@ export function parseSketch(value: unknown): SketchParse {
   return {
     ok: true,
     sketch: {
-      ...(text(value.title, 80) ? { title: text(value.title, 80)! } : {}),
+      ...(text(value.title, MAX_SKETCH_TITLE)
+        ? { title: text(value.title, MAX_SKETCH_TITLE)! }
+        : {}),
       actions: straightenPolygons(mergeSplitGrids(actions)),
     },
   };
@@ -771,6 +917,11 @@ export type SketchStop = {
 export type ResolvedSketch = {
   bounds: Rect;
   stops: SketchStop[];
+  /**
+   * The bytes behind the sketch's images — a plot's curve, and nothing else so
+   * far. They go to the room before the elements that point at them.
+   */
+  files: SceneFile[];
 };
 
 /** Named colours, so a model asks for "blue" rather than inventing a hex. */
@@ -834,6 +985,9 @@ export const SIZE_FRACTION: Record<SketchSize, number> = {
   large: 0.36,
   full: 0.62,
 };
+
+/** Narrower than this and the tick labels overlap the curve they describe. */
+const PLOT_MIN_WIDTH = 180;
 
 /**
  * How much of the view a grid spans, per size.
@@ -1262,6 +1416,7 @@ export function resolveSketch(
   const flows = flowPlacements(sketch.actions, viewport);
 
   const built: SketchStop[] = [];
+  const files: SceneFile[] = [];
   const rects = new Map<string, Rect>();
   const shapes = new Map<string, SceneElement>();
   const bound = new Map<string, { id: string; type: "arrow" | "text" }[]>();
@@ -1544,6 +1699,77 @@ export function resolveSketch(
       continue;
     }
 
+    if (action.op === "plot") {
+      const spec = graphSpecOf(action.expression, action.variables);
+      const title = action.title ?? action.expression;
+      const drawn = renderGraph(spec, { title });
+      // Parse refused an expression with no curve anywhere; this is the view
+      // coming back empty, which is nothing to place rather than an empty box.
+      if (drawn === null) continue;
+
+      const centre = centreFor(action.at, viewport);
+      // The box keeps the picture's own proportions. A stretched grid would make
+      // every slope on it a lie, and a plot is read for its slopes.
+      const aspect = drawn.height / drawn.width;
+      const room = Math.max(
+        PLOT_MIN_WIDTH,
+        Math.min(
+          viewport.width - EDGE_PAD * 2,
+          (viewport.height - EDGE_PAD * 2) / aspect,
+        ),
+      );
+      const width = Math.round(
+        clamp(SIZE_FRACTION[action.size ?? "large"] * viewport.width, PLOT_MIN_WIDTH, room),
+      );
+      const height = Math.round(width * aspect);
+      const rect = fitInside(
+        { x: centre.x - width / 2, y: centre.y - height / 2, width, height },
+        viewport,
+      );
+
+      const plotId = `${prefix}-p`;
+      const fileId = `${prefix}-plot-svg`;
+      files.push(svgFile(fileId, drawn.svg, now));
+
+      built.push({
+        at: centreOfRect(rect),
+        elements: [
+          imageElement({
+            id: plotId,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            fileName: fileId,
+            frameId,
+            // A plot the agent was asked for carries the same spec a recognised
+            // one does, because the editor finds a curve by that shape rather
+            // than by how it got here: double-clicking either opens the same
+            // sliders, and the parameters are the person's own letters.
+            customData: graphCustomData(
+              {
+                qqdraw: {
+                  ...customData.qqdraw,
+                  recognition: {
+                    kind: "equation",
+                    role: "plot",
+                    latex: title,
+                    expression: action.expression,
+                    variables: action.variables,
+                    plot: true,
+                    confidence: 1,
+                  },
+                },
+              },
+              spec,
+            ),
+            now,
+          }),
+        ],
+      });
+      continue;
+    }
+
     if (action.op === "line") {
       const centre = centreFor(action.at, viewport);
 
@@ -1739,6 +1965,7 @@ export function resolveSketch(
     return {
       bounds: { x: viewport.x, y: viewport.y, width: 0, height: 0 },
       stops: [],
+      files,
     };
   }
 
@@ -1749,6 +1976,7 @@ export function resolveSketch(
     return {
       bounds: { x: viewport.x, y: viewport.y, width: 0, height: 0 },
       stops: built,
+      files,
     };
   }
 
@@ -1760,6 +1988,7 @@ export function resolveSketch(
       height: extent.height + BOUNDS_PAD * 2,
     },
     stops: built,
+    files,
   };
 }
 

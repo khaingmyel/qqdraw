@@ -328,6 +328,48 @@ describe("LocalOrchestrator", () => {
     expect(order.indexOf("files:2")).toBeLessThan(order.indexOf("element:image"));
   });
 
+  test("hands the room a plot's curve before the element that shows it", async () => {
+    const recorded = recordingBoard();
+    const order: string[] = [];
+
+    const board: AgentBoard = {
+      ...recorded.board,
+      add(elements, from) {
+        recorded.board.add(elements, from);
+        order.push(
+          elements.some((element) => element.type === "image")
+            ? "element:image"
+            : "element:other",
+        );
+      },
+      addFiles(files) {
+        order.push(`files:${files.length}`);
+      },
+    };
+
+    const result = await orchestrator().run({
+      board,
+      planner: {
+        partition: async () => ({
+          mode: "sketch",
+          sketch: {
+            title: "A sin x + B",
+            actions: [
+              { op: "plot", id: "p1", expression: "A*sin(x)+B", variables: ["A", "B"] },
+            ],
+          },
+        }),
+      },
+      prompt: "graph y = A sin x + B",
+      by: "user-alice",
+      requestId: "req-plot",
+    });
+
+    expect(result.state).toBe("done");
+    expect(order).toContain("files:1");
+    expect(order.indexOf("files:1")).toBeLessThan(order.indexOf("element:image"));
+  });
+
   test("publishes a supervisor with one worker per region", async () => {
     const recorded = recordingBoard();
     await run(recorded);

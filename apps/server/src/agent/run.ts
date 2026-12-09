@@ -1165,6 +1165,11 @@ export class LocalOrchestrator implements Orchestrator {
     });
     seated.add(worker.id);
 
+    // A plot is an image, so its curve goes in before anything that points at
+    // it: an element that arrives ahead of its file is a box until the bytes
+    // catch up, and on a slow room that can be a visible one.
+    if (resolved.files.length > 0) board.addFiles?.(resolved.files, worker.id);
+
     let cursor = centre;
 
     // The beat between actions is what stops a drawing landing as one blob — and

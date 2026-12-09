@@ -1288,6 +1288,23 @@ export function buildMath(
 }
 
 /**
+ * One SVG on the board, in the one encoding a scene file carries.
+ *
+ * Every picture the agent draws is an SVG: a calculated line, a set equation, a
+ * plot. They all travel as this, so the encoding lives in one place rather than
+ * being rewritten beside each builder.
+ */
+export function svgFile(id: string, svg: string, now: number): SceneFile {
+  return {
+    id,
+    mimeType: "image/svg+xml",
+    dataURL: `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`,
+    created: now,
+    version: 1,
+  };
+}
+
+/**
  * The files behind a calculation's images.
  *
  * Registered with the room before the elements that point at them, because an
@@ -1302,13 +1319,9 @@ export function mathFiles(
   const now = options.now ?? Date.now();
   const { requestId, workerId } = options;
 
-  return layout.steps.map((step, index) => ({
-    id: mathFileName(requestId, workerId, index),
-    mimeType: "image/svg+xml",
-    dataURL: `data:image/svg+xml;base64,${Buffer.from(step.svg, "utf8").toString("base64")}`,
-    created: now,
-    version: 1,
-  }));
+  return layout.steps.map((step, index) =>
+    svgFile(mathFileName(requestId, workerId, index), step.svg, now),
+  );
 }
 
 /**

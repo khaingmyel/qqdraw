@@ -8,7 +8,7 @@ import {
   type SceneElement,
   type SceneFile,
 } from "@qqdraw/shared";
-import { imageElement } from "./build.ts";
+import { imageElement, svgFile } from "./build.ts";
 import { EquationError } from "./equation.ts";
 import { renderTex } from "./math.ts";
 
@@ -66,20 +66,6 @@ function recognitionOf(
   }
 
   return recognition;
-}
-
-function svgDataUrl(svg: string): string {
-  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
-}
-
-function svgFile(id: string, svg: string, now: number): SceneFile {
-  return {
-    id,
-    mimeType: "image/svg+xml",
-    dataURL: svgDataUrl(svg),
-    created: now,
-    version: 1,
-  };
 }
 
 export function buildEquation(args: {

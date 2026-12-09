@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  PLOT_SIZE,
   STICKY_FILL,
+  graphSpecFromCustomData,
   isSticky,
   readAgentProvenance,
   type SceneElement,
@@ -1075,6 +1077,147 @@ describe("a closed stroke", () => {
 
     const sketch = parsed({ actions: [{ op: "freedraw", points: arc }] });
     expect(sketch.actions[0]!.op).toBe("freedraw");
+  });
+});
+
+describe("plot", () => {
+  function plotted(value: unknown) {
+    return resolveSketch(parsed(value), { ...OPTIONS, viewport: VIEWPORT });
+  }
+
+  test("draws a graph as an image, with the bytes that fill it", () => {
+    const resolved = plotted({
+      actions: [{ op: "plot", expression: "A*sin(x)+B", variables: ["A", "B"] }],
+    });
+
+    const [plot] = byType(
+      resolved.stops.flatMap((stop) => stop.elements),
+      "image",
+    );
+    expect(plot).toBeDefined();
+
+    // An image element is an empty box until the room holds its file.
+    const file = resolved.files.find((entry) => entry.id === plot!.fileId);
+    expect(file).toBeDefined();
+    expect(file!.mimeType).toBe("image/svg+xml");
+    expect(file!.dataURL.startsWith("data:image/svg+xml;base64,")).toBe(true);
+
+    // The spec is written beside the provenance, not over it: an untagged plot
+    // would survive the undo of the turn that drew it.
+    expect(readAgentProvenance(plot!)).toEqual({
+      requestId: "req-1",
+      workerId: "sketch",
+      by: "user-alice",
+    });
+  });
+
+  test("carries the spec the editor opens, so the curve can be moved", () => {
+    // The graph editor finds a curve by this shape rather than by how it was
+    // made, so a plot the agent drew has to answer as a recognised one does.
+    const resolved = plotted({
+      actions: [
+        {
+          op: "plot",
+          expression: "A*sin(x)+B",
+          variables: ["A", "B"],
+          title: "A sin x + B",
+        },
+      ],
+    });
+
+    const [plot] = byType(
+      resolved.stops.flatMap((stop) => stop.elements),
+      "image",
+    );
+    const spec = graphSpecFromCustomData(plot!.customData);
+
+    expect(spec).not.toBeNull();
+    expect(spec!.expression).toBe("A*sin(x)+B");
+    expect(spec!.variables).toEqual(["A", "B"]);
+    expect(spec!.values).toEqual({ A: 1, B: 1 });
+  });
+
+  test("keeps the picture's proportions, so no slope is stretched", () => {
+    const resolved = plotted({ actions: [{ op: "plot", expression: "x" }] });
+    const [plot] = byType(
+      resolved.stops.flatMap((stop) => stop.elements),
+      "image",
+    );
+
+    expect(Number(plot!.width) / Number(plot!.height)).toBeCloseTo(
+      PLOT_SIZE.width / PLOT_SIZE.height,
+      2,
+    );
+  });
+
+  test("fits its frame around the whole picture", () => {
+    // A frame clips its children, so a plot bigger than the reservation is a
+    // graph with its axis cut off.
+    const resolved = plotted({
+      actions: [{ op: "plot", expression: "x", size: "full" }],
+    });
+    const [plot] = byType(
+      resolved.stops.flatMap((stop) => stop.elements),
+      "image",
+    );
+    const { bounds } = resolved;
+
+    expect(Number(plot!.x)).toBeGreaterThanOrEqual(bounds.x);
+    expect(Number(plot!.y)).toBeGreaterThanOrEqual(bounds.y);
+    expect(Number(plot!.x) + Number(plot!.width)).toBeLessThanOrEqual(
+      bounds.x + bounds.width,
+    );
+    expect(Number(plot!.y) + Number(plot!.height)).toBeLessThanOrEqual(
+      bounds.y + bounds.height,
+    );
+  });
+
+  test("gives a slider only to a name the curve uses", () => {
+    const sketch = parsed({
+      actions: [{ op: "plot", expression: "A*x^2", variables: ["A", "B"] }],
+    });
+
+    expect(sketch.actions[0]).toMatchObject({ variables: ["A"] });
+  });
+
+  test("refuses a token this build does not evaluate, naming it", () => {
+    const result = parseSketch({
+      actions: [{ op: "plot", expression: 'import("x")' }],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("import");
+  });
+
+  test("refuses an expression with no x in it", () => {
+    const result = parseSketch({ actions: [{ op: "plot", expression: "2 + 3" }] });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("names no x");
+  });
+
+  test("refuses a curve with no values anywhere", () => {
+    // Nothing can be drawn, so the model is told rather than given an empty box.
+    const result = parseSketch({
+      actions: [{ op: "plot", expression: "sqrt(-x^2 - 1)" }],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("no curve");
+  });
+
+  test("refuses a slider on x itself", () => {
+    // x is the variable being plotted, so a slider for it is a misreading.
+    const result = parseSketch({
+      actions: [{ op: "plot", expression: "x + a", variables: ["x", "a"] }],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("actions[0].variables");
   });
 });
 

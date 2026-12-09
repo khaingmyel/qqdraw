@@ -21,7 +21,13 @@ import {
 import { loadScene } from "../src/boards/service.ts";
 import { sql } from "../src/db/index.ts";
 import { env } from "../src/env.ts";
-import type { AgentTurn, SceneElement, SceneFile } from "@qqdraw/shared";
+import {
+  graphSpecFromCustomData,
+  type AgentTurn,
+  type GraphSpec,
+  type SceneElement,
+  type SceneFile,
+} from "@qqdraw/shared";
 
 /** Pulls one `--flag value` pair out of the arguments. */
 function takeFlag(argv: string[], flag: string): { value?: string; rest: string[] } {
@@ -147,7 +153,16 @@ for (const batch of batches) {
   );
   const arrows = batch.elements.filter((element) => element.type === "arrow");
   const texts = batch.elements.filter((element) => element.type === "text");
-  const images = batch.elements.filter((element) => element.type === "image");
+  // A graph is an image, but not any image: it carries the spec the editor opens.
+  // Counting the two as one thing hid exactly the difference worth probing — a
+  // picture of a graph and a graph that can be moved both read as "1 image".
+  const plots = batch.elements
+    .map((element) => graphSpecFromCustomData(element.customData))
+    .filter((spec): spec is GraphSpec => spec !== null);
+  const images = batch.elements.filter(
+    (element) =>
+      element.type === "image" && graphSpecFromCustomData(element.customData) === null,
+  );
   // Rules and freehand strokes are neither shapes nor text, and a probe that did
   // not count them reported a stop as "0 shapes" when it had drawn a line.
   const strokes = batch.elements.filter(
@@ -166,7 +181,7 @@ for (const batch of batches) {
   const name =
     frames.length > 0
       ? `frame "${frames[0]!.name}"`
-      : `${shapes.length} shapes, ${arrows.length} arrows, ${texts.length} text${images.length > 0 ? `, ${images.length} image${images.length === 1 ? "" : "s"}` : ""}${strokes.length > 0 ? `, ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}` : ""}${detail}`;
+      : `${shapes.length} shapes, ${arrows.length} arrows, ${texts.length} text${images.length > 0 ? `, ${images.length} image${images.length === 1 ? "" : "s"}` : ""}${plots.length > 0 ? `, ${plots.length} graph${plots.length === 1 ? "" : "s"} (${plots[0]!.expression}${plots[0]!.variables.length > 0 ? ` · ${plots[0]!.variables.join(", ")}` : ""})` : ""}${strokes.length > 0 ? `, ${strokes.length} stroke${strokes.length === 1 ? "" : "s"}` : ""}${detail}`;
 
   console.log(`${batch.from.padEnd(24)} ${name}`);
 }

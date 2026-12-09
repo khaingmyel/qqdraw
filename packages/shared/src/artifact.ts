@@ -318,6 +318,17 @@ function parseExpression(value: unknown): ParseResult<string | null> {
 // with a function name or an operator in the expression language.
 const VARIABLE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,23}$/;
 
+/**
+ * Whether a name is one the expression language may carry as a parameter.
+ *
+ * Exported because a parameter can arrive from two places — a recognised
+ * equation and a plot the agent was asked for — and the two must accept exactly
+ * the same names, or one of them draws a curve the other would refuse.
+ */
+export function isVariableName(value: string): boolean {
+  return VARIABLE_NAME.test(value);
+}
+
 function parseVariables(value: unknown): ParseResult<string[]> {
   if (value === undefined || value === null) {
     return { ok: true, value: [] };
@@ -334,7 +345,7 @@ function parseVariables(value: unknown): ParseResult<string[]> {
 
   const variables: string[] = [];
   for (const raw of value) {
-    if (typeof raw !== "string" || !VARIABLE_NAME.test(raw)) {
+    if (typeof raw !== "string" || !isVariableName(raw)) {
       return {
         ok: false,
         error: "each variable must be a name like a or x1",
