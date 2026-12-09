@@ -1,5 +1,10 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { SceneElement, SceneFile } from "@qqdraw/shared";
+import {
+  isLinearElement,
+  normaliseLinearPoints,
+  type SceneElement,
+  type SceneFile,
+} from "@qqdraw/shared";
 import { ARTIFACT_PADDING, type LaidOutPlan, type RoutePoint } from "./layout.ts";
 import {
   NOTE_FONT_SIZE,
@@ -269,6 +274,79 @@ export function element(base: ElementBase): SceneElement {
     locked: false,
     customData: base.customData,
   };
+}
+
+export type ElementExtent = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * The rectangle an element actually paints.
+ *
+ * A linear element's extent is its points, not `x` to `x + width`: its origin is
+ * the first point, so a stroke that runs up or left sits outside that rectangle.
+ * Frames are sized from these extents and the canvas clips a frame's children,
+ * so getting this wrong cuts a shape off rather than merely mis-sizing a box.
+ */
+export function elementExtent(item: SceneElement): ElementExtent | null {
+  const x = Number(item.x);
+  const y = Number(item.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+  const points = isLinearElement(item)
+    ? normaliseLinearPoints(item.points)
+    : null;
+  if (points !== null) {
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+
+    for (const [px, py] of points) {
+      minX = Math.min(minX, x + px);
+      maxX = Math.max(maxX, x + px);
+      minY = Math.min(minY, y + py);
+      maxY = Math.max(maxY, y + py);
+    }
+
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
+  const width = Number(item.width);
+  const height = Number(item.height);
+
+  return {
+    x,
+    y,
+    width: Number.isFinite(width) ? Math.abs(width) : 0,
+    height: Number.isFinite(height) ? Math.abs(height) : 0,
+  };
+}
+
+/** The union of what a set of elements paints, or `null` when none of them say. */
+export function elementsExtent(
+  elements: readonly SceneElement[],
+): ElementExtent | null {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const item of elements) {
+    const extent = elementExtent(item);
+    if (extent === null) continue;
+
+    minX = Math.min(minX, extent.x);
+    minY = Math.min(minY, extent.y);
+    maxX = Math.max(maxX, extent.x + extent.width);
+    maxY = Math.max(maxY, extent.y + extent.height);
+  }
+
+  if (!Number.isFinite(minX)) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 function roundedOrNull(style: NodeStyle): { type: number } | null {

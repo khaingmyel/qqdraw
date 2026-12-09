@@ -833,6 +833,42 @@ describe("line", () => {
     }
   });
 
+  test("sizes the reservation around points that run above their origin", () => {
+    // The frame clips its children, so a polygon whose first vertex is not its
+    // topmost one was previously cut off at the top.
+    const sketch = parsed({
+      actions: [
+        {
+          op: "line",
+          at: { anchor: "center" },
+          points: [
+            { x: 0, y: 0 },
+            { x: 0.3, y: -0.4 },
+            { x: 0.6, y: 0 },
+            { x: 0, y: 0 },
+          ],
+        },
+      ],
+    });
+
+    const resolved = resolveSketch(sketch, { ...OPTIONS, viewport: VIEWPORT });
+    const [line] = byType(
+      resolved.stops.flatMap((stop) => stop.elements),
+      "line",
+    );
+    expect(line).toBeDefined();
+
+    for (const [px, py] of line!.points as number[][]) {
+      const x = Number(line!.x) + px!;
+      const y = Number(line!.y) + py!;
+
+      expect(x).toBeGreaterThanOrEqual(resolved.bounds.x);
+      expect(x).toBeLessThanOrEqual(resolved.bounds.x + resolved.bounds.width);
+      expect(y).toBeGreaterThanOrEqual(resolved.bounds.y);
+      expect(y).toBeLessThanOrEqual(resolved.bounds.y + resolved.bounds.height);
+    }
+  });
+
   test("refuses a line with neither a length nor points", () => {
     // This is the empty-answer failure the grid schema had: an action that
     // satisfies the shape of the request and draws nothing.

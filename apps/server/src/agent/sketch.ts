@@ -8,7 +8,7 @@ import {
   rebaseLinearPoints,
   type SceneElement,
 } from "@qqdraw/shared";
-import { frameIdFor, frameIndexFor } from "./build.ts";
+import { elementsExtent, frameIdFor, frameIndexFor } from "./build.ts";
 import type { Point } from "./run.ts";
 
 /**
@@ -1691,30 +1691,22 @@ export function resolveSketch(
     };
   }
 
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (const drawn of flat) {
-    const x = Number(drawn.x);
-    const y = Number(drawn.y);
-    const width = Number(drawn.width);
-    const height = Number(drawn.height);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x + (Number.isFinite(width) ? Math.abs(width) : 0));
-    maxY = Math.max(maxY, y + (Number.isFinite(height) ? Math.abs(height) : 0));
+  // Sized from what the elements paint: a frame clips its children, so a stroke
+  // that runs left of its own origin has to be measured by its points.
+  const extent = elementsExtent(flat);
+  if (extent === null) {
+    return {
+      bounds: { x: viewport.x, y: viewport.y, width: 0, height: 0 },
+      stops: built,
+    };
   }
 
   return {
     bounds: {
-      x: minX - BOUNDS_PAD,
-      y: minY - BOUNDS_PAD,
-      width: maxX - minX + BOUNDS_PAD * 2,
-      height: maxY - minY + BOUNDS_PAD * 2,
+      x: extent.x - BOUNDS_PAD,
+      y: extent.y - BOUNDS_PAD,
+      width: extent.width + BOUNDS_PAD * 2,
+      height: extent.height + BOUNDS_PAD * 2,
     },
     stops: built,
   };

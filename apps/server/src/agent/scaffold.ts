@@ -6,11 +6,9 @@ import {
   MAX_SCAFFOLD_SECTIONS,
   MAX_SCAFFOLD_TITLE,
   SCAFFOLDS,
-  isLinearElement,
   isScaffoldTemplate,
   noteElements,
   noteTextHeight,
-  normaliseLinearPoints,
   rebaseLinearPoints,
   scaffoldOption,
   type Quadrant,
@@ -20,7 +18,7 @@ import {
   type ScaffoldSection,
   type SceneElement,
 } from "@qqdraw/shared";
-import { frameIdFor, frameIndexFor } from "./build.ts";
+import { elementsExtent, frameIdFor, frameIndexFor } from "./build.ts";
 
 /**
  * Turning a scaffold plan into elements, and the stops a cursor draws them with.
@@ -549,49 +547,16 @@ function centreOf(rect: Rect): Point {
 
 /** The extent of a set of elements, which is the frame the scaffold needs. */
 function boundsOf(elements: readonly SceneElement[]): Rect {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (const item of elements) {
-    const x = Number(item.x);
-    const y = Number(item.y);
-    const width = Number(item.width);
-    const height = Number(item.height);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-
-    // A line's extent is its points, not `x` to `x + width`: the origin is the
-    // first point, so a stroke that runs up or left sits outside that rectangle.
-    const points = isLinearElement(item)
-      ? normaliseLinearPoints(item.points)
-      : null;
-    if (points !== null) {
-      for (const [px, py] of points) {
-        minX = Math.min(minX, x + px);
-        maxX = Math.max(maxX, x + px);
-        minY = Math.min(minY, y + py);
-        maxY = Math.max(maxY, y + py);
-      }
-      continue;
-    }
-
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x + (Number.isFinite(width) ? Math.abs(width) : 0));
-    maxY = Math.max(maxY, y + (Number.isFinite(height) ? Math.abs(height) : 0));
-  }
-
-  // A scaffold always emits at least one rectangle, so these are finite.
-  if (!Number.isFinite(minX)) {
-    return { x: 0, y: 0, width: 1, height: 1 };
-  }
+  const extent = elementsExtent(elements);
+  // A scaffold always emits at least one rectangle, so this is finite in
+  // practice; a unit box keeps the frame valid if it ever is not.
+  if (extent === null) return { x: 0, y: 0, width: 1, height: 1 };
 
   return {
-    x: minX - FRAME_PAD,
-    y: minY - FRAME_PAD,
-    width: maxX - minX + FRAME_PAD * 2,
-    height: maxY - minY + FRAME_PAD * 2,
+    x: extent.x - FRAME_PAD,
+    y: extent.y - FRAME_PAD,
+    width: extent.width + FRAME_PAD * 2,
+    height: extent.height + FRAME_PAD * 2,
   };
 }
 
