@@ -1279,3 +1279,22 @@ It adds the missing declaration and stores the corrected bytes as a new blob, so
 the old bytes become orphans for `repair:files` to collect. Element ids, file ids
 and versions are untouched, because the picture is the same picture. Restart the
 server afterwards: a room that is already open keeps the files it loaded.
+
+`repair:linear` repairs lines the canvas refuses to edit. A linear element is
+stored as an absolute origin plus offsets from it, and Excalidraw's linear editor
+insists the first offset is `[0, 0]` — a connector stored against its bounding box
+logs "Linear element is not normalized" whenever it is selected, and shifts the
+first time somebody drags it. Connectors and strokes written before the builders
+rebased on the first point are stored that way:
+
+```sh
+bun run --cwd apps/server repair:linear
+bun run --cwd apps/server repair:linear --apply
+bun run --cwd apps/server repair:linear --apply --board <uuid>
+```
+
+It moves the origin to the first point and every offset with it, so the stroke is
+the same stroke in the same place; points stored as `{x, y}` objects are rewritten
+as pairs in the same pass, because those throw in the renderer rather than merely
+looking odd. Tombstones are left alone, a second run is a no-op, and the usual
+warning applies: restart the API first, or a live room flushes over the repair.
