@@ -14,6 +14,7 @@
     "agent:draw": "bun scripts/agent-draw.ts",
     "vision:probe": "bun scripts/vision-probe.ts",
     "repair:indices": "bun scripts/repair-indices.ts",
+    "repair:linear": "bun scripts/repair-linear.ts",
     "repair:tombstones": "bun scripts/prune-tombstones.ts",
     "repair:files": "bun scripts/repair-files.ts",
     "repair:svg": "bun scripts/repair-svg.ts",

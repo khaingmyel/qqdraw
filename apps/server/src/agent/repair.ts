@@ -1,4 +1,10 @@
-import { readAgentProvenance, type SceneElement } from "@qqdraw/shared";
+import {
+  isLinearElement,
+  normaliseLinearPoints,
+  readAgentProvenance,
+  rebaseLinearPoints,
+  type SceneElement,
+} from "@qqdraw/shared";
 
 /**
  * Repairs the element order of agent work drawn before indices were explicit.
@@ -30,6 +36,22 @@ export type IndexAudit = {
   brokenBindings: number;
   /** Adjacent elements whose keys are not strictly ascending. */
   outOfOrder: number;
+};
+
+/**
+ * What is wrong with a scene's linear elements.
+ *
+ * A line is stored as an absolute origin plus offsets from it, and the canvas's
+ * linear editor asserts that the first offset is `[0, 0]`: anything else logs
+ * "Linear element is not normalized" when it is selected and shifts the element
+ * the first time somebody edits it. Connectors written before the builders
+ * rebased on the first point were stored against their bounding box instead.
+ */
+export type LinearAudit = {
+  /** Linear elements whose first point is not the element's origin. */
+  displaced: number;
+  /** Linear elements whose points cannot be read as pairs at all. */
+  unreadable: number;
 };
 
 function hash(value: string): number {
@@ -174,6 +196,96 @@ export function repairAgentIndices(
       };
       changed++;
     }
+  }
+
+  return { elements: next, changed };
+}
+
+/** Whether every stored point is already an `[x, y]` pair. */
+function isPairShape(points: unknown): boolean {
+  return Array.isArray(points) && points.every((entry) => Array.isArray(entry));
+}
+
+/**
+ * Counts linear elements the canvas would refuse to edit, without changing
+ * anything. The dry run prints these numbers and a test asserts them.
+ */
+export function auditLinearGeometry(
+  elements: readonly SceneElement[],
+): LinearAudit {
+  let displaced = 0;
+  let unreadable = 0;
+
+  for (const element of elements) {
+    // Tombstones are never drawn or selected, and rewriting them would move
+    // versions for no visible reason.
+    if (element.isDeleted === true) continue;
+    if (!isLinearElement(element)) continue;
+
+    const points = normaliseLinearPoints(element.points);
+    if (points === null) {
+      unreadable++;
+      continue;
+    }
+
+    const [firstX, firstY] = points[0]!;
+    if (firstX !== 0 || firstY !== 0) displaced++;
+  }
+
+  return { displaced, unreadable };
+}
+
+/**
+ * Rewrites stored linear elements so the first point is the origin.
+ *
+ * The absolute geometry is preserved — the origin moves and every offset moves
+ * with it — so this is the same line drawn in the same place; only the numbers
+ * the editor insists on are different. An element that is already right is
+ * returned untouched, which is what makes a second run a no-op.
+ */
+export function repairLinearGeometry(
+  elements: readonly SceneElement[],
+  now: number = Date.now(),
+): RepairResult {
+  const next: SceneElement[] = [];
+  let changed = 0;
+
+  for (const element of elements) {
+    if (element.isDeleted === true || !isLinearElement(element)) {
+      next.push(element);
+      continue;
+    }
+
+    const points = normaliseLinearPoints(element.points);
+    const x = Number(element.x);
+    const y = Number(element.y);
+    // Nothing safe to rewrite: a one-point line is not a line, and an element
+    // without a finite origin cannot be moved to a new one.
+    if (points === null || !Number.isFinite(x) || !Number.isFinite(y)) {
+      next.push(element);
+      continue;
+    }
+
+    const rebased = rebaseLinearPoints(x, y, points);
+    // Pair shape is part of the repair: `{x, y}` points throw "object is not
+    // iterable" in the renderer even when their numbers are already relative.
+    if (rebased.x === x && rebased.y === y && isPairShape(element.points)) {
+      next.push(element);
+      continue;
+    }
+
+    next.push({
+      ...element,
+      x: rebased.x,
+      y: rebased.y,
+      points: rebased.points,
+      version: (typeof element.version === "number" ? element.version : 0) + 1,
+      // A fresh nonce, or a client treats the rewrite as a stale echo of the
+      // version it already holds and keeps its own copy.
+      versionNonce: hash(`${element.id}:linear:${now}`),
+      updated: now,
+    });
+    changed++;
   }
 
   return { elements: next, changed };

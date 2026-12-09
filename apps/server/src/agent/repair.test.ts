@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { SceneElement } from "@qqdraw/shared";
 import {
+  auditLinearGeometry,
   auditSceneIndices,
   repairAgentIndices,
+  repairLinearGeometry,
   type RepairResult,
 } from "./repair";
 
@@ -187,6 +189,116 @@ describe("repairAgentIndices", () => {
   test("is idempotent, so a second run is a no-op", () => {
     const once = repairAgentIndices(brokenBoard(), 1_700_000_000_000);
     const twice = repairAgentIndices(once.elements, 1_700_000_001_000);
+
+    expect(twice.changed).toBe(0);
+    expect(twice.elements).toEqual(once.elements);
+  });
+});
+
+const NOW = 1_700_000_000_000;
+
+/** A line stored the way the old builders wrote one: against its box. */
+function boxedLine(
+  id: string,
+  origin: { x: number; y: number },
+  points: unknown,
+  extra: Record<string, unknown> = {},
+): SceneElement {
+  return {
+    id,
+    type: "line",
+    x: origin.x,
+    y: origin.y,
+    width: 360,
+    height: 60,
+    version: 3,
+    versionNonce: 7,
+    isDeleted: false,
+    points,
+    ...extra,
+  };
+}
+
+/** Each point in scene coordinates, which no repair may change. */
+function absolute(element: SceneElement): number[][] {
+  return (element.points as number[][]).map(([x, y]) => [
+    Number(element.x) + x,
+    Number(element.y) + y,
+  ]);
+}
+
+describe("linear geometry", () => {
+  // A V whose first point is the bottom-left corner of its own box: the shape a
+  // line takes when it is stored against the bounding box instead of the origin.
+  const boxed = boxedLine("l-boxed", { x: 100, y: 100 }, [
+    [0, 60],
+    [180, 0],
+    [360, 60],
+  ]);
+
+  test("audit counts the lines the canvas would refuse to edit", () => {
+    expect(auditLinearGeometry([boxed])).toEqual({
+      displaced: 1,
+      unreadable: 0,
+    });
+
+    const normalised = boxedLine("l-ok", { x: 100, y: 160 }, [
+      [0, 0],
+      [180, -60],
+      [360, 0],
+    ]);
+    expect(auditLinearGeometry([normalised])).toEqual({
+      displaced: 0,
+      unreadable: 0,
+    });
+  });
+
+  test("repair moves the origin without moving the stroke", () => {
+    const repaired = repairLinearGeometry([boxed], NOW);
+    const line = repaired.elements[0]!;
+
+    expect(repaired.changed).toBe(1);
+    expect(line.x).toBe(100);
+    expect(line.y).toBe(160);
+    expect(line.points).toEqual([[0, 0], [180, -60], [360, 0]]);
+    expect(absolute(line)).toEqual(absolute(boxed));
+    expect(line.version).toBe(4);
+    expect(line.versionNonce).not.toBe(boxed.versionNonce);
+  });
+
+  test("rewrites points stored as objects, which the renderer cannot read", () => {
+    const objects = boxedLine("l-objects", { x: 10, y: 10 }, [
+      { x: 0, y: 0 },
+      { x: 2, y: 3 },
+    ]);
+
+    // The numbers are already relative, so only the shape is wrong.
+    expect(auditLinearGeometry([objects])).toEqual({
+      displaced: 0,
+      unreadable: 0,
+    });
+
+    const repaired = repairLinearGeometry([objects], NOW);
+    expect(repaired.changed).toBe(1);
+    expect(repaired.elements[0]!.points).toEqual([[0, 0], [2, 3]]);
+  });
+
+  test("leaves tombstones, boxes and unreadable points alone", () => {
+    const tombstone = boxedLine("l-deleted", { x: 0, y: 0 }, [[0, 5]], {
+      isDeleted: true,
+    });
+    const rectangle = element("r-a", "a1");
+    const single = boxedLine("l-single", { x: 0, y: 0 }, [[0, 0]]);
+
+    expect(auditLinearGeometry([single]).unreadable).toBe(1);
+    expect(repairLinearGeometry([tombstone, rectangle, single], NOW).changed).toBe(
+      0,
+    );
+  });
+
+  test("is idempotent, so a second run is a no-op", () => {
+    const once = repairLinearGeometry([boxed], NOW);
+    const twice = repairLinearGeometry(once.elements, NOW + 1_000);
 
     expect(twice.changed).toBe(0);
     expect(twice.elements).toEqual(once.elements);
