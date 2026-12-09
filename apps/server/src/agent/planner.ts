@@ -112,7 +112,8 @@ Answer with sketch.actions, in the order you would draw them:
 - { "op": "shape", "shape": one of ${SKETCH_SHAPES.join(" | ")}, "id": "h1", "at": {...}, "size": ... }
 - { "op": "text", "text": "...", "at": {...}, "size": ... } — a word, or a heading with "size": "large". Add "w" (a fraction of the view) when it is a block of prose, and "align": "left" so it reads as a paragraph.
 - { "op": "line", "length": 0.6, "angle": 90, "dashed": true } — a rule, an axis, a separator, a leader. Centred on "at"; "length" is a fraction of the view's width and "angle" is degrees from level (90 points down). Give "points" instead — [{ "x": -0.3, "y": 0 }, { "x": 0.2, "y": 0.35 }] — for a polyline, as offsets from "at".
-- { "op": "freedraw", "points": [...] } — a hand-drawn stroke: a scribble, a circle drawn round something, a freehand curve, an arrow you draw yourself. The points are offsets from "at" between -1 and 1, in the order a hand moves. "size" sets how heavy the stroke is.
+- A shape with straight sides is that same line with points: a triangle, a pentagon, a hexagon, an octagon, a star, a chevron, an arrowhead. One point per corner, and the first point repeated at the end to close it. A hexagon is {"op":"line","points":[{"x":0,"y":-0.35},{"x":0.3,"y":-0.17},{"x":0.3,"y":0.17},{"x":0,"y":0.35},{"x":-0.3,"y":0.17},{"x":-0.3,"y":-0.17},{"x":0,"y":-0.35}]}.
+- { "op": "freedraw", "points": [...] } — a hand-drawn stroke: a scribble, a circle drawn round something, a freehand curve, an arrow you draw yourself. The points are offsets from "at" between -1 and 1, in the order a hand moves. "size" sets how heavy the stroke is. Every stroke is smoothed into curves, so a polygon is never a freedraw: its straight sides would come out as a blob.
 - { "op": "grid", "id": "t1", "columns": 18, "rows": 7, "cells": [{ "c": 1, "r": 1, "label": "H" }, ...] } — a table.
 - { "op": "connect", "from": "h1", "to": "b1", "label": "..." } — an arrow between two shapes you named.
 
@@ -126,7 +127,7 @@ A "note" is a sticky note: a pale square with the words written in the middle, w
 
 Draw the thing, not a diagram of it. Asked for a circle, answer with one ellipse — not three boxes and two arrows. Compose when the picture needs it: a cat is a circle for the head, two diamonds for the ears, an ellipse for the body, two small ellipses for eyes. Parts you place must not overlap unless the picture means them to. Add nothing nobody asked for — no frame, no legend, no heading. A sketch is capped at ${MAX_SKETCH_ACTIONS} actions; a good drawing rarely needs more than a dozen.
 
-A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses.
+A stroke is a line or a freedraw, never a thin rectangle. Underline, rule, axis, arrow shaft, sparkle, wave, circle round a word: those are strokes. A "scribble here" or "circle this" is one freedraw, not a loop of ellipses. A closed shape with straight sides — triangle, hexagon, star — is a line with points, never a freedraw.
 
 ## mode "scaffold" — a place to think
 Use it when the request is for something to fill in rather than a picture of a result: a retrospective, a board of ideas, a 2x2 to sort things into, a mind map, a roadmap, a set of things grouped by theme, a problem chased to its root cause, options compared. Also use it when the request names a template and gives no content: "draw an empty retro".

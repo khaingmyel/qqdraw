@@ -1022,6 +1022,62 @@ describe("freedraw", () => {
   });
 });
 
+describe("a closed stroke", () => {
+  // A hexagon: one point per corner, the first repeated to close it, which is
+  // how a model writes a polygon when it reaches for freedraw.
+  const HEXAGON = [
+    { x: 0, y: -0.35 },
+    { x: 0.3, y: -0.17 },
+    { x: 0.3, y: 0.17 },
+    { x: 0, y: 0.35 },
+    { x: -0.3, y: 0.17 },
+    { x: -0.3, y: -0.17 },
+    { x: 0, y: -0.35 },
+  ];
+
+  test("is drawn as a line, because a stroke would round its corners", () => {
+    // Regression: asked for a polygon, the model answered with a freedraw, and
+    // perfect-freehand smoothed every corner into a blob with a seam where the
+    // loop closed — the shape asked for, drawn wrong.
+    const sketch = parsed({ actions: [{ op: "freedraw", points: HEXAGON }] });
+    expect(sketch.actions[0]!.op).toBe("line");
+
+    const elements = resolveSketch(sketch, {
+      ...OPTIONS,
+      viewport: VIEWPORT,
+    }).stops.flatMap((stop) => stop.elements);
+
+    expect(byType(elements, "freedraw")).toHaveLength(0);
+
+    const [polygon] = byType(elements, "line");
+    expect(polygon).toBeDefined();
+    // Every corner survives; a smoothed one is what is being avoided.
+    expect(polygon!.points).toHaveLength(HEXAGON.length);
+    expect((polygon!.points as number[][])[0]).toEqual([0, 0]);
+    expect(Number(polygon!.width)).toBeCloseTo(0.6 * VIEWPORT.width, 0);
+    expect(Number(polygon!.height)).toBeCloseTo(0.7 * VIEWPORT.height, 0);
+  });
+
+  test("stays a stroke when it wanders too many points to be a shape", () => {
+    // A circle drawn round a word is a gesture: many points, and none of them a
+    // corner anyone meant.
+    const ring = Array.from({ length: 16 }, (_, index) => {
+      const turn = (index / 15) * Math.PI * 2;
+      return { x: Math.cos(turn) * 0.3, y: Math.sin(turn) * 0.3 };
+    });
+
+    const sketch = parsed({ actions: [{ op: "freedraw", points: ring }] });
+    expect(sketch.actions[0]!.op).toBe("freedraw");
+  });
+
+  test("stays a stroke when it does not close", () => {
+    const arc = HEXAGON.slice(0, 4);
+
+    const sketch = parsed({ actions: [{ op: "freedraw", points: arc }] });
+    expect(sketch.actions[0]!.op).toBe("freedraw");
+  });
+});
+
 describe("text as a heading or a paragraph", () => {
   test("hugs its words when no width is given", () => {
     const sketch = parsed({

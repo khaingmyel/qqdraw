@@ -61,6 +61,14 @@ const MAX_SKETCH_LABEL = 64;
 const MAX_SKETCH_ID = 32;
 /** A freehand stroke is a gesture, not a path trace; this bounds the model's answer. */
 export const MAX_SKETCH_POINTS = 64;
+/**
+ * A closed stroke with at most this many points is a shape, not a hand movement.
+ * A loop drawn round something wanders through many points; a polygon is one
+ * point per corner, each a deliberate turn.
+ */
+const MAX_POLYGON_POINTS = 12;
+/** Three corners and the first repeated is four points; fewer is not a shape. */
+const MIN_POLYGON_POINTS = 4;
 /** A grid is one action but many elements, so cells get their own ceiling. */
 export const MAX_GRID_CELLS = 260;
 export const MAX_GRID_COLUMNS = 40;
@@ -649,7 +657,7 @@ export function parseSketch(value: unknown): SketchParse {
     ok: true,
     sketch: {
       ...(text(value.title, 80) ? { title: text(value.title, 80)! } : {}),
-      actions: mergeSplitGrids(actions),
+      actions: straightenPolygons(mergeSplitGrids(actions)),
     },
   };
 }
@@ -699,6 +707,49 @@ function mergeSplitGrids(actions: readonly SketchAction[]): SketchAction[] {
   }
 
   return merged;
+}
+
+/**
+ * Reads a short closed stroke as the polygon it plainly is.
+ *
+ * A stroke is drawn through perfect-freehand, which smooths every corner and
+ * tapers both ends: asked for a hexagon, a model that answers with freedraw gets
+ * a rounded blob with a seam where the loop closes, which is not the shape
+ * anyone asked for. Straight sides are what a line draws. Left alone are the
+ * strokes that are genuinely strokes — open ones, and closed ones too ragged to
+ * be a shape — so "circle this" still looks like a hand went round it.
+ */
+function straightenPolygons(actions: readonly SketchAction[]): SketchAction[] {
+  return actions.map((action) => {
+    if (action.op !== "freedraw") return action;
+    if (action.points.length < MIN_POLYGON_POINTS) return action;
+    if (action.points.length > MAX_POLYGON_POINTS) return action;
+    if (!isClosedLoop(action.points)) return action;
+
+    return {
+      op: "line",
+      id: action.id,
+      points: action.points,
+      ...(action.at ? { at: action.at } : {}),
+      ...(action.style ? { style: action.style } : {}),
+    };
+  });
+}
+
+/** Whether the stroke ends where it began, to within a stray pixel of the box. */
+function isClosedLoop(points: readonly { x: number; y: number }[]): boolean {
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return false;
+
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+
+  // A hand does not land exactly on its first point, and a model rounding to two
+  // places should not be the difference between a shape and a scribble.
+  return Math.hypot(first.x - last.x, first.y - last.y) <= Math.max(width, height) * 0.02;
 }
 
 /** What the asker can see, in scene coordinates. */
