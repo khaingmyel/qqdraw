@@ -154,3 +154,26 @@ export function normaliseLinearPoints(points: unknown): PointPair[] | null {
   }
   return pairs;
 }
+
+/**
+ * A linear element's origin and points, with the first point as the origin.
+ *
+ * The canvas stores a line as an absolute `x`/`y` plus offsets from it, and its
+ * editor asserts that the first offset is `[0, 0]`. A line stored against its
+ * bounding box instead is still drawn, but logs "Linear element is not
+ * normalized" whenever it is selected and shifts the first time somebody edits
+ * it — so `x`/`y` are the first point itself.
+ */
+export function rebaseLinearPoints(
+  x: number,
+  y: number,
+  points: readonly PointPair[],
+): { x: number; y: number; points: PointPair[] } {
+  const [firstX, firstY] = points[0] ?? [0, 0];
+
+  return {
+    x: x + firstX,
+    y: y + firstY,
+    points: points.map(([px, py]): PointPair => [px - firstX, py - firstY]),
+  };
+}

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { SceneElement } from "@qqdraw/shared";
+import {
+  isLinearElement,
+  normaliseLinearPoints,
+  type SceneElement,
+} from "@qqdraw/shared";
 import { frameIndexFor } from "./build";
 import {
   MAX_SCAFFOLD_ITEMS,
@@ -44,11 +48,28 @@ function boxes(list: readonly SceneElement[]): SceneElement[] {
 }
 
 function rectOf(item: SceneElement) {
+  const x = Number(item.x);
+  const y = Number(item.y);
+
+  // A line's drawn extent is its points, not `x` to `x + width`: its origin is
+  // the first point, so a stroke that runs up or left sits outside that box.
+  const points = isLinearElement(item)
+    ? normaliseLinearPoints(item.points)
+    : null;
+  if (points === null) {
+    return { x, y, width: Number(item.width), height: Number(item.height) };
+  }
+
+  const xs = points.map(([px]) => x + px);
+  const ys = points.map(([, py]) => y + py);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+
   return {
-    x: Number(item.x),
-    y: Number(item.y),
-    width: Number(item.width),
-    height: Number(item.height),
+    x: minX,
+    y: minY,
+    width: Math.max(...xs) - minX,
+    height: Math.max(...ys) - minY,
   };
 }
 
@@ -930,6 +951,19 @@ describe("connector geometry", () => {
       for (const item of elements(resolve(plan(entry.id)))) {
         if (item.type !== "line" && item.type !== "arrow") continue;
         expect((item.points as unknown[]).length).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
+  test("starts every connector's points at the origin it sits at", () => {
+    // The canvas's linear editor asserts this whenever the element is selected:
+    // a first point anywhere else logs "Linear element is not normalized" and
+    // jumps the line the first time somebody drags it.
+    for (const entry of SCAFFOLDS) {
+      for (const item of elements(resolve(plan(entry.id)))) {
+        if (item.type !== "line" && item.type !== "arrow") continue;
+
+        expect((item.points as number[][])[0]).toEqual([0, 0]);
       }
     }
   });

@@ -5,6 +5,7 @@ import {
   STICKY_INSET,
   STICKY_STROKE,
   noteElements,
+  rebaseLinearPoints,
   type SceneElement,
 } from "@qqdraw/shared";
 import { frameIdFor, frameIndexFor } from "./build.ts";
@@ -1516,13 +1517,15 @@ export function resolveSketch(
 
       const { rect, points } = linearFrame(centre, offsets);
       const frame = fitInside(rect, viewport);
+      // The origin is the line's own first point, not the corner of its box.
+      const linear = rebaseLinearPoints(frame.x, frame.y, points);
 
       const rule: SceneElement = {
         ...element({
           id: `${prefix}-l`,
           type: "line",
-          x: frame.x,
-          y: frame.y,
+          x: linear.x,
+          y: linear.y,
           width: frame.width,
           height: frame.height,
           strokeColor: colour(action.style?.stroke, STROKES, "#1e1e1e"),
@@ -1533,7 +1536,7 @@ export function resolveSketch(
           now,
         }),
         // A rule has no ends to bind and no arrowhead to grow.
-        points,
+        points: linear.points,
         lastCommittedPoint: null,
         startBinding: null,
         endBinding: null,
@@ -1553,13 +1556,16 @@ export function resolveSketch(
       }));
       const { rect, points } = linearFrame(centre, offsets);
       const frame = fitInside(rect, viewport);
+      // Same rule as a rule: the stroke's origin is its first point, because the
+      // canvas selects a freedraw stroke with the linear editor too.
+      const linear = rebaseLinearPoints(frame.x, frame.y, points);
 
       const stroke: SceneElement = {
         ...element({
           id: `${prefix}-f`,
           type: "freedraw",
-          x: frame.x,
-          y: frame.y,
+          x: linear.x,
+          y: linear.y,
           width: frame.width,
           height: frame.height,
           strokeColor: colour(action.style?.stroke, STROKES, "#1e1e1e"),
@@ -1569,11 +1575,11 @@ export function resolveSketch(
           customData,
           now,
         }),
-        points,
+        points: linear.points,
         // One pressure for the whole stroke: a model that could vary it would
         // be guessing at how hard a hand pressed, and a constant width is what
         // a felt-tip actually looks like.
-        pressures: points.map(() => 0.5),
+        pressures: linear.points.map(() => 0.5),
         simulatePressure: false,
         lastCommittedPoint: null,
       };

@@ -742,7 +742,7 @@ describe("line", () => {
     expect(Number(line!.height)).toBe(0);
     expect(centreOf(line!).x).toBeCloseTo(VIEWPORT.x + VIEWPORT.width / 2, 0);
 
-    // Stored as a bbox with points rebased on its corner, so nothing is negative.
+    // Stored with the first point as the origin, so nothing is negative.
     expect(line!.points).toEqual([[0, 0], [450, 0]]);
     expect(line!.startArrowhead).toBeNull();
     expect(line!.endArrowhead).toBeNull();
@@ -766,7 +766,7 @@ describe("line", () => {
     expect(line!.points).toEqual([[0, 0], [0, Number(line!.height)]]);
   });
 
-  test("accepts a polyline whose offsets go up and to the left", () => {
+  test("stores a polyline with its first point as the origin", () => {
     const sketch = parsed({
       actions: [
         {
@@ -791,7 +791,46 @@ describe("line", () => {
     // 0.2 of 900 px right, 0.1 of 600 px up, on both sides of the anchor.
     expect(Number(line!.width)).toBeCloseTo(360, 0);
     expect(Number(line!.height)).toBeCloseTo(60, 0);
-    expect(line!.points).toEqual([[0, 60], [180, 0], [360, 60]]);
+    // The box's corner is not the origin: the canvas's editor requires the
+    // first stored point to be [0, 0] and moves the line on first edit when it
+    // is not.
+    expect(line!.points).toEqual([[0, 0], [180, -60], [360, 0]]);
+  });
+
+  test("starts every line's points at the element's own origin", () => {
+    const actions = [
+      { op: "line", length: 0.5, at: { anchor: "center" } },
+      { op: "line", length: 0.4, angle: 90 },
+      {
+        op: "line",
+        at: { anchor: "center" },
+        points: [
+          { x: -0.2, y: 0.2 },
+          { x: 0.2, y: -0.2 },
+        ],
+      },
+      {
+        op: "line",
+        at: { anchor: "center" },
+        points: [
+          { x: 0.3, y: -0.3 },
+          { x: -0.1, y: 0.1 },
+        ],
+      },
+    ];
+
+    for (const action of actions) {
+      const sketch = parsed({ actions: [action] });
+      const lines = byType(
+        resolveSketch(sketch, { ...OPTIONS, viewport: VIEWPORT }).stops.flatMap(
+          (stop) => stop.elements,
+        ),
+        "line",
+      );
+
+      expect(lines).toHaveLength(1);
+      expect((lines[0]!.points as number[][])[0]).toEqual([0, 0]);
+    }
   });
 
   test("refuses a line with neither a length nor points", () => {
@@ -884,9 +923,37 @@ describe("freedraw", () => {
     expect(stroke!.simulatePressure).toBe(false);
     expect((stroke!.pressures as number[]).length).toBe(3);
     expect(stroke!.points).toHaveLength(3);
-    // Bbox, not an origin behind the stroke.
+    // The box still measures the stroke, so width and height stay positive.
     expect(Number(stroke!.width)).toBeCloseTo(0.2 * VIEWPORT.width, 0);
     expect(Number(stroke!.height)).toBeCloseTo(0.2 * VIEWPORT.height, 0);
+  });
+
+  test("starts the stroke's points at its origin", () => {
+    // A V starts at its bottom-left, so an origin taken from the box would leave
+    // the first point away from [0, 0] — and the canvas selects a freedraw
+    // stroke with the same editor that asserts that.
+    const sketch = parsed({
+      actions: [
+        {
+          op: "freedraw",
+          at: { anchor: "center" },
+          points: [
+            { x: -0.1, y: 0.1 },
+            { x: 0, y: -0.1 },
+            { x: 0.1, y: 0.1 },
+          ],
+        },
+      ],
+    });
+
+    const [stroke] = byType(
+      resolveSketch(sketch, { ...OPTIONS, viewport: VIEWPORT }).stops.flatMap(
+        (stop) => stop.elements,
+      ),
+      "freedraw",
+    );
+
+    expect((stroke!.points as number[][])[0]).toEqual([0, 0]);
   });
 
   test("makes a heavy stroke when the size says so", () => {

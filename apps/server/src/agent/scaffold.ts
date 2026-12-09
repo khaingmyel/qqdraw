@@ -6,9 +6,12 @@ import {
   MAX_SCAFFOLD_SECTIONS,
   MAX_SCAFFOLD_TITLE,
   SCAFFOLDS,
+  isLinearElement,
   isScaffoldTemplate,
   noteElements,
   noteTextHeight,
+  normaliseLinearPoints,
+  rebaseLinearPoints,
   scaffoldOption,
   type Quadrant,
   type ScaffoldFamily,
@@ -478,21 +481,22 @@ type Segment = {
 /**
  * A straight connector.
  *
- * Built from `from` and one relative point rather than from a bounding box,
- * because that is how a line's coordinates work in the scene: its origin is the
- * first point and everything else is an offset. Rebasing it on the bounding box
- * puts half the line at a negative offset, which the renderer draws but the
- * editor normalises away on the next commit.
+ * Built from `from` and one relative point rather than from a bounding box:
+ * a line's origin is its first point, and everything else is an offset from it.
  */
 function segment(input: Segment): SceneElement {
   const minX = Math.min(input.from.x, input.to.x);
   const minY = Math.min(input.from.y, input.to.y);
+  const linear = rebaseLinearPoints(minX, minY, [
+    [input.from.x - minX, input.from.y - minY],
+    [input.to.x - minX, input.to.y - minY],
+  ]);
 
   return {
     id: input.id,
     type: "line",
-    x: minX,
-    y: minY,
+    x: linear.x,
+    y: linear.y,
     width: Math.abs(input.to.x - input.from.x),
     height: Math.abs(input.to.y - input.from.y),
     angle: 0,
@@ -516,18 +520,11 @@ function segment(input: Segment): SceneElement {
     link: null,
     locked: false,
     customData: input.customData,
-    // Points are offsets from the box's top-left, not from the first point: a
-    // line that runs up and to the left still sits inside its own bounds, which
-    // is what the editor expects when it re-commits the element.
-    //
-    // `[x, y]` pairs, not `{x, y}` objects. That is the stored representation of
-    // a linear element — the editor destructures each point positionally, so an
-    // object throws "object is not iterable" deep in the renderer and takes the
-    // whole board down with it, not just the line.
-    points: [
-      [input.from.x - minX, input.from.y - minY],
-      [input.to.x - minX, input.to.y - minY],
-    ],
+    // `[x, y]` pairs, not `{x, y}` objects, and the first is the origin: the
+    // editor destructures each point positionally, so an object throws "object
+    // is not iterable" deep in the renderer, and a first point that is not
+    // `[0, 0]` is logged as not normalized and moved on the first edit.
+    points: linear.points,
     lastCommittedPoint: null,
     startBinding: null,
     endBinding: null,
@@ -563,6 +560,21 @@ function boundsOf(elements: readonly SceneElement[]): Rect {
     const width = Number(item.width);
     const height = Number(item.height);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+
+    // A line's extent is its points, not `x` to `x + width`: the origin is the
+    // first point, so a stroke that runs up or left sits outside that rectangle.
+    const points = isLinearElement(item)
+      ? normaliseLinearPoints(item.points)
+      : null;
+    if (points !== null) {
+      for (const [px, py] of points) {
+        minX = Math.min(minX, x + px);
+        maxX = Math.max(maxX, x + px);
+        minY = Math.min(minY, y + py);
+        maxY = Math.max(maxY, y + py);
+      }
+      continue;
+    }
 
     minX = Math.min(minX, x);
     minY = Math.min(minY, y);

@@ -5,6 +5,7 @@ import {
   mergeElements,
   normaliseLinearPoints,
   readPoint,
+  rebaseLinearPoints,
   sortByFractionalIndex,
   type SceneElement,
 } from "./scene";
@@ -185,5 +186,31 @@ describe("isLinearElement", () => {
     for (const type of ["rectangle", "text", "frame", "image", "triangle"]) {
       expect(isLinearElement({ type })).toBe(false);
     }
+  });
+});
+
+describe("rebaseLinearPoints", () => {
+  test("takes the first point as the origin", () => {
+    expect(rebaseLinearPoints(100, 50, [[10, 20], [30, 40]])).toEqual({
+      x: 110,
+      y: 70,
+      points: [[0, 0], [20, 20]],
+    });
+  });
+
+  test("does not move a stroke that runs up and to the left", () => {
+    // The canvas asserts the first offset is [0, 0]; the absolute geometry is
+    // what must survive the rebase.
+    const drawn: [number, number][] = [[10, 10], [0, 0], [-5, 8]];
+    const rebased = rebaseLinearPoints(0, 0, drawn);
+
+    expect(rebased.points[0]).toEqual([0, 0]);
+    expect(
+      rebased.points.map(([x, y]) => [rebased.x + x, rebased.y + y]),
+    ).toEqual(drawn);
+  });
+
+  test("leaves the origin alone when there is nothing to record", () => {
+    expect(rebaseLinearPoints(4, 5, [])).toEqual({ x: 4, y: 5, points: [] });
   });
 });
