@@ -396,6 +396,22 @@ The parameters and their current values travel on the plot element:
 variables, values, view, … }`. Reopening reads them back through
 `graphSpecFromCustomData`.
 
+### 6.5 Graphs the agent draws
+
+A graph asked for in words is the same element as a graph recognised from a
+photo. `{"op":"plot","expression":"A*sin(x)+B","variables":["A","B"]}` in a
+sketch becomes an SVG file and an image element carrying the spec above, so
+double-clicking it opens the sliders a recognised curve opens. The other answer —
+axes drawn as lines with the curve as a freedraw — is a picture of a graph, and
+nothing on it can be moved.
+
+The sketch parser is the gate for that path: an expression outside the allow-list
+is refused with the offending token named, one that never mentions `x` is refused
+as "not a function of x", and one with no finite sample anywhere over `[-10, 10]`
+is refused rather than drawn as an empty box. Each of those is a sentence the
+model's one repair attempt can act on. A parameter the expression never uses is
+accepted and simply gets no slider.
+
 ---
 
 ## 7. Where the pieces live

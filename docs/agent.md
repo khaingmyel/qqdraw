@@ -559,6 +559,8 @@ The model still never sees a coordinate. It says what to draw and roughly where:
   a leader
 - `freedraw` — a hand-drawn stroke: a scribble, a curve, a circle drawn round
   something
+- `plot` — a graph of a function: the axes, the ticks and the curve, with a
+  slider per parameter
 
 Placement is an anchor (`center`, `top-left`, `right`…) and/or `x`/`y` as
 fractions of the view. Size is `small`, `medium`, `large` or `full`, relative to
@@ -602,6 +604,28 @@ but a builder should write pairs.
 ```json
 { "op": "line", "length": 0.6, "angle": 90, "dashed": true }
 ```
+
+### Graphs
+
+A function of x is a `plot`, never axes with a stroke on them. A drawn graph is a
+picture of a graph: nothing on it can be moved, and a person asking what a
+parameter does is left to redraw the whole thing.
+
+`plot` is the same element a recognised curve becomes — an SVG in a file, plus the
+expression, its parameters and the window on the element's `customData` — so
+double-clicking either opens the same sliders. `expression` is the right-hand side
+alone in the shared expression language: no `y =`, no TeX, and multiplication
+written as `*`. Only the parameters the expression actually uses get a slider, and
+`x` is refused as a parameter because it is the variable being plotted.
+
+```json
+{ "op": "plot", "expression": "A*sin(x)+B", "variables": ["A", "B"] }
+```
+
+An expression the plotter will not evaluate is refused when the answer is read,
+naming the token, and so is one that has no finite value over the window. That is
+the same repair path a malformed answer takes: the model is told what was wrong
+once, rather than the board being given an empty box.
 
 ### Headings and prose
 
