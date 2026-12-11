@@ -982,25 +982,13 @@ The README has the shape; `docs/` has the reasoning.
 
 ## Contributing
 
-The checks all run locally:
+Start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, where a change belongs, the
+checks to run, and the commit convention. In short — `type: sentence`, lowercase,
+no scope; tests with the change and documentation in its own commit; an issue
+first for anything larger than a fix.
 
-```bash
-bun run typecheck        # every workspace
-bun run test             # merge rules and protocol validation
-bun run lint
-bun run smoke            # REST and the WebSocket protocol, end to end
-bun run presence:check   # real browser: two tabs, cursors, minimap, library
-bun run landing:check    # real browser: landing layout and both scroll scenes
-```
-
-- Install the secret-scanning hook once per clone: `bun run hooks:install`.
-  Every push is scanned in CI regardless ([secrets.yml](.github/workflows/secrets.yml)).
-- Keep the subject in the shape the history uses: `type: sentence`, lowercase,
-  no scope.
-- Tests travel with the change; documentation gets its own commit.
-- For anything larger than a fix, open an issue first. The design notes in
-  `docs/` say why the pieces are the way they are, and a change that ignores
-  them is usually the wrong change.
+Report a vulnerability through the repository's private security advisory rather
+than a public issue.
 
 ## License
 
