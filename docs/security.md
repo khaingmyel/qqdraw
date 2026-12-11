@@ -157,6 +157,31 @@ image MIME (`IMAGE_MIME_TYPES`) and lowercases it before storing.
 - `Permissions-Policy` (camera, microphone, geolocation off)
 - `Strict-Transport-Security` in production only
 
+## Secrets
+
+Nothing tracked in this repository is a credential, and keeping it that way is
+mechanical rather than a habit:
+
+- `.gitignore` refuses `.env`, `.env.*` (only the two `*.example` files are
+  re-included), `creds/`, and `/apps/server/.files/`, which is where uploaded
+  board images land.
+- `bun run secrets:check` runs gitleaks over every reachable commit, not the
+  working tree. A secret added in one commit and deleted in the next is still
+  published, and a deletion is not a fix.
+- `.github/workflows/secrets.yml` runs that scan on every push and pull request,
+  so a commit made with `--no-verify` is caught anyway.
+- `.githooks/pre-commit` asks the same question of the staged diff. Install it
+  once per clone with `bun run hooks:install`. It skips with a warning when
+  gitleaks is absent, so a contributor without it is not blocked — CI is the
+  gate, the hook is the courtesy.
+
+The literals in `scripts/smoke.ts` and `scripts/admin-smoke.ts`
+(`smoke-client-secret`, `smoke-admin-password`) are values the scratch server is
+given, not credentials: they never authenticate anything that exists.
+
+If a credential does land in history, rotate it first. Rewriting the history does
+not unpublish what has already been fetched, mirrored or cloned.
+
 ## Operations
 
 - `docker-compose.yml` publishes Postgres on `127.0.0.1:5432` only, not on all
