@@ -1,19 +1,51 @@
 # qqdraw
 
 A multiplayer mood board. Collect references, screenshots and scribbles on an
-infinite canvas with other people, in realtime.
+infinite canvas with other people, in realtime — and ask an agent to draw the
+diagram, equation or graph you describe.
+
+[![secret scan](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml/badge.svg)](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
+
+## Demo
+
+![a board being drawn on while a guest opens the same link and draws too](docs/demo.gif)
+
+*Recorded headless from the running app: a rectangle, an ellipse and an arrow,
+then a guest opens the same link. Their cursor arrives with its own name and
+colour, and their rectangle lands beside yours.*
+
+## What you can do
+
+- **Draw together.** Every board is a live room. Cursors, selections and the
+  tool you picked travel as you use them, and elements merge last-writer-wins on
+  `version`, so two people can work in the same corner without either losing an
+  edit.
+- **Share one link.** A public board opens for anyone holding the URL. A private
+  one — the default — is the owner plus the people invited by email, and an
+  invitation is a single-use token bound to that address.
+- **Ask for a drawing.** The dock in the corner takes a sentence — *draw a
+  sequence diagram of a websocket handshake*, *plot y = 2 sin x + 1*, *solve
+  2x + 3 = 11* — and a supervisor plus up to five workers draw it on the board
+  while you watch. See [docs/agent.md](docs/agent.md).
+- **Talk where the work is.** Comments are pins on the canvas that stay put
+  while you pan and zoom; chat carries everything that is not about one shape.
+- **Find your way.** A minimap keeps the viewport honest on a board bigger than
+  the window, and the library remembers the palette you reuse across boards.
+- **Run it yourself.** One Bun monorepo, one Postgres, one Docker image. Sign in
+  with Google, or with the development form while you build.
 
 Built as a small, readable stack:
 
-| Piece     | Choice                                                                                                                                                      |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runtime   | [Bun](https://bun.sh) 1.4 (workspaces, native TS, built-in test)                                                                                            |
-| Frontend  | Next.js 16 (App Router, Turbopack, Cache Components), React 19                                                                                              |
-| Styling   | Tailwind CSS v4                                                                                                                                             |
-| Canvas    | **our Excalidraw fork** — [`solaratek/excalidraw-qqddraw`](https://github.com/solaratek/excalidraw-qqddraw), `vendor/excalidraw`, branch `qqdraw` @ v0.18.1 |
-| Backend   | [Elysia](https://elysiajs.com) 1.4 on `Bun.serve`, plus Swagger                                                                                             |
-| Database  | PostgreSQL 17 via Drizzle ORM                                                                                                                               |
-| Transport | Native WebSockets (`/ws`)                                                                                                                                   |
+| Piece     | Choice                                                              |
+| --------- | ------------------------------------------------------------------- |
+| Runtime   | [Bun](https://bun.sh) 1.4 — workspaces, native TS, built-in test    |
+| Frontend  | Next.js 16 (App Router, Turbopack, Cache Components), React 19      |
+| Styling   | Tailwind CSS v4                                                     |
+| Canvas    | our Excalidraw fork, `vendor/excalidraw`, branch `qqdraw` @ v0.18.1 |
+| Backend   | [Elysia](https://elysiajs.com) 1.4 on `Bun.serve`, plus Swagger     |
+| Database  | PostgreSQL 17 via Drizzle ORM                                       |
+| Transport | native WebSockets (`/ws`)                                           |
 
 We ship our own canvas: the Excalidraw repo is vendored in `vendor/excalidraw`
 and built into `packages/canvas`, which the web app depends on. See
@@ -41,9 +73,13 @@ bun run dev            # API on :3001 and web on :3000
 change fork source. If `vendor/excalidraw` is missing, see
 [docs/fork.md](docs/fork.md) for the clone command.
 
-Open http://localhost:3000, create a board, then open the same link in a second
-tab — two tabs are two collaborators, each with their own cursor, colour and
-name. Send the link to a friend for the real thing.
+Open http://localhost:3000 and sign in. `.env.example` sets `AUTH_DEV_BYPASS=1`,
+so the development form accepts any address; set `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` to use Google instead.
+
+Create a board, then open the same link in a second tab — two tabs are two
+collaborators, each with their own cursor, colour and name. Send the link to a
+friend for the real thing.
 
 Optional: `bun run db:studio` for Drizzle Studio, http://localhost:3001/docs for
 the OpenAPI UI.
@@ -158,10 +194,13 @@ docker/
   entrypoint.sh         migrations, then the API and the web app
   nginx/qqdraw.conf     the host's TLS site: / → web, /api and /ws → API
 docs/
+  agent.md, prompting.md, labelling.md  the agent, how to ask, how to label
   blackboard.md         recognised sketches, geometry and graphs (the plan)
+  demo.gif              the recording in this README
   design-system.md      tokens, typography, components, implementation map
   deploy.md             the deployment: topology, first setup, releases, rollback
   fork.md               fork operations, decisions, merge runbook
+  security.md           the security review
   saas.md               accounts, ownership and the plan seam (the SaaS plan)
 vendor/
   excalidraw/           our fork (its own git repo and yarn toolchain)
@@ -922,3 +961,61 @@ Read **[docs/fork.md](docs/fork.md)** before touching the fork. It covers why th
 artifact indirection exists, where a given change belongs, the decisions taken
 (D1–D6), what is still open (package rename, fork remote, Node policy),
 troubleshooting, and the upstream merge runbook.
+
+---
+
+## Documentation
+
+| Document                                          | What it covers                                                       |
+| ------------------------------------------------- | -------------------------------------------------------------------- |
+| [docs/agent.md](docs/agent.md)                    | the planner and its workers, the four kinds of answer, the wire      |
+| [docs/prompting.md](docs/prompting.md)            | phrasing a request so the drawing is what you meant                  |
+| [docs/labelling.md](docs/labelling.md)            | labelling a reference for the people who read it later               |
+| [docs/blackboard.md](docs/blackboard.md)          | recognised sketches, equations, geometry and graphs                  |
+| [docs/design-system.md](docs/design-system.md)    | tokens, typography, components, implementation map                   |
+| [docs/security.md](docs/security.md)              | the security review, and what each entry fixed                      |
+| [docs/saas.md](docs/saas.md)                      | accounts, ownership and the plan seam                                |
+| [docs/deploy.md](docs/deploy.md)                  | topology, first setup, releases, rollback                            |
+| [docs/fork.md](docs/fork.md)                      | the canvas fork, its decisions and the merge runbook                 |
+
+The README has the shape; `docs/` has the reasoning.
+
+## Contributing
+
+The checks all run locally:
+
+```bash
+bun run typecheck        # every workspace
+bun run test             # merge rules and protocol validation
+bun run lint
+bun run smoke            # REST and the WebSocket protocol, end to end
+bun run presence:check   # real browser: two tabs, cursors, minimap, library
+bun run landing:check    # real browser: landing layout and both scroll scenes
+```
+
+- Install the secret-scanning hook once per clone: `bun run hooks:install`.
+  Every push is scanned in CI regardless ([secrets.yml](.github/workflows/secrets.yml)).
+- Keep the subject in the shape the history uses: `type: sentence`, lowercase,
+  no scope.
+- Tests travel with the change; documentation gets its own commit.
+- For anything larger than a fix, open an issue first. The design notes in
+  `docs/` say why the pieces are the way they are, and a change that ignores
+  them is usually the wrong change.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+The canvas is a fork of [Excalidraw](https://github.com/excalidraw/excalidraw),
+which is MIT as well; the vendored repository keeps its own licence and history
+([docs/fork.md](docs/fork.md)).
+
+## Acknowledgements
+
+- [Excalidraw](https://github.com/excalidraw/excalidraw) for the canvas and the
+  reconciliation model the collaboration layer builds on.
+- [Lenis](https://github.com/darkroomengineering/lenis) and
+  [Motion](https://motion.dev) for the landing page.
+- [Bun](https://bun.sh), [Next.js](https://nextjs.org),
+  [Elysia](https://elysiajs.com), [Drizzle](https://orm.drizzle.team) and
+  [Tailwind CSS](https://tailwindcss.com).
