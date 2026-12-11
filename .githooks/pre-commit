@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+# Refuse a commit that carries a credential.
+#
+# CI scans the whole history on every push (.github/workflows/secrets.yml). This
+# hook is the same check earlier, at the only moment a leaked key is still cheap:
+# while it is private and nothing has been pushed.
+#
+# Install it once per clone: bun run hooks:install
+
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed — skipping the secret scan." >&2
+  echo "            brew install gitleaks   (CI scans every push regardless)" >&2
+  exit 0
+fi
+
+if ! gitleaks git --staged --redact --no-banner; then
+  echo "" >&2
+  echo "pre-commit: a credential is in the staged changes." >&2
+  echo "            Unstage it, and rotate it if it was ever pushed: removing" >&2
+  echo "            it from a later commit does not unpublish it." >&2
+  exit 1
+fi

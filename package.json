@@ -13,6 +13,8 @@
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "bun run --filter '@qqdraw/web' lint",
     "test": "bun run --filter '@qqdraw/shared' test && bun run --filter '@qqdraw/server' test",
+    "secrets:check": "gitleaks git --redact --no-banner --log-opts=--all .",
+    "hooks:install": "git config core.hooksPath .githooks",
     "smoke": "bun run --filter '@qqdraw/server' smoke",
     "admin:smoke": "bun run --filter '@qqdraw/server' admin:smoke",
     "presence:check": "bun scripts/presence-check.ts",

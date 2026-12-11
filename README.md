@@ -652,6 +652,8 @@ gallery and deleting a board account can never delete an administrator.
 | `bun run typecheck`      | `tsc --noEmit` in every workspace                   |
 | `bun run lint`           | ESLint (Next config)                                |
 | `bun test`               | unit tests for merge rules and protocol validation  |
+| `bun run secrets:check`  | scan every commit for credentials (gitleaks)        |
+| `bun run hooks:install`  | turn on the pre-commit secret scan for this clone   |
 | `bun run smoke`          | boots a scratch API and drives 3 sockets end to end |
 | `bun run presence:check` | real browser: cursors, follow, minimap, library     |
 | `bun run landing:check`  | real browser: landing layout, Lenis, scroll scenes  |
