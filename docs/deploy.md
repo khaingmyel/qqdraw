@@ -1,12 +1,12 @@
 # Deploying qqdraw
 
 One image, two processes, one origin. Built on a developer's machine, pushed to
-`registry.yantaz.com`, pulled by the server — the server never builds, so what
+`registry.example.com`, pulled by the server — the server never builds, so what
 runs in production is exactly what was tested locally.
 
 ```mermaid
 graph LR
-    Browser -->|"https://qqdraw.yantaz.com"| Nginx
+    Browser -->|"https://qqdraw.example.com"| Nginx
     Nginx -->|"/"| Web["Next<br/>127.0.0.1:3000"]
     Nginx -->|"/api/*"| Api["Elysia<br/>127.0.0.1:3001"]
     Nginx -->|"wss /ws"| Api
@@ -26,7 +26,7 @@ reaches `postgres:5432`, which is why `DATABASE_URL` keeps 5432 while `psql` fro
 the host uses 5433.
 
 **Why the API lives under the web origin.** The session cookie is scoped by
-host, so `qqdraw.yantaz.com/api/*` proxied to Elysia keeps it same-origin: no
+host, so `qqdraw.example.com/api/*` proxied to Elysia keeps it same-origin: no
 CORS, no `SameSite=None`, no CSRF machinery, and the websocket upgrade carries
 the cookie for free. This is the arrangement `docs/saas.md` §5 recommended, and
 it is why `NEXT_PUBLIC_API_URL` is an origin rather than an `api.` subdomain.
@@ -74,12 +74,12 @@ container that does not come up, not a board that quietly behaves strangely.
 **Developer machine**
 
 - Docker (29 or newer; the build uses `--platform`, so it needs buildx).
-- `docker login registry.yantaz.com`.
+- `docker login registry.example.com`.
 - A completed fork checkout: `vendor/excalidraw` cloned and built into
   `packages/canvas/dist` (`see docs/fork.md`). That artifact is gitignored — the
   image is built from it rather than from the fork — so
   `scripts/deployment.sh` checks for it and builds it if absent.
-- SSH access to `admin@danathukha` (key auth).
+- SSH access to `admin@your-server` (key auth).
 
 **Server** — once, by hand:
 
@@ -95,12 +95,12 @@ mkdir -p /home/admin/qqdraw
 chmod +x /home/admin/qqdraw/deploy.sh
 
 # 3. Registry credentials for pulls.
-sudo docker login registry.yantaz.com
+sudo docker login registry.example.com
 
 # 4. nginx + TLS.
 #    copy docker/nginx/qqdraw.conf to /etc/nginx/conf.d/qqdraw.conf
 #    copy docker/nginx/errors/error.html to /etc/nginx/qqdraw/errors/error.html
-sudo certbot --nginx -d qqdraw.yantaz.com
+sudo certbot --nginx -d qqdraw.example.com
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -137,7 +137,7 @@ Server layout:
 `--deploy` runs, over SSH:
 
 ```
-ssh admin@danathukha /home/admin/qqdraw/deploy.sh <tag>
+ssh admin@your-server /home/admin/qqdraw/deploy.sh <tag>
 ```
 
 which:
@@ -156,9 +156,9 @@ which:
 If you would rather not use `--deploy`, the same thing manually:
 
 ```bash
-docker login registry.yantaz.com          # once per machine
+docker login registry.example.com          # once per machine
 ./scripts/deployment.sh                   # build + push
-ssh admin@danathukha /home/admin/qqdraw/deploy.sh $(git rev-parse --short HEAD)
+ssh admin@your-server /home/admin/qqdraw/deploy.sh $(git rev-parse --short HEAD)
 ```
 
 ## Rollback
@@ -166,7 +166,7 @@ ssh admin@danathukha /home/admin/qqdraw/deploy.sh $(git rev-parse --short HEAD)
 Tags are immutable and the last three stay on the host:
 
 ```bash
-ssh admin@danathukha /home/admin/qqdraw/deploy.sh <previous-tag> --force
+ssh admin@your-server /home/admin/qqdraw/deploy.sh <previous-tag> --force
 ```
 
 No migrations are undone. Every migration so far is additive, so the previous
@@ -212,8 +212,8 @@ that reference images nobody can render.
 ## Verifying a release
 
 ```bash
-curl -fsS https://qqdraw.yantaz.com/api/health          # {"ok":true,"uptime":…}
-ssh admin@danathukha 'docker logs --tail 30 qqdraw-app' # migrations + both services
+curl -fsS https://qqdraw.example.com/api/health          # {"ok":true,"uptime":…}
+ssh admin@your-server 'docker logs --tail 30 qqdraw-app' # migrations + both services
 ```
 
 What healthy looks like in the log:

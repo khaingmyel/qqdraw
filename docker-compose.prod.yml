@@ -25,7 +25,7 @@ services:
     # architecture is an explicit choice rather than a surprise.
     platform: linux/amd64
     # Pinned by tag, never "latest": what is running is always a commit.
-    image: ${REGISTRY_IMAGE:-registry.yantaz.com/qqdraw-app}:${APP_IMAGE_TAG:-latest}
+    image: ${REGISTRY_IMAGE:-registry.example.com/qqdraw-app}:${APP_IMAGE_TAG:-latest}
     container_name: qqdraw-app
     # Reap the entrypoint's wrapper subshells when the container stops.
     init: true

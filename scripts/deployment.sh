@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build the qqdraw production image locally and push it to the private registry
-# (registry.yantaz.com). The server never builds — it only pulls and runs.
+# (registry.example.com). The server never builds — it only pulls and runs.
 #
 # Without --deploy this script's job ends at the push; with --deploy it also
 # SSHes to the server and runs its rollout script (see "Remote rollout").
 #
 # Prereqs: docker (with buildx, for a cross-platform build) and a login:
-#   docker login registry.yantaz.com
+#   docker login registry.example.com
 #
 # The build-time values (NEXT_PUBLIC_*) come from .env.production — see
 # .env.production.example. Everything else in that file is runtime configuration
@@ -22,19 +22,19 @@
 #   ./scripts/deployment.sh --dry-run       # validate the env, build nothing
 #
 # Remote rollout (--deploy):
-#   ssh admin@danathukha /home/admin/qqdraw/deploy.sh <tag>
-#   `admin@danathukha` is used as-is — the server trusts the developer's SSH key.
+#   ssh admin@your-server /home/admin/qqdraw/deploy.sh <tag>
+#   `admin@your-server` is used as-is — the server trusts the developer's SSH key.
 set -euo pipefail
 
 # Run from the repo root no matter where the script is invoked from.
 cd "$(dirname "$0")/.."
 
-REGISTRY_IMAGE="${REGISTRY_IMAGE:-registry.yantaz.com/qqdraw-app}"
+REGISTRY_IMAGE="${REGISTRY_IMAGE:-registry.example.com/qqdraw-app}"
 ENV_FILE="${APP_ENV_FILE:-.env.production}"
 # The server is amd64 and the build machine may not be, so the platform is
 # explicit. Override to linux/arm64 for an ARM host.
 PLATFORM="${PLATFORM:-linux/amd64}"
-DEPLOY_HOST="${DEPLOY_HOST:-admin@danathukha}"
+DEPLOY_HOST="${DEPLOY_HOST:-admin@your-server}"
 REMOTE_DIR="${REMOTE_DIR:-/home/admin/qqdraw}"
 REMOTE_DEPLOY_SCRIPT="$REMOTE_DIR/deploy.sh"
 
@@ -100,7 +100,7 @@ require_public_url() {
   case "$value" in
     "")
       echo "error: $name is not set — it is baked into the browser bundle at build time" >&2
-      echo "  set it in $ENV_FILE, e.g. $scheme://qqdraw.yantaz.com" >&2
+      echo "  set it in $ENV_FILE, e.g. $scheme://qqdraw.example.com" >&2
       exit 1
       ;;
     *localhost* | *127.0.0.1* | *"::1"* | *0.0.0.0*)

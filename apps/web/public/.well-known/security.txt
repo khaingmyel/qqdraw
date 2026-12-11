@@ -1,8 +1,12 @@
 # How to report a security problem in this deployment.
-# Replace the address if this instance is not the one at qqdraw.yantaz.com.
+#
+# This file ships as a template. A deployment replaces Contact, Policy and
+# Canonical below with its own origin and a reachable mailbox: RFC 9116 asks for
+# an address someone actually reads, so an unedited copy is a placeholder, not a
+# channel.
 
-Contact: mailto:privacy@yantaz.com
+Contact: mailto:privacy@example.com
 Expires: 2027-11-14T00:00:00.000Z
 Preferred-Languages: en
-Policy: https://qqdraw.yantaz.com/security
-Canonical: https://qqdraw.yantaz.com/.well-known/security.txt
+Policy: https://qqdraw.example.com/security
+Canonical: https://qqdraw.example.com/.well-known/security.txt

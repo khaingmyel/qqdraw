@@ -833,16 +833,16 @@ while the gallery, creation, rename and delete are scoped to the owner.
 One image, two processes, one origin:
 
 ```
-https://qqdraw.yantaz.com/       → Next       127.0.0.1:3000
-https://qqdraw.yantaz.com/api/   → Elysia     127.0.0.1:3001
-wss://qqdraw.yantaz.com/ws       → Elysia     127.0.0.1:3001
+https://qqdraw.example.com/       → Next       127.0.0.1:3000
+https://qqdraw.example.com/api/   → Elysia     127.0.0.1:3001
+wss://qqdraw.example.com/ws       → Elysia     127.0.0.1:3001
 ```
 
 The API sits under the web origin so the session cookie is same-origin; the
 container publishes both ports on loopback and host nginx is the only way in.
 
 ```bash
-./scripts/deployment.sh --deploy     # build, push to registry.yantaz.com, roll
+./scripts/deployment.sh --deploy     # build, push to registry.example.com, roll
 ```
 
 The server never builds: it pulls a tag and restarts one service, so what runs

@@ -30,7 +30,7 @@ export const SITE_DESCRIPTION =
  * policy you cannot use. Deployments override `NEXT_PUBLIC_CONTACT_EMAIL`.
  */
 export const CONTACT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "privacy@yantaz.com";
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "privacy@example.com";
 
 /**
  * A screenshot of the home page, not a drawn card: what a shared link shows

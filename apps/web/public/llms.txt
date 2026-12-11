@@ -11,8 +11,8 @@ closed tab disappears without taking the person with it.
 
 ## Pages
 
-- [qqdraw](https://qqdraw.yantaz.com/): what the product is, and the toolset it keeps from Excalidraw.
-- [Boards](https://qqdraw.yantaz.com/boards): the gallery for one signed-in account. Not public.
+- [qqdraw](https://qqdraw.example.com/): what the product is, and the toolset it keeps from Excalidraw.
+- [Boards](https://qqdraw.example.com/boards): the gallery for one signed-in account. Not public.
 - Board (`/b/<id>`): one canvas. Open by link when the board is public; owner and invited members when it is private.
 - Invitation (`/invite/<token>`): a single-use link addressed to one email address.
 

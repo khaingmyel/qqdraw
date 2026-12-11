@@ -4,7 +4,7 @@
 #
 # The server never builds. scripts/deployment.sh builds the single production
 # image on the developer's machine and pushes it to the private registry
-# (registry.yantaz.com). This script — installed at
+# (registry.example.com). This script — installed at
 # /home/admin/qqdraw/deploy.sh and normally invoked over SSH by
 # `scripts/deployment.sh --deploy` — pulls the pinned tag and rolls the `app`
 # service up to it.
@@ -29,7 +29,7 @@ set -euo pipefail
 # ------------------------- Configuration ------------------------------------
 COMPOSE_DIR="${COMPOSE_DIR:-/home/admin/qqdraw}"
 SERVICE_NAME="${SERVICE_NAME:-app}"
-IMAGE_REPO="${IMAGE_REPO:-registry.yantaz.com/qqdraw-app}"
+IMAGE_REPO="${IMAGE_REPO:-registry.example.com/qqdraw-app}"
 ENV_FILE="${COMPOSE_DIR}/.env"
 LOG_FILE="${COMPOSE_DIR}/deploy.log"
 MAX_LOG_LINES="${MAX_LOG_LINES:-5000}"
