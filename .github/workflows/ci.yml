@@ -52,12 +52,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
-      # The web suite only imports types from the canvas build, so it runs on
-      # its own. `test:coverage` runs the shared and server suites and enforces
-      # the floors in each bunfig.toml, so running both here would test them
-      # twice.
-      - name: Test web
-        run: bun run --filter '@qqdraw/web' test
-
+      # Every suite runs once, with coverage. The web tests only import types
+      # from the canvas build, so they need no fork either; `test:coverage` runs
+      # all three workspaces and enforces the floor in each bunfig.toml, so the
+      # web suite is not also run on its own.
       - name: Test and coverage floors
         run: bun run test:coverage
