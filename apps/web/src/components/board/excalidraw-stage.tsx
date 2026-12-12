@@ -16,7 +16,6 @@ import type { RemoteExcalidrawElement } from "@excalidraw/excalidraw/data/reconc
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type {
   AppState,
-  BinaryFileData,
   BinaryFiles,
   Collaborator,
   ExcalidrawImperativeAPI,
@@ -28,11 +27,8 @@ import {
   frameOutline,
   graphCustomData,
   graphSpecFromCustomData,
-  MAX_RECOGNITION_SOURCE_ELEMENTS,
-  POINTER_TOOLS,
   renderGraph,
   type GraphSpec,
-  type PeerKind,
   type PointerTool,
   type PresenceState,
   type SceneElement,
@@ -63,375 +59,45 @@ import {
 } from "@/lib/board-overview";
 
 /**
- * Canvas surface and default ink, authored for a *light* canvas in both modes:
- * Excalidraw renders Carbon Dark by inverting the canvas with
- * `invert(93%) hue-rotate(180deg)`, not by drawing dark scene colours. A dark
- * `viewBackgroundColor` here would therefore come out light on screen.
- *
- * 0.93 - 0.86 * 1.0 = 0.07, so white lands at roughly #121212 once inverted,
- * which is the closest the filter can get to the design system's #0C0C0D.
+ * Pure helpers and the wire-facing types live in `./stage`, so this module
+ * stays the bridge between Excalidraw's imperative API and the
+ * collaboration protocol. The types are re-exported here so the board
+ * components keep importing them from `./excalidraw-stage`.
  */
-const SCENE_BACKGROUND = { light: "#f5f5f3", dark: "#ffffff" } as const;
-const SCENE_INK = "#111111";
-
-export type CollaboratorView = {
-  /** Connection id: the key of Excalidraw's collaborator map. */
-  socketId: string;
-  /** Person id: chooses the colour, so tabs of one user share it. */
-  userId: string;
-  name: string;
-  /** Agents wear the reserved achromatic pair and are told apart by name. */
-  kind?: PeerKind;
-  pointer: PresenceState["pointer"];
-  button: PresenceState["button"];
-  selectedElementIds: string[];
-};
-
-/**
- * What the canvas is showing, in the units an overlay needs to draw over it.
- *
- * Deliberately the raw appState numbers rather than scene coordinates: a pin
- * overlay does its own screen projection, and keeping the conversion in one
- * place (see `BoardCommentsLayer`) is what makes a pin stay on its point while
- * the board is panned and zoomed.
- */
-export type StageViewport = {
-  scrollX: number;
-  scrollY: number;
-  zoom: number;
-  offsetLeft: number;
-  offsetTop: number;
-  width: number;
-  height: number;
-};
-
-/** What a board can be downloaded as. */
-export type ExportFormat = "png" | "svg" | "json";
-
-/**
- * What is selected right now, reduced to what chrome needs.
- *
- * Rebuilt from the imperative API rather than kept as a second source of truth:
- * the canvas owns the selection, and a copy here would be one more thing to keep
- * in step with the scene.
- */
-export type StageSelection = {
-  elementIds: string[];
-  bounds: { x: number; y: number; width: number; height: number };
-  /** Every selected element is a stroke the blackboard may read. */
-  readable: boolean;
-};
-
-/** A rendered crop of the selection, ready to leave the tab. */
-export type StageCrop = { image: string; selection: StageSelection };
-
-/** A plot artifact opened for editing, with the spec its element carries. */
-export type StageGraph = {
-  elementId: string;
-  spec: GraphSpec;
-  /** The TeX line the curve is titled with, so a preview matches the commit. */
-  latex?: string;
-};
-
-export type StageHandle = {
-  /** Full server snapshot: reconcile, then push anything the server is missing. */
-  applyWelcome(scene: {
-    elements: SceneElement[];
-    files: SceneFile[];
-  }): void;
-  applyRemoteElements(elements: SceneElement[]): void;
-  applyRemoteFiles(files: SceneFile[]): void;
-  setCollaborators(collaborators: CollaboratorView[]): void;
-  /**
-   * Feeds the minimap. The listener is called immediately with the current
-   * geometry, then whenever the scene or the viewport changes. Returns an
-   * unsubscribe function.
-   */
-  subscribeOverview(listener: (overview: BoardOverview) => void): () => void;
-  /**
-   * Feeds an overlay that tracks the canvas: called immediately with the current
-   * scroll and zoom, then whenever either changes. Returns an unsubscribe.
-   */
-  subscribeViewport(listener: (viewport: StageViewport) => void): () => void;
-  /** Centres the viewport on a scene point (how the minimap navigates). */
-  centerOn(sceneX: number, sceneY: number): void;
-  /**
-   * Follows the person behind a connection, or `null` to stop. The canvas draws
-   * the "Following …" badge and we relay the state to the wire; the viewport is
-   * the followed person's to push.
-   */
-  follow(target: { socketId: string; name: string } | null): void;
-  /** Where this tab is looking, in scene coordinates. */
-  visibleBounds(): ViewportBounds | null;
-  /** Connections that are currently following *this* tab. */
-  setFollowers(socketIds: string[]): void;
-  /** A followed connection's viewport arrived; move ours to match. */
-  applyRemoteViewport(from: string, bounds: ViewportBounds): void;
-  /**
-   * Adds elements this tab made to its own scene, then syncs them.
-   *
-   * The one way chrome puts something on the canvas — the note button is built
-   * on it — so a locally created element goes through the same path a pencil
-   * stroke does: undoable here, and broadcast to the room instead of reappearing
-   * only for the person who added it.
-   */
-  addElements(elements: SceneElement[], options?: { select?: boolean }): void;
-  /**
-   * Fits the viewport to a set of elements.
-   *
-   * For content that arrives outside the welcome: the one-time framing only
-   * happens for the first snapshot, so a board that is filled afterwards would
-   * otherwise keep the viewport it framed on an empty scene.
-   */
-  frameContent(elements: SceneElement[]): void;
-  /**
-   * Renders the board for download.
-   *
-   * Client-side by nature: the bytes come from this tab's renderer and never
-   * from the server, which is why export is the one surface here the agent has no
-   * equivalent of — there is no file for it to hand back.
-   */
-  exportScene(format: ExportFormat): Promise<Blob | null>;
-  /** What is selected, or `null` when nothing is. */
-  selection(): StageSelection | null;
-  /**
-   * Feeds the selection action: called immediately with the current selection,
-   * then whenever it changes. Returns an unsubscribe.
-   */
-  subscribeSelection(
-    listener: (selection: StageSelection | null) => void,
-  ): () => void;
-  /** Renders the selected strokes, or `null` when they are not readable. */
-  cropSelection(): Promise<StageCrop | null>;
-  /** Replaces strokes with recognised elements as one undoable, broadcast edit. */
-  replaceElements(
-    removeIds: string[],
-    add: SceneElement[],
-    files?: SceneFile[],
-  ): void;
-  /** Feeds the graph editor: a double-clicked plot element, or null when closed. */
-  subscribeGraph(listener: (graph: StageGraph | null) => void): () => void;
-  /** Re-draws a plot element from new values, as one undoable, broadcast edit. */
-  commitGraph(elementId: string, spec: GraphSpec): void;
-};
-
-export type StageTransport = {
-  sendElements(elements: SceneElement[]): void;
-  sendFiles(files: SceneFile[]): void;
-  sendPresence(presence: PresenceState): void;
-  sendFollow(target: string, action: "follow" | "unfollow"): void;
-  sendViewport(bounds: ViewportBounds): void;
-};
-
-type ExcalidrawStageProps = {
-  transport: StageTransport;
-  onReady: (handle: StageHandle) => void;
-  /** Person-level follow target, for highlighting the chip that was clicked. */
-  onFollowChange?: (userId: string | null) => void;
-};
-
-const SEND_COALESCE_MS = 40;
-/**
- * Presence coalesces onto a frame, but a hidden tab never gets one. This is how
- * long a collaborator update may wait for a frame before it is applied anyway.
- */
-const FLUSH_FALLBACK_MS = 120;
-
-/** A jump this far is a teleport (or a drag we lost track of), not motion. */
-const GEOMETRY_SNAP_PX = 240;
-/** Close enough that the element counts as arrived. */
-const GEOMETRY_SETTLE_PX = 0.5;
-
-/**
- * What recognition may read: strokes only. A selected text element, shape or
- * image would be destroyed by the swap and could not be regenerated from a
- * photograph of itself, so it makes the whole selection unreadable instead.
- * The ceiling is the shared one, because the route enforces it too.
- */
-function isReadableSelection(
-  elements: readonly { type: string }[],
-): boolean {
-  return (
-    elements.length > 0 &&
-    elements.length <= MAX_RECOGNITION_SOURCE_ELEMENTS &&
-    elements.every(
-      (element) => element.type === "freedraw" || element.type === "line",
-    )
-  );
-}
-
-/** Enough pixels for OCR, four times smaller on the wire than a retina crop. */
-const MAX_CROP_EDGE = 1280;
-const CROP_QUALITY = 0.9;
-
-/** The parts a consumer draws: which strokes, where they are, and readability. */
-function sameSelection(
-  a: StageSelection | null,
-  b: StageSelection | null,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-
-  return (
-    a.readable === b.readable &&
-    a.bounds.x === b.bounds.x &&
-    a.bounds.y === b.bounds.y &&
-    a.bounds.width === b.bounds.width &&
-    a.bounds.height === b.bounds.height &&
-    a.elementIds.length === b.elementIds.length &&
-    a.elementIds.every((id, index) => id === b.elementIds[index])
-  );
-}
-
-/**
- * A newer version of an element, with the nonce that lets a merge pick it.
- *
- * The swap is a local edit, so it has to look like one: a bumped version and a
- * fresh nonce are what make the tombstone win over the copy the server holds
- * and what let undo re-create the stroke as a newer element rather than replay
- * an old one.
- */
-function bump(
-  element: OrderedExcalidrawElement,
-  now: number,
-): OrderedExcalidrawElement {
-  return {
-    ...element,
-    version: element.version + 1,
-    versionNonce: Math.floor(Math.random() * 2 ** 31),
-    updated: now,
-  };
-}
-
-/** A tombstone: the element stays in the scene so undo can bring it back. */
-function removed(
-  element: OrderedExcalidrawElement,
-  now: number,
-): OrderedExcalidrawElement {
-  return { ...bump(element, now), isDeleted: true };
-}
-
-/**
- * The one `SceneFile` → `BinaryFileData` mapping.
- *
- * Both the remote-file path and the recognition swap hand bytes to
- * `api.addFiles`, and the canvas's file type is a superset of ours, so the cast
- * is unavoidable. Keeping it in one place is what stops the two installs from
- * drifting apart.
- */
-function toBinaryFile(file: SceneFile): BinaryFileData {
-  return {
-    id: file.id,
-    mimeType: file.mimeType,
-    dataURL: file.dataURL,
-    created: file.created,
-    version: file.version,
-  } as unknown as BinaryFileData;
-}
-
-/** The TeX line a plot element was drawn for, so a commit keeps its title. */
-function latexOf(customData: unknown): string | undefined {
-  if (typeof customData !== "object" || customData === null) return undefined;
-  const qqdraw = (customData as { qqdraw?: unknown }).qqdraw;
-  if (typeof qqdraw !== "object" || qqdraw === null) return undefined;
-  const recognition = (qqdraw as { recognition?: unknown }).recognition;
-  if (typeof recognition !== "object" || recognition === null) return undefined;
-  const latex = (recognition as { latex?: unknown }).latex;
-  return typeof latex === "string" && latex.length > 0 ? latex : undefined;
-}
-
-/**
- * Decodes a blob into something `drawImage` accepts, keeping the size and how to
- * release it with it. `createImageBitmap` is preferred (it decodes off the main
- * thread); an `Image` element is the fallback for browsers that lack it on a
- * blob, and the object URL it needs is revoked when the caller is done.
- */
-async function decodeCrop(blob: Blob): Promise<{
-  source: CanvasImageSource;
-  width: number;
-  height: number;
-  release(): void;
-}> {
-  if (typeof createImageBitmap === "function") {
-    try {
-      const bitmap = await createImageBitmap(blob);
-      return {
-        source: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
-        release: () => bitmap.close(),
-      };
-    } catch {
-      // A format this build cannot decode as a bitmap; try the element path.
-    }
-  }
-
-  const url = URL.createObjectURL(blob);
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("crop decode failed"));
-      element.src = url;
-    });
-    return {
-      source: image,
-      width: image.naturalWidth,
-      height: image.naturalHeight,
-      release: () => URL.revokeObjectURL(url),
-    };
-  } catch (error) {
-    URL.revokeObjectURL(url);
-    throw error;
-  }
-}
-
-/**
- * Downscales a rendered crop to the OCR ceiling and encodes it.
- *
- * WebP first, because it is what makes the crop small enough to post; a browser
- * that cannot encode it returns a PNG data URL instead of a WebP one, and the
- * prefix says which. `null` means this tab could not produce an image at all.
- */
-async function encodeCrop(blob: Blob): Promise<string | null> {
-  const decoded = await decodeCrop(blob);
-
-  try {
-    if (decoded.width <= 0 || decoded.height <= 0) return null;
-
-    const scale = Math.min(
-      1,
-      MAX_CROP_EDGE / Math.max(decoded.width, decoded.height),
-    );
-    const width = Math.max(1, Math.round(decoded.width * scale));
-    const height = Math.max(1, Math.round(decoded.height * scale));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.drawImage(decoded.source, 0, 0, width, height);
-
-    const webp = canvas.toDataURL("image/webp", CROP_QUALITY);
-    return webp.startsWith("data:image/webp")
-      ? webp
-      : canvas.toDataURL("image/png");
-  } finally {
-    decoded.release();
-  }
-}
-
-/**
- * Presence can only carry a tool the other side knows how to draw. Anything
- * else (a newer tool than the peer's build) degrades to plain pointing.
- */
-function pointerToolFor(type: string): PointerTool {
-  return (POINTER_TOOLS as readonly string[]).includes(type)
-    ? (type as PointerTool)
-    : "selection";
-}
+export type {
+  CollaboratorView,
+  StageViewport,
+  ExportFormat,
+  StageSelection,
+  StageCrop,
+  StageGraph,
+  StageHandle,
+  StageTransport,
+} from "./stage/types";
+import type {
+  CollaboratorView,
+  StageViewport,
+  ExportFormat,
+  StageSelection,
+  StageCrop,
+  StageGraph,
+  StageHandle,
+  ExcalidrawStageProps,
+} from "./stage/types";
+import {
+  SCENE_BACKGROUND,
+  SCENE_INK,
+  SEND_COALESCE_MS,
+  FLUSH_FALLBACK_MS,
+  GEOMETRY_SNAP_PX,
+  GEOMETRY_SETTLE_PX,
+  isReadableSelection,
+  sameSelection,
+  bump,
+  removed,
+  pointerToolFor,
+} from "./stage/scene";
+import { toBinaryFile, latexOf, encodeCrop } from "./stage/media";
 
 /**
  * The only module that imports `@excalidraw/excalidraw`. It owns the bridge
