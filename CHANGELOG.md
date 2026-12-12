@@ -15,8 +15,9 @@ heading when a release is tagged.
 
 ### Added
 
-- Coverage for the web app's pure helpers — formatting, storage, motion and the
-  API client — with a floor of its own in `apps/web/bunfig.toml`.
+- Coverage for the web app — its pure helpers, the collaboration hook, the socket
+  client, and the components that mount without a browser — with a floor of its
+  own in `apps/web/bunfig.toml`.
 - A contents list, an inventory of what the editor gives you, and a FAQ covering
   the fork, Postgres, OAuth, model keys and hosting — the questions a first run
   raises.
