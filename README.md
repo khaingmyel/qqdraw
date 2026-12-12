@@ -7,10 +7,22 @@ diagram, equation or graph you describe.
 [![ci](https://github.com/khaingmyel/qqdraw/actions/workflows/ci.yml/badge.svg)](https://github.com/khaingmyel/qqdraw/actions/workflows/ci.yml)
 [![secret scan](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml/badge.svg)](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/release/khaingmyel/qqdraw)](https://github.com/khaingmyel/qqdraw/releases)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 > **Status:** pre-1.0 and under active development. The REST/WebSocket protocol
 > and the database schema may still change between releases — pin a commit or an
 > image tag if you need stability.
+
+**Contents** — [What you can do](#what-you-can-do) · [The editor](#the-editor) ·
+[Quickstart](#quickstart) · [Front doors](#front-doors) · [Layout](#layout) ·
+[How collaboration works](#how-collaboration-works) · [The minimap](#the-minimap) ·
+[Comments and chat](#comments-and-chat) · [Canvas background](#canvas-background) ·
+[Libraries](#libraries) · [Platform administration](#platform-administration) ·
+[Scripts](#scripts) · [Environment](#environment) · [Deploying](#deploying) ·
+[Not included (deliberately)](#not-included-deliberately) · [The canvas fork](#the-canvas-fork) ·
+[Documentation](#documentation) · [FAQ](#faq) · [Support](#support) ·
+[Contributing](#contributing) · [License](#license)
 
 ## Demo
 
@@ -59,6 +71,30 @@ and built into `packages/canvas`, which the web app depends on. See
 The interface — app shell and canvas chrome alike — follows one achromatic
 design system: hairlines, paper/carbon surfaces, 4px controls. It is specified
 in [docs/design-system.md](docs/design-system.md).
+
+---
+
+## The editor
+
+The drawing surface is our fork of
+[Excalidraw](https://github.com/excalidraw/excalidraw) at v0.18.1 — the editor
+people already know, rather than a reimplementation. Two invariants are ours: a
+remote update never enters your undo stack (`CaptureUpdateAction.NEVER`), and
+elements arriving off the wire are reconciled rather than replaced
+([docs/fork.md](docs/fork.md)).
+
+On the canvas you get:
+
+- rectangles, diamonds and ellipses; lines and arrows with binding and labels;
+  freehand, text and images
+- a library palette of reusable stamps, imported from `.excalidrawlib` files and
+  remembered per browser ([Libraries](#libraries))
+- grid, zoom and pan, undo and redo, multi-select, and keyboard shortcuts
+- light and Carbon Dark — the scene is authored once, in light, and Carbon Dark
+  is a layer over it rather than a second palette
+  ([docs/design-system.md](docs/design-system.md))
+- export as PNG, SVG — with the scene embedded, so the file reopens editable —
+  or `.excalidraw` JSON
 
 ---
 
@@ -991,6 +1027,37 @@ troubleshooting, and the upstream merge runbook.
 
 The README has the shape; `docs/` has the reasoning. Notable changes are
 recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## FAQ
+
+**Do I need the Excalidraw fork to run this?**
+For the web app, yes: it imports the generated `packages/canvas`, so clone the
+fork and run `canvas:build` first ([Quickstart](#quickstart)). The API does not
+depend on it — `bun run dev:server` runs on its own — which is why CI
+type-checks only `shared` and `server`.
+
+**Do I need Docker?**
+No. You need PostgreSQL 14+ somewhere; `bun run db:up` is only the convenient
+way to get one locally.
+
+**Do I need Google OAuth?**
+No. `.env.example` sets `AUTH_DEV_BYPASS=1`, so the sign-in wall accepts any
+address while you build. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for
+real sign-in; the development door is refused in production.
+
+**Do I need a model key to try the agent?**
+Not to start. Without `AGENT_LLM_API_KEY` the planner runs a stub and the rest of
+the app behaves normally; a key turns real planning on, and recognition follows
+that key unless `AGENT_VISION_ENABLED` says otherwise.
+
+**Is there a hosted version?**
+No. qqdraw is self-hosted only — one Bun monorepo, one Postgres, one image
+([Deploying](#deploying)).
+
+**Can two people edit the same shape at once?**
+Yes, without either losing the edit: elements merge last-writer-wins on
+`version`, and a remote update never enters your undo stack
+([How collaboration works](#how-collaboration-works)).
 
 ## Support
 
