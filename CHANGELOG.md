@@ -13,6 +13,10 @@ heading when a release is tagged.
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [0.1.0] - 2026-12-12
+
 ### Added
 
 - Continuous integration on every push and pull request: type-check, lint (web
@@ -31,6 +35,3 @@ heading when a release is tagged.
 
 - The `@next/next/no-img-element` warnings are silenced, with reasons: those
   images are data-URL previews that `next/image` cannot optimise.
-
-<!-- When you cut the first tagged release, replace the line above with
-     `## [0.1.0] - YYYY-MM-DD` and start a fresh `## [Unreleased]`. -->
