@@ -124,7 +124,6 @@ export function compileState(
   const edges: PlanEdge[] = [];
   /** One arrow per ordered pair, so two events on one transition stay one arrow. */
   const byPair = new Map<string, PlanEdge>();
-  let marks = 0;
   let accTitle: string | undefined;
 
   const declare = (

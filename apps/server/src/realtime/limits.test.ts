@@ -51,7 +51,7 @@ describe("TokenBucket", () => {
 
 describe("SocketBudget", () => {
   test("a large frame does not also cost a message", () => {
-    let now = 0;
+    const now = 0;
     const messages = new TokenBucket({
       capacity: 1,
       refillPerSecond: 1,

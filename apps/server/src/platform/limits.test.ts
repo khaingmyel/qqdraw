@@ -3,7 +3,7 @@ import { HourlyLimit } from "./limits";
 
 describe("HourlyLimit", () => {
   test("allows up to the limit and refuses past it", () => {
-    let now = 0;
+    const now = 0;
     const limit = new HourlyLimit({ limit: 3, now: () => now });
 
     expect(limit.take("a").allowed).toBe(true);

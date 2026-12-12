@@ -1,0 +1,9 @@
+[test]
+# Coverage is opt-in (`bun run test:coverage`), and measured over the source we
+# ship rather than over the test files themselves.
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]
+coverageDirectory = "coverage"
+# A floor that sits a little under today's numbers, so it catches a real
+# regression without failing on a one-line dip.
+coverageThreshold = { line = 0.92, function = 0.92 }

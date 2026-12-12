@@ -39,7 +39,7 @@ function failing(message = "boom") {
 }
 
 function fakeFetch(content: string) {
-  const calls: { url: string; body: Record<string, any> }[] = [];
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
 
   const doFetch: FetchLike = async (url, init) => {
     calls.push({ url, body: JSON.parse(String(init.body)) });

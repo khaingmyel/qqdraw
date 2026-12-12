@@ -1,0 +1,53 @@
+name: ci
+
+# Type-check, lint and test every push and pull request.
+#
+# The Excalidraw fork's build (`packages/canvas/dist`) is a generated artifact
+# and is not committed — the README's `canvas:install` / `canvas:build` need the
+# vendored fork, which is its own repository. So the web app's own type-check and
+# build are out of scope here; everything that stands on its own — the API, the
+# shared contract, and a lint pass over both apps — runs on every push.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      # The lockfile is the source of truth; a mismatch fails rather than
+      # silently resolving something else.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The web app imports the generated canvas build, so only the packages
+      # that do not depend on it are type-checked. `bun run typecheck` (all
+      # workspaces) still works locally, where the fork is present.
+      - name: Type-check
+        run: |
+          bun run --filter '@qqdraw/shared' typecheck
+          bun run --filter '@qqdraw/server' typecheck
+
+      # Linting is syntactic (no type information), so it does not need the
+      # fork and covers both the Next app and the API.
+      - name: Lint
+        run: bun run lint
+
+      # Runs every suite (shared, server, web) and then enforces the coverage
+      # floors in each bunfig.toml.
+      - name: Test
+        run: bun run test
+
+      - name: Coverage floors
+        run: bun run test:coverage
