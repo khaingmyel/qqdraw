@@ -26,6 +26,14 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      # Keyed on the lockfile, so a dependency change is the only thing that
+      # repopulates the cache.
+      - name: Cache Bun
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       # The lockfile is the source of truth; a mismatch fails rather than
       # silently resolving something else.
       - name: Install dependencies
@@ -44,10 +52,12 @@ jobs:
       - name: Lint
         run: bun run lint
 
-      # Runs every suite (shared, server, web) and then enforces the coverage
-      # floors in each bunfig.toml.
-      - name: Test
-        run: bun run test
+      # The web suite only imports types from the canvas build, so it runs on
+      # its own. `test:coverage` runs the shared and server suites and enforces
+      # the floors in each bunfig.toml, so running both here would test them
+      # twice.
+      - name: Test web
+        run: bun run --filter '@qqdraw/web' test
 
-      - name: Coverage floors
+      - name: Test and coverage floors
         run: bun run test:coverage
