@@ -13,7 +13,25 @@ heading when a release is tagged.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- A contents list, an inventory of what the editor gives you, and a FAQ covering
+  the fork, Postgres, OAuth, model keys and hosting — the questions a first run
+  raises.
+
+### Changed
+
+- CI runs each test suite once: the web suite on its own, and the shared and
+  server suites through the coverage run that already enforces their floors. The
+  Bun install is cached between runs.
+
+### Fixed
+
+- Server tests no longer leak `mock.module` stubs into the files loaded after the
+  recognition integration test, which failed the suite in CI depending on file
+  order. Each test file now runs in its own module registry (`--isolate`).
+- The fork is cloned from `khaingmyel/excalidraw-qqdraw`, its actual repository,
+  in the README and in the deployment script's hint.
 
 ## [0.1.0] - 2026-12-12
 
