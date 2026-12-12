@@ -1,0 +1,12 @@
+[test]
+# Coverage is opt-in (`bun run test:coverage`), and measured over the source the
+# suite loads rather than over the test files themselves. The web suite does not
+# mount React components — there is no DOM here — so it covers the pure logic
+# and browser-storage modules the UI is built from; the floor tracks that
+# surface, not the whole app.
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]
+coverageDirectory = "coverage"
+# A floor that sits a little under today's numbers, so it catches a real
+# regression without failing on a one-line dip.
+coverageThreshold = { line = 0.65, function = 0.58 }
