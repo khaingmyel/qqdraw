@@ -989,7 +989,8 @@ troubleshooting, and the upstream merge runbook.
 | [docs/deploy.md](docs/deploy.md)               | topology, first setup, releases, rollback                       |
 | [docs/fork.md](docs/fork.md)                   | the canvas fork, its decisions and the merge runbook            |
 
-The README has the shape; `docs/` has the reasoning.
+The README has the shape; `docs/` has the reasoning. Notable changes are
+recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## Support
 
