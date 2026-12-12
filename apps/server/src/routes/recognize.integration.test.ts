@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Elysia } from "elysia";
 
 /**
@@ -55,6 +55,10 @@ function nextAnswer(): string {
 
 // --- the stubs ----------------------------------------------------------
 
+// Bun cannot un-mock a module once it has been mocked, so these stubs would
+// otherwise be what every file loaded after this one sees. The package scripts
+// run this suite with `--isolate`, which gives each test file its own module
+// registry and keeps the stubs where they are written.
 mock.module("../auth/session.ts", () => ({
   sessionUser: async () => session,
 }));
@@ -218,10 +222,6 @@ beforeEach(() => {
   answers = [];
   completeCalls = 0;
   classifyCalls = 0;
-});
-
-afterAll(() => {
-  mock.restore();
 });
 
 // --- the gates ----------------------------------------------------------
