@@ -70,7 +70,7 @@ repository, so clone it into the gitignored `vendor/` once before the first
 build:
 
 ```bash
-git clone https://github.com/solaratek/excalidraw-qqddraw.git vendor/excalidraw
+git clone https://github.com/khaingmyel/excalidraw-qqdraw.git vendor/excalidraw
 bun install            # install every workspace
 cp .env.example .env    # only if you don't have one yet
 bun run canvas:install  # the fork's own deps (yarn, isolated toolchain)

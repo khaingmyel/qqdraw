@@ -4,7 +4,7 @@ How we build, run and diverge from our Excalidraw fork, plus the decisions still
 open. For the architecture of the collaboration layer itself, see the main
 [README](../README.md).
 
-- Fork repo: [solaratek/excalidraw-qqddraw](https://github.com/solaratek/excalidraw-qqddraw), branch `qqdraw`
+- Fork repo: [khaingmyel/excalidraw-qqdraw](https://github.com/khaingmyel/excalidraw-qqdraw), branch `qqdraw`
 - Local checkout: `vendor/excalidraw` (own git repository, ignored by the parent repo)
 - Upstream base: [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) tag `v0.18.1`
 - Consumed as: `packages/canvas` (generated artifacts, name kept as `@excalidraw/excalidraw`)
@@ -65,7 +65,7 @@ The fork is its own repository and `vendor/excalidraw` is gitignored here, so a
 fresh clone of the app starts without a canvas. Clone it first:
 
 ```bash
-git clone https://github.com/solaratek/excalidraw-qqddraw.git vendor/excalidraw
+git clone https://github.com/khaingmyel/excalidraw-qqdraw.git vendor/excalidraw
 cd vendor/excalidraw
 git switch qqdraw                       # if the clone picked another branch
 git remote add upstream https://github.com/excalidraw/excalidraw.git   # for merges
@@ -331,7 +331,7 @@ and re-run `bun run smoke`.
 | D2  | Publish the fork as an artifact package (`packages/canvas`)       | Isolates toolchains while giving the app a normal workspace dependency (symlinked, live).                                                                                 |
 | D3  | Keep the upstream package name `@excalidraw/excalidraw`           | Emitted `.d.ts` self-reference `@excalidraw/excalidraw/*`; keeping the name leaves our imports, type subpaths and CSS entry untouched, and keeps upstream merges trivial. |
 | D4  | Generate `packages/canvas/package.json`, commit it, ignore `dist` | Deps are copied from the fork, so an upstream bump can't silently drop one; a committed manifest lets `bun install` work before the first fork build.                     |
-| D5  | Parent repo gitignores `vendor/excalidraw`                        | The fork is its own repository ([`solaratek/excalidraw-qqddraw`](https://github.com/solaratek/excalidraw-qqddraw)) with its own history. See O2.                          |
+| D5  | Parent repo gitignores `vendor/excalidraw`                        | The fork is its own repository ([`khaingmyel/excalidraw-qqdraw`](https://github.com/khaingmyel/excalidraw-qqdraw)) with its own history. See O2.                          |
 | D6  | Fork exports `EXCALIDRAW_FORK`; the app imports it                | Runtime "which build is live" log **and** a compile-time pin: the npm package doesn't export it, so pointing the dependency back at npm fails type-checking.              |
 
 ---
@@ -362,7 +362,7 @@ package is actually published under a different one.
 ### O2 — Where does the fork live?
 
 **Status:** resolved. The fork is a separate repository,
-[`solaratek/excalidraw-qqddraw`](https://github.com/solaratek/excalidraw-qqddraw),
+[`khaingmyel/excalidraw-qqdraw`](https://github.com/khaingmyel/excalidraw-qqdraw),
 branch `qqdraw`, cloned into `vendor/excalidraw` (which the parent repo
 ignores). Consequences:
 
