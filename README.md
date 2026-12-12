@@ -4,16 +4,21 @@ A multiplayer mood board. Collect references, screenshots and scribbles on an
 infinite canvas with other people, in realtime — and ask an agent to draw the
 diagram, equation or graph you describe.
 
+[![ci](https://github.com/khaingmyel/qqdraw/actions/workflows/ci.yml/badge.svg)](https://github.com/khaingmyel/qqdraw/actions/workflows/ci.yml)
 [![secret scan](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml/badge.svg)](https://github.com/khaingmyel/qqdraw/actions/workflows/secrets.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-black.svg)](LICENSE)
+
+> **Status:** pre-1.0 and under active development. The REST/WebSocket protocol
+> and the database schema may still change between releases — pin a commit or an
+> image tag if you need stability.
 
 ## Demo
 
 ![a board being drawn on while a guest opens the same link and draws too](docs/demo.gif)
 
-*Recorded headless from the running app: a rectangle, an ellipse and an arrow,
+_Recorded headless from the running app: a rectangle, an ellipse and an arrow,
 then a guest opens the same link. Their cursor arrives with its own name and
-colour, and their rectangle lands beside yours.*
+colour, and their rectangle lands beside yours._
 
 ## What you can do
 
@@ -24,9 +29,9 @@ colour, and their rectangle lands beside yours.*
 - **Share one link.** A public board opens for anyone holding the URL. A private
   one — the default — is the owner plus the people invited by email, and an
   invitation is a single-use token bound to that address.
-- **Ask for a drawing.** The dock in the corner takes a sentence — *draw a
-  sequence diagram of a websocket handshake*, *plot y = 2 sin x + 1*, *solve
-  2x + 3 = 11* — and a supervisor plus up to five workers draw it on the board
+- **Ask for a drawing.** The dock in the corner takes a sentence — _draw a
+  sequence diagram of a websocket handshake_, _plot y = 2 sin x + 1_, _solve
+  2x + 3 = 11_ — and a supervisor plus up to five workers draw it on the board
   while you watch. See [docs/agent.md](docs/agent.md).
 - **Talk where the work is.** Comments are pins on the canvas that stay put
   while you pan and zoom; chat carries everything that is not about one shape.
@@ -59,7 +64,13 @@ in [docs/design-system.md](docs/design-system.md).
 
 ## Quickstart
 
+You need **Bun 1.4** and either **Docker** (for the Postgres the compose file
+brings up) or your own **PostgreSQL 14+**. The canvas is a separate fork
+repository, so clone it into the gitignored `vendor/` once before the first
+build:
+
 ```bash
+git clone https://github.com/solaratek/excalidraw-qqddraw.git vendor/excalidraw
 bun install            # install every workspace
 cp .env.example .env    # only if you don't have one yet
 bun run canvas:install  # the fork's own deps (yarn, isolated toolchain)
@@ -966,19 +977,27 @@ troubleshooting, and the upstream merge runbook.
 
 ## Documentation
 
-| Document                                          | What it covers                                                       |
-| ------------------------------------------------- | -------------------------------------------------------------------- |
-| [docs/agent.md](docs/agent.md)                    | the planner and its workers, the four kinds of answer, the wire      |
-| [docs/prompting.md](docs/prompting.md)            | phrasing a request so the drawing is what you meant                  |
-| [docs/labelling.md](docs/labelling.md)            | labelling a reference for the people who read it later               |
-| [docs/blackboard.md](docs/blackboard.md)          | recognised sketches, equations, geometry and graphs                  |
-| [docs/design-system.md](docs/design-system.md)    | tokens, typography, components, implementation map                   |
-| [docs/security.md](docs/security.md)              | the security review, and what each entry fixed                      |
-| [docs/saas.md](docs/saas.md)                      | accounts, ownership and the plan seam                                |
-| [docs/deploy.md](docs/deploy.md)                  | topology, first setup, releases, rollback                            |
-| [docs/fork.md](docs/fork.md)                      | the canvas fork, its decisions and the merge runbook                 |
+| Document                                       | What it covers                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------- |
+| [docs/agent.md](docs/agent.md)                 | the planner and its workers, the four kinds of answer, the wire |
+| [docs/prompting.md](docs/prompting.md)         | phrasing a request so the drawing is what you meant             |
+| [docs/labelling.md](docs/labelling.md)         | labelling a reference for the people who read it later          |
+| [docs/blackboard.md](docs/blackboard.md)       | recognised sketches, equations, geometry and graphs             |
+| [docs/design-system.md](docs/design-system.md) | tokens, typography, components, implementation map              |
+| [docs/security.md](docs/security.md)           | the security review, and what each entry fixed                  |
+| [docs/saas.md](docs/saas.md)                   | accounts, ownership and the plan seam                           |
+| [docs/deploy.md](docs/deploy.md)               | topology, first setup, releases, rollback                       |
+| [docs/fork.md](docs/fork.md)                   | the canvas fork, its decisions and the merge runbook            |
 
 The README has the shape; `docs/` has the reasoning.
+
+## Support
+
+- **Questions and ideas** — open an issue; there are templates for bugs and
+  features.
+- **Security** — report privately per [SECURITY.md](SECURITY.md), never in a
+  public issue.
+- **Conduct** — the project follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Contributing
 

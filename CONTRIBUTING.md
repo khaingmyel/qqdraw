@@ -115,8 +115,14 @@ screenshot is worth more than a paragraph for anything visual.
 - If a key was ever pushed, **rotate it first**. Removing it from a later commit
   does not unpublish it.
 - Report a vulnerability through the repository's private security advisory
-  rather than a public issue. [docs/security.md](docs/security.md) is the record
-  of the review so far.
+  rather than a public issue — [SECURITY.md](SECURITY.md) says how.
+  [docs/security.md](docs/security.md) is the record of the review so far.
+
+## Code of conduct
+
+Be decent to each other. The project follows
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); report a problem to the maintainer at
+khaingmyel.dev@gmail.com.
 
 ## Licence
 
