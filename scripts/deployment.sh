@@ -145,7 +145,7 @@ if [ "$REBUILD_CANVAS" -eq 1 ] || [ ! -f "$CANVAS_ENTRY" ]; then
   echo "==> Building the Excalidraw fork into packages/canvas (this takes a few minutes)"
   if [ ! -d vendor/excalidraw ]; then
     echo "error: vendor/excalidraw is missing." >&2
-    echo "  git clone https://github.com/solaratek/excalidraw-qqddraw.git vendor/excalidraw" >&2
+    echo "  git clone https://github.com/khaingmyel/excalidraw-qqdraw.git vendor/excalidraw" >&2
     echo "  (then: git switch qqdraw && bun run canvas:install)" >&2
     exit 1
   fi
