@@ -343,6 +343,9 @@ export function GraphEditor({
               onPointerCancel={endDrag}
               onPointerLeave={() => setHover(null)}
             >
+              {/* A canvas-rendered graph as a data URL: next/image cannot
+                  optimise a data URL, and this is not a network asset. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 ref={imgRef}
                 src={preview.dataUrl}

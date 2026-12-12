@@ -277,6 +277,9 @@ export function SelectionActions({
           className="pointer-events-none flex w-full max-w-[20rem] flex-col items-center gap-2 rounded-panel border border-line bg-glass px-3 py-2 shadow-floating backdrop-blur-md"
         >
           {equationImage ? (
+            // MathJax renders the equation to an SVG data URL; next/image
+            // cannot optimise a data URL, and this is not a network asset.
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={equationImage.src}
               alt={equationImage.alt}
@@ -287,6 +290,9 @@ export function SelectionActions({
           ) : null}
 
           {plotImage ? (
+            // The plot is an SVG data URL rendered in this tab, not a network
+            // asset; next/image has nothing to optimise here.
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={plotImage.src}
               alt={plotImage.alt}
