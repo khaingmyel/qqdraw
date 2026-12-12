@@ -1,12 +1,14 @@
 [test]
+# Component tests need a DOM and a React act environment. Two preloads, in
+# order: the DOM must exist before Testing Library is first imported.
+preload = ["./src/test/happy-dom.ts", "./src/test/setup.ts"]
 # Coverage is opt-in (`bun run test:coverage`), and measured over the source the
-# suite loads rather than over the test files themselves. The web suite does not
-# mount React components — there is no DOM here — so it covers the pure logic
-# and browser-storage modules the UI is built from; the floor tracks that
-# surface, not the whole app.
+# suite loads rather than over the test files themselves. A few components are
+# mounted, but most of the app is client code reached through its pure modules,
+# so the floor tracks the tested surface, not the whole app.
 coverageSkipTestFiles = true
 coverageReporter = ["text", "lcov"]
 coverageDirectory = "coverage"
 # A floor that sits a little under today's numbers, so it catches a real
 # regression without failing on a one-line dip.
-coverageThreshold = { line = 0.65, function = 0.58 }
+coverageThreshold = { line = 0.70, function = 0.64 }

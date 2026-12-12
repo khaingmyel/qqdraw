@@ -8,8 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
-    "test:coverage": "bun test --coverage"
+    "test": "bun test --isolate",
+    "test:coverage": "bun test --coverage --isolate"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "workspace:*",
@@ -21,7 +21,10 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
     "@tailwindcss/turbopack": "4.3.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/bun": "^1.4.4",
     "@types/node": "^20",
     "@types/react": "^19",
