@@ -15,15 +15,17 @@ heading when a release is tagged.
 
 ### Added
 
+- Coverage for the web app's pure helpers — formatting, storage, motion and the
+  API client — with a floor of its own in `apps/web/bunfig.toml`.
 - A contents list, an inventory of what the editor gives you, and a FAQ covering
   the fork, Postgres, OAuth, model keys and hosting — the questions a first run
   raises.
 
 ### Changed
 
-- CI runs each test suite once: the web suite on its own, and the shared and
-  server suites through the coverage run that already enforces their floors. The
-  Bun install is cached between runs.
+- CI runs each suite once, with coverage: `test:coverage` covers all three
+  workspaces and enforces the floor in each `bunfig.toml`. The Bun install is
+  cached between runs.
 
 ### Fixed
 
